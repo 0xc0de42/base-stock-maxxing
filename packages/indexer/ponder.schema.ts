@@ -1,4 +1,5 @@
 import { index, onchainTable, primaryKey, uniqueIndex, type PgColumnsBuilders } from "ponder";
+import type { RegisteredPath } from "./src/route-proof.js";
 
 const stream = (t: PgColumnsBuilders) => ({
   scopeId: t.text().notNull(),
@@ -98,6 +99,49 @@ export const eventLog = onchainTable(
       t.transactionIndex,
       t.logIndex,
     ),
+  }),
+);
+
+const executorEvent = (t: PgColumnsBuilders) => ({
+  ...stream(t),
+  eventId: t.hex().notNull(),
+  executor: t.hex().notNull(),
+  asset: t.hex().notNull(),
+});
+
+export const routeRegistration = onchainTable(
+  "route_registration",
+  (t) => ({
+    ...executorEvent(t),
+    factory: t.hex().notNull(),
+    verifier: t.hex().notNull(),
+    routePolicyVersion: t.integer().notNull(),
+    issuer: t.hex().notNull(),
+    routeDigest: t.hex().notNull(),
+    positionId: t.bigint().notNull(),
+    attestationPositionId: t.bigint(),
+    route: t.jsonb().$type<RegisteredPath>().notNull(),
+    evidence: t.text().$type<"calldata-and-state" | "state">().notNull(),
+    bindingBlock: t.bigint().notNull(),
+    bindingHash: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    asset: uniqueIndex("registered_route_asset").on(t.scopeId, t.generationId, t.streamId, t.executor, t.asset),
+  }),
+);
+
+export const clankerMarket = onchainTable(
+  "clanker_market",
+  (t) => ({
+    ...executorEvent(t),
+    poolId: t.hex().notNull(),
+    tickSpacing: t.integer().notNull(),
+    registrationEventId: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    asset: uniqueIndex("clanker_market_asset").on(t.scopeId, t.generationId, t.streamId, t.executor, t.asset),
   }),
 );
 

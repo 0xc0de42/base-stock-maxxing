@@ -11,7 +11,7 @@ import {
   streamHead,
   vaultBinding,
 } from "ponder:schema";
-import { bindingHead, settings } from "../ponder.config.js";
+import { bindingHead, executor, settings } from "../ponder.config.js";
 import { log } from "./creation.js";
 import { verifyCreation, verifyFactory, verifyNative } from "./bindings.js";
 import { bindingClient } from "./deployment.js";
@@ -169,6 +169,25 @@ ponder.on("NativeFactory:PortfolioLaunched", async ({ event, context }) => {
   );
 });
 
+// Pair the optional native market with its registration during ordered
+// receipt verification. A dropped callback must still fail coverage.
+for (const name of ["LocalExecutor:RouteRegistered", "LocalExecutor:ClankerMarketRegistered"] as const) {
+  ponder.on(name, async ({ event, context }) => {
+    const entry = log.safeParse(event.log);
+    if (
+      !entry.success ||
+      !executor ||
+      executor.executor !== entry.data.address ||
+      BigInt(executor.deploymentBlock) > event.block.number
+    )
+      throw new Error("INVALID_EXECUTOR_LOG");
+    const parsed = decodeLocalLog(entry.data);
+    if (parsed.kind === "error" || name !== "LocalExecutor:" + parsed.value.eventName)
+      throw new Error("INVALID_EXECUTOR_LOG");
+    await insertRaw(context.db, stream, rawEvent(stream, executor.executor, event, entry.data, parsed.value.eventName));
+  });
+}
+
 ponder.on("Local:block", async ({ event, context }) => {
   const { block } = event;
   const { db } = context;
@@ -198,6 +217,26 @@ ponder.on("Local:block", async ({ event, context }) => {
         ]
       : sources.filter((item) => BigInt(item.deploymentBlock) <= block.number);
   const sourceCounts: Record<string, number> = {};
+  if (executor && BigInt(executor.deploymentBlock) <= block.number) {
+    sourceCounts[executor.executor] = 0;
+    if (BigInt(executor.deploymentBlock) === block.number) {
+      if (executor.anchorHash !== block.hash) throw new Error("EXECUTOR_ANCHOR_MISMATCH");
+      await db.insert(source).values({
+        ...stream,
+        sourceId: executor.executor,
+        family: "local-executor",
+        version: 1,
+        emitter: executor.executor,
+        originChain: context.chain.id,
+        rpcChain: context.chain.id,
+        deploymentBlock: block.number,
+        startBlock: block.number,
+        endBlock: settings.endBlock.kind === "some" ? BigInt(settings.endBlock.value) : null,
+        anchorHash: block.hash,
+        abiRevision: "local-executor-v1",
+      });
+    }
+  }
   for (const item of active) {
     const sourceId = item.contracts.factory;
     sourceCounts[sourceId] = 0;

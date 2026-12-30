@@ -6,6 +6,7 @@ import {
   parseAbi,
   toEventSelector,
   zeroAddress,
+  zeroHash,
   type AbiEvent,
   type Hex,
 } from "viem";
@@ -30,11 +31,17 @@ export const nativeEvents = parseAbi([
   "event PortfolioLaunched(address indexed creator, address indexed vault, address indexed token, bytes32 poolId, uint256 outstandingSupply, uint256 creatorShares, bytes32 venue)",
 ]);
 
-const events = [...factoryEvents, ...nativeEvents, ...vaultEvents, ...escrowEvents] as const;
+export const executorEvents = parseAbi([
+  "event RouteRegistered(address indexed asset, address indexed issuer, bytes32 indexed digest, uint256 positionId)",
+  "event ClankerMarketRegistered(address indexed asset, bytes32 indexed poolId, int24 tickSpacing)",
+]);
+
+const events = [...factoryEvents, ...nativeEvents, ...vaultEvents, ...escrowEvents, ...executorEvents] as const;
 export const selectors = (abi: readonly AbiEvent[]): ReadonlySet<Hex> =>
   new Set(abi.map((item) => toEventSelector(item)));
 export const vaultTopics = selectors(vaultEvents);
 export const escrowTopics = selectors(escrowEvents);
+export const executorTopics = selectors(executorEvents);
 export const creationTopic = toEventSelector(factoryEvents[0]);
 export const launchTopic = toEventSelector(nativeEvents[0]);
 const byTopic = new Map(events.map((item) => [toEventSelector(item), item]));
@@ -63,6 +70,13 @@ export function decodeLocalLog(entry: { topics: Hex[]; data: Hex }): Result<Loca
     if (encodeAbiParameters(body, decodeAbiParameters(body, data)) !== data) return invalid;
     const event = decode(topics, data);
     switch (event.eventName) {
+      case "RouteRegistered":
+        if (event.args.digest === zeroHash) return invalid;
+        break;
+      case "ClankerMarketRegistered":
+        if (event.args.poolId === zeroHash || event.args.tickSpacing < 1 || event.args.tickSpacing > 32767)
+          return invalid;
+        break;
       case "PortfolioCreated":
         if (event.args.token !== event.args.vault || !event.args.shares || !event.args.spent) return invalid;
         break;

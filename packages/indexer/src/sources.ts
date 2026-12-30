@@ -16,6 +16,12 @@ export const forkPin = z.strictObject({
   instance: blockHash,
 });
 
+const executorDeployment = z.strictObject({
+  deploymentBlock: z.int().positive(),
+  anchorHash: blockHash,
+  verifier: contractAddress,
+});
+
 // Accept the ordered, sanitized identities from depositFactories(), with the
 // independent deployment anchor and approved runtime digests for each entry.
 const deployment = z.strictObject({
@@ -31,6 +37,7 @@ const source = z.discriminatedUnion("issuanceModel", [
     issuanceModel: z.literal("clanker-vault"),
     executionVersion: z.literal(5),
     routePolicyVersion: z.literal(1).optional(),
+    executorDeployment: executorDeployment.optional(),
   }),
   deployment.extend({ issuanceModel: z.literal("deposit"), executionVersion: z.literal(2) }),
   deployment.extend({ issuanceModel: z.literal("native"), executionVersion: z.literal(2) }),
@@ -38,6 +45,24 @@ const source = z.discriminatedUnion("issuanceModel", [
 
 export type LocalSource = z.output<typeof source>;
 export type ForkPin = z.output<typeof forkPin>;
+export type ExecutorSource = z.output<typeof executorDeployment> & {
+  executor: Address;
+  factory: Address;
+  codeHash: Hash;
+};
+
+// Previous factories still account for their own vaults. Only the active
+// policy-1 executor is a source of new registration evidence.
+export function activeExecutor([active]: LocalSource[]): ExecutorSource | undefined {
+  if (active?.issuanceModel !== "clanker-vault" || !active.executorDeployment || active.routePolicyVersion !== 1)
+    return undefined;
+  return {
+    ...active.executorDeployment,
+    executor: active.contracts.executor,
+    factory: active.contracts.factory,
+    codeHash: active.codeHashes.executor,
+  };
+}
 
 export const localSources = z
   .array(source)
@@ -53,6 +78,10 @@ export const localSources = z
       if (
         new Set([factory, implementation, executor, item.settlementToken]).size !== 4 ||
         factories.has(factory) ||
+        factory === active.contracts.executor ||
+        (item.issuanceModel === "clanker-vault" &&
+          item.executorDeployment &&
+          (item.routePolicyVersion !== 1 || item.executorDeployment.deploymentBlock > item.deploymentBlock)) ||
         item.settlementToken !== active.settlementToken
       )
         return false;

@@ -6,9 +6,12 @@ import {
   isAddressEqual,
   keccak256,
   parseAbi,
+  size,
+  slice,
   zeroAddress,
   type Address,
   type Hash,
+  type Hex,
 } from "viem";
 import { z } from "zod";
 import type { IndexerSettings } from "../settings.js";
@@ -21,6 +24,7 @@ export type DeploymentFailure = {
     | "FACTORY_DEPLOYMENT_MISMATCH"
     | "FACTORY_ANCHOR_MISMATCH"
     | "UNSUPPORTED_FACTORY"
+    | "UNSUPPORTED_EXECUTOR"
     | "FACTORY_UNAVAILABLE"
     | "FORK_IDENTITY_MISMATCH"
     | "BINDING_HEAD_CHANGED";
@@ -87,17 +91,16 @@ async function validIdentity(settings: LocalSettings, client: BindingClient): Pr
   );
 }
 
-export async function verifyDeployment(
+async function verifyCreate(
   client: BindingClient,
-  head: Head,
-  source: LocalSource,
-): Promise<Result<void, DeploymentFailure>> {
-  const { factory, implementation, executor } = source.contracts;
+  source: { deploymentBlock: number; anchorHash: Hash },
+  address: Address,
+): Promise<Result<Hex, DeploymentFailure>> {
   const block = await client.getBlock({ blockNumber: BigInt(source.deploymentBlock), includeTransactions: true });
   if (block.hash !== source.anchorHash || block.number !== BigInt(source.deploymentBlock))
     return err({ code: "FACTORY_ANCHOR_MISMATCH" });
   const deploy = block.transactions.find(
-    (tx) => tx.to === null && isAddressEqual(getContractAddress({ from: tx.from, nonce: BigInt(tx.nonce) }), factory),
+    (tx) => tx.to === null && isAddressEqual(getContractAddress({ from: tx.from, nonce: BigInt(tx.nonce) }), address),
   );
   if (!deploy) return err({ code: "FACTORY_DEPLOYMENT_MISMATCH" });
   const receipt = await client.getTransactionReceipt({ hash: deploy.hash });
@@ -107,9 +110,26 @@ export async function verifyDeployment(
     receipt.blockNumber !== block.number ||
     receipt.transactionHash !== deploy.hash ||
     receipt.transactionIndex !== deploy.transactionIndex ||
-    receipt.contractAddress?.toLowerCase() !== factory
+    receipt.contractAddress?.toLowerCase() !== address ||
+    block.transactions[receipt.transactionIndex]?.hash !== deploy.hash
   )
     return err({ code: "FACTORY_DEPLOYMENT_MISMATCH" });
+  return ok(deploy.input);
+}
+
+// Reviewed creationCodeHash from contracts/dist/manifest.json. The constructor
+// has five static address words. Runtime bytecode additionally binds its
+// immutable addresses and is checked against the approved deployment below.
+const policyOneCodeHash = "0x96ec30fb7cd1d9d0ed4755dd1fac0d9cdbeda7965c3178d41a273c45da0e1974";
+
+export async function verifyDeployment(
+  client: BindingClient,
+  head: Head,
+  source: LocalSource,
+): Promise<Result<void, DeploymentFailure>> {
+  const { factory, implementation, executor } = source.contracts;
+  const creation = await verifyCreate(client, source, factory);
+  if (creation.kind === "error") return creation;
   const fixed = { blockHash: head.hash, requireCanonical: true } as const;
   const contract = { ...fixed, address: factory, abi: factoryAbi };
   const [version, target, execution, token, hashes] = await Promise.all([
@@ -147,8 +167,20 @@ export async function verifyDeployment(
     ]);
     if (routePolicy !== 1n || verifier === zeroAddress || currency !== token)
       return err({ code: "UNSUPPORTED_FACTORY" });
+    if (source.executorDeployment) {
+      const deployment = await verifyCreate(client, source.executorDeployment, executor);
+      if (deployment.kind === "error") return deployment;
+      const codeSize = size(deployment.value) - 5 * 32;
+      if (
+        codeSize <= 0 ||
+        keccak256(slice(deployment.value, 0, codeSize)) !== policyOneCodeHash ||
+        !isAddressEqual(verifier, source.executorDeployment.verifier)
+      )
+        return err({ code: "UNSUPPORTED_EXECUTOR" });
+    }
   }
-  if (!(await canonical(client, head, block))) return err({ code: "BINDING_HEAD_CHANGED" });
+  if (!(await canonical(client, head, { number: BigInt(source.deploymentBlock), hash: source.anchorHash })))
+    return err({ code: "BINDING_HEAD_CHANGED" });
   return ok(undefined);
 }
 

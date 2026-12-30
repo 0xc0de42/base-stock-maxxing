@@ -4,8 +4,8 @@ import { custom, http, type EIP1193Parameters, type Transport } from "viem";
 import { z } from "zod";
 import type { IndexerSettings } from "../settings.js";
 import { batch, validateFactoryBatch } from "./creation.js";
-import { creationTopic, decodeLocalLog, launchTopic, vaultTopics } from "./events.js";
-import { blockHash, contractAddress, type LocalSource } from "./sources.js";
+import { creationTopic, decodeLocalLog, executorTopics, launchTopic, vaultTopics } from "./events.js";
+import { activeExecutor, blockHash, contractAddress, type LocalSource } from "./sources.js";
 
 const quantity = z
   .string()
@@ -37,6 +37,7 @@ export function validateLocalBatch(
   )
     return invalid;
   const addresses = typeof address === "string" ? [address] : address;
+  const executor = activeExecutor(sources);
   const seen = new Map<string, z.output<typeof batch>[number]>();
   const deduped: unknown[] = [];
   for (const [i, entry] of logs.data.entries()) {
@@ -65,6 +66,8 @@ export function validateLocalBatch(
     if (source && (topic === creationTopic || topic === launchTopic)) {
       if (height < BigInt(source.deploymentBlock) || (source.issuanceModel === "native") !== (topic === launchTopic))
         return invalid;
+    } else if (executor && executor.executor === entry.address && executorTopics.has(topic)) {
+      if (height < BigInt(executor.deploymentBlock)) return invalid;
     } else if (!addresses || !vaultTopics.has(topic)) {
       // The live merged filter also sees unregistered emitters (including
       // ERC-721 Transfer). Authenticate them against the block receipts and

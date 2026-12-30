@@ -88,6 +88,8 @@ export const eventLog = stream.extend({
     "Claimed",
     "CreatorRecipientUpdated",
     "PortfolioLaunched",
+    "RouteRegistered",
+    "ClankerMarketRegistered",
   ]),
   topics: z.array(hash).min(1).max(4),
   data: z.string().regex(/^0x(?:[0-9a-f]{2})*$/),

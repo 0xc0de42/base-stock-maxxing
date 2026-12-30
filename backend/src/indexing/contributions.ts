@@ -87,6 +87,8 @@ const evidence = z.object({
     })
     .nullable(),
   native_id: hash.nullable(),
+  registration_id: hash.nullable(),
+  market_registration_id: hash.nullable(),
 });
 
 interface Trade extends Settlement {
@@ -158,6 +160,12 @@ function classify(page: Page, rows: z.output<typeof evidence>[]): Outcome<Contri
       case "PortfolioLaunched":
         if (row.native_id !== log.eventId) return gap;
         break;
+      case "RouteRegistered":
+        if (row.registration_id !== log.eventId) return gap;
+        break;
+      case "ClankerMarketRegistered":
+        if (!row.market_registration_id || row.market_registration_id !== page.logs[i + 1]?.eventId) return gap;
+        break;
       case "Transfer":
       case "Closed":
       case "FeeCharged":
@@ -209,7 +217,7 @@ export async function accountPage(db: PoolClient, cursor: Cursor, page: Page): P
        AND block_number=$3 AND (transaction_index,log_index)>($4,$5)
        ORDER BY transaction_index,log_index LIMIT $6
      )
-     SELECT l.*, n.event_id AS native_id,
+     SELECT l.*, n.event_id AS native_id, r.event_id AS registration_id, m.registration_event_id AS market_registration_id,
        CASE WHEN p.vault IS NOT NULL THEN jsonb_build_object(
          'vault',p.vault,'holder',p.creator,'shares',p.initial_shares::text,'spent',p.initial_spend::text,
          'seed',p.seed_event_id,'isolated',p.isolated,'first',activity.first,'fills',activity.fills) END AS creation,
@@ -219,6 +227,12 @@ export async function accountPage(db: PoolClient, cursor: Cursor, page: Page): P
      FROM batch l
      LEFT JOIN chain_v1.native_registration n ON n.scope_id=l.scope_id AND n.generation_id=l.generation_id
        AND n.stream_id=l.stream_id AND n.event_id=l.event_id AND n.factory=l.source_id AND n.factory=l.emitter
+     LEFT JOIN chain_v1.route_registration r ON r.scope_id=l.scope_id AND r.generation_id=l.generation_id
+       AND r.stream_id=l.stream_id AND r.event_id=l.event_id AND r.executor=l.source_id AND r.executor=l.emitter
+       AND r.route_policy_version=1 AND r.route_digest=l.topics[4]
+     LEFT JOIN chain_v1.clanker_market m ON m.scope_id=l.scope_id AND m.generation_id=l.generation_id
+       AND m.stream_id=l.stream_id AND m.event_id=l.event_id AND m.executor=l.source_id AND m.executor=l.emitter
+       AND m.pool_id=l.topics[3]
      LEFT JOIN chain_v1.portfolio p ON p.scope_id=l.scope_id AND p.generation_id=l.generation_id AND p.stream_id=l.stream_id
        AND p.creation_event_id=l.event_id AND p.factory=l.emitter AND p.factory=l.source_id AND p.source_id=p.factory
        AND p.vault=p.token AND p.launch_block=l.block_number

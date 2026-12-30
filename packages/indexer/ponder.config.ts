@@ -1,5 +1,6 @@
 import { createConfig, factory } from "ponder";
-import { escrowEvents, factoryEvents, nativeEvents, vaultEvents } from "./src/events.js";
+import { escrowEvents, executorEvents, factoryEvents, nativeEvents, vaultEvents } from "./src/events.js";
+import { activeExecutor } from "./src/sources.js";
 import { localTransport } from "./src/transport.js";
 import { parseIndexerSettings } from "./settings.js";
 import { verifySources } from "./src/deployment.js";
@@ -38,6 +39,7 @@ const depositBounds = {
 };
 const v5 = deposits.filter((item) => item.executionVersion === 5);
 const native = sources.find((item) => item.issuanceModel === "native");
+export const executor = activeExecutor(sources);
 
 export default createConfig({
   database: {
@@ -79,6 +81,10 @@ export default createConfig({
         ? { local: { ...bounds, address: native.contracts.factory, startBlock: native.deploymentBlock } }
         : {},
       abi: nativeEvents,
+    },
+    LocalExecutor: {
+      chain: executor ? { local: { ...bounds, address: executor.executor, startBlock: executor.deploymentBlock } } : {},
+      abi: executorEvents,
     },
   },
   blocks: { Local: { chain: "local", interval: 1, ...bounds } },

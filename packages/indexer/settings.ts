@@ -1,5 +1,13 @@
 import { err, none, ok, some, type Result } from "@fusion/catalog-contracts";
-import { contractAddress, blockHash, jsonSetting, localSources, forkPin, type ForkPin } from "./src/sources.js";
+import {
+  activeExecutor,
+  contractAddress,
+  blockHash,
+  jsonSetting,
+  localSources,
+  forkPin,
+  type ForkPin,
+} from "./src/sources.js";
 import { z } from "zod";
 
 export const indexId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/);
@@ -80,26 +88,32 @@ const local = common
     { path: ["PONDER_END_BLOCK"] },
   )
   .refine(
-    ({ PONDER_LOCAL_SOURCES: sources, PONDER_LOCAL_PIN: pin }) =>
-      !pin ||
-      (sources[0]?.issuanceModel === "clanker-vault" &&
-        sources[0].routePolicyVersion === 1 &&
-        sources.every(
-          (item) =>
-            item.deploymentBlock > pin.blockNumber &&
-            item.settlementToken === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-        )),
+    ({ PONDER_LOCAL_SOURCES: sources, PONDER_LOCAL_PIN: pin }) => {
+      const [active] = sources;
+      const executor = activeExecutor(sources);
+      if (active?.issuanceModel !== "clanker-vault") return false;
+      if (active.routePolicyVersion !== 1) return !pin;
+      return (
+        !!executor &&
+        active.settlementToken === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" &&
+        (!pin ||
+          (executor.deploymentBlock > pin.blockNumber &&
+            sources.every((item) => item.deploymentBlock > pin.blockNumber)))
+      );
+    },
     { path: ["PONDER_LOCAL_PIN"] },
   )
   .transform((env) => {
     const sources = env.PONDER_LOCAL_SOURCES;
-    const first = sources.reduce((a, b) => (a.deploymentBlock <= b.deploymentBlock ? a : b));
+    const factory = sources.reduce((a, b) => (a.deploymentBlock <= b.deploymentBlock ? a : b));
+    const executor = activeExecutor(sources);
+    const first = executor && executor.deploymentBlock < factory.deploymentBlock ? executor : factory;
     return {
       ...shared(env),
       mode: "local" as const,
       sources,
       pin: env.PONDER_LOCAL_PIN ? some(env.PONDER_LOCAL_PIN) : none<ForkPin>(),
-      factory: first.contracts.factory,
+      factory: factory.contracts.factory,
       startBlock: first.deploymentBlock,
       anchorHash: first.anchorHash,
     };

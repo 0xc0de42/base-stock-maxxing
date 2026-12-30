@@ -1,5 +1,8 @@
 // Published with the same scoped, read-only view switch as the event ledger.
 export const projectionColumns = {
+  route_registration:
+    "event_id, executor, factory, verifier, route_policy_version, asset, issuer, route_digest, position_id, attestation_position_id, route, evidence, binding_block, binding_hash",
+  clanker_market: "event_id, executor, asset, pool_id, tick_spacing, registration_event_id",
   vault_binding:
     "vault, source_id, version, settlement_token, binding_block, binding_hash, creation_event_id, implementation, assets, metadata_uri, deposit_rate, withdrawal_rate, accumulation_bps",
   vault_state: "vault, supply, closed, cash_balance, last_event_id",

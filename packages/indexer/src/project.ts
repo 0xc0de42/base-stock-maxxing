@@ -106,6 +106,9 @@ export async function applyEvent(db: Db, stream: Stream, raw: RawEvent, event: L
   switch (kind) {
     case "PortfolioCreated":
       throw new Error("UNEXPECTED_CREATION");
+    case "RouteRegistered":
+    case "ClankerMarketRegistered":
+      throw new Error("UNEXPECTED_EXECUTOR_EVENT");
     case "PortfolioLaunched":
       await db.insert(nativeRegistration).values({ ...stream, eventId, factory: emitter, ...event.args });
       return;

@@ -34,7 +34,13 @@ const deployment = {
   anchorHash: word(50),
   codeHashes: { factory: word(1), implementation: word(2), executor: word(3) },
 };
-const active = { ...deployment, issuanceModel: "clanker-vault", executionVersion: 5, routePolicyVersion: 1 };
+const active = {
+  ...deployment,
+  issuanceModel: "clanker-vault",
+  executionVersion: 5,
+  routePolicyVersion: 1,
+  executorDeployment: { deploymentBlock: 49, anchorHash: word(49), verifier: address(7) },
+};
 const previous = {
   ...deployment,
   contracts: { ...deployment.contracts, factory: address(4) },
@@ -69,6 +75,10 @@ await test("fork configuration binds all sources to the same pin and starts at t
   assert.equal(result.value.mode, "local");
   assert.equal(result.value.startBlock, 20);
   assert.equal(result.value.anchorHash, legacy.anchorHash);
+  const single = parseIndexerSettings({ ...settings, PONDER_LOCAL_SOURCES: JSON.stringify([active]) });
+  assert.equal(single.kind, "ok");
+  assert.equal(single.value.startBlock, active.executorDeployment.deploymentBlock);
+  assert.equal(single.value.anchorHash, active.executorDeployment.anchorHash);
   for (const changed of [
     { PONDER_FACTORY_ADDRESS: address(1) },
     { PONDER_END_BLOCK: "49" },
@@ -80,6 +90,10 @@ await test("fork configuration binds all sources to the same pin and starts at t
       [active, native, legacy],
       [active, { ...legacy, chainId: 8453 }],
       [{ ...active, routePolicyVersion: undefined }],
+      [{ ...active, executorDeployment: undefined }],
+      [{ ...active, executorDeployment: { ...active.executorDeployment, deploymentBlock: 19 } }],
+      [{ ...active, executorDeployment: { ...active.executorDeployment, deploymentBlock: 51 } }],
+      [{ ...active, executorDeployment: { ...active.executorDeployment, verifier: zeroAddress } }],
       [{ ...active, deploymentBlock: 19 }],
       [{ ...active, contracts: { ...active.contracts, executor: zeroAddress } }],
       [{ ...active, codeHashes: { ...active.codeHashes, implementation: zeroHash } }],

@@ -1,19 +1,22 @@
 import { isDeepStrictEqual } from "node:util";
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { Event } from "ponder:registry";
 import { feeEscrow, portfolio, vaultState } from "ponder:schema";
 import { getAddress, type Address } from "viem";
 import { z } from "zod";
 import { log, position } from "./creation.js";
 import type { BindingClient } from "./deployment.js";
-import { creationTopic, decodeLocalLog, escrowTopics, launchTopic, vaultTopics } from "./events.js";
+import { creationTopic, decodeLocalLog, escrowTopics, executorTopics, launchTopic, vaultTopics } from "./events.js";
 import { verifyFills, type FillError, type VaultActivity } from "./fills.js";
 import { rawEvent, type Db, type RawEvent, type Stream } from "./project.js";
-import type { LocalSource } from "./sources.js";
+import { applyRegistration, type MarketEvidence, type RegistrationError } from "./registration.js";
+import { activeExecutor, type LocalSource } from "./sources.js";
 
 type Block = Event<"Local:block">["block"];
 const retained = position.extend({
   status: z.enum(["success", "reverted"]),
+  from: log.shape.address,
+  to: log.shape.address.nullable(),
   logs: z.array(log.extend(position.shape)),
   cumulativeGasUsed: z.bigint().nonnegative(),
 });
@@ -69,14 +72,16 @@ export async function verifyBlock(
   sources: LocalSource[],
   block: Block,
   rows: RawEvent[],
-): Promise<Result<void, Failure | FillError>> {
+): Promise<Result<void, Failure | FillError | RegistrationError>> {
   const result = await evidence(client, block);
   if (result.kind === "error") return result;
   let next = 0;
   const launches = new Map<string, (typeof portfolio.$inferSelect)["vault"]>();
   const fills = new Map<string, number>();
   const activity = new Map<Address, VaultActivity>();
+  const executor = activeExecutor(sources);
   for (const receipt of result.value) {
+    let market: Option<MarketEvidence> = none();
     const transaction = { hash: receipt.transactionHash, transactionIndex: receipt.transactionIndex };
     for (const entry of receipt.logs) {
       const [topic] = entry.topics;
@@ -92,6 +97,9 @@ export async function verifyBlock(
         )
           return err({ code: "INVALID_EVENT_LOG" });
         sourceId = factory?.contracts.factory;
+      } else if (executor && entry.address === executor.executor && executorTopics.has(topic)) {
+        if (BigInt(executor.deploymentBlock) > block.number) return err({ code: "INVALID_EVENT_LOG" });
+        sourceId = executor.executor;
       } else if (vaultTopics.has(topic)) {
         sourceId = (await db.find(portfolio, { ...stream, vault: entry.address }))?.sourceId;
         vault = entry.address;
@@ -113,7 +121,15 @@ export async function verifyBlock(
         group.records.push({ transactionIndex: transaction.transactionIndex, event: decoded });
         activity.set(key, group);
       }
-      if (decoded.eventName === "PortfolioCreated") {
+      if (decoded.eventName === "ClankerMarketRegistered") {
+        if (market.kind === "some") return err({ code: "INVALID_ROUTE_PROOF" });
+        market = some({ ...decoded.args, logIndex: raw.logIndex, eventId: raw.eventId });
+      } else if (decoded.eventName === "RouteRegistered") {
+        if (!executor) return err({ code: "INVALID_EVENT_LOG" });
+        const proof = await applyRegistration(client, db, stream, executor, receipt, raw, decoded.args, market);
+        if (proof.kind === "error") return proof;
+        market = none();
+      } else if (decoded.eventName === "PortfolioCreated") {
         launches.set(decoded.args.vault.toLowerCase(), decoded.args.vault);
       } else if (
         decoded.eventName === "Deposited" ||
@@ -123,6 +139,7 @@ export async function verifyBlock(
         fills.set(entry.address, (fills.get(entry.address) ?? 0) + 1);
       }
     }
+    if (market.kind === "some") return err({ code: "INVALID_ROUTE_PROOF" });
   }
   if (next !== rows.length) return err({ code: "INCOMPLETE_BLOCK" });
   for (const [vault, group] of activity) {

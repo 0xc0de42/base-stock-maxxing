@@ -67,9 +67,23 @@ function validateGroups(
       if (!available || log.emitter !== log.sourceId) return err({ code: "INVALID_PAGE" });
       deposits.set(log.sourceId, available - 1);
     }
-    if (log.kind === "PortfolioLaunched" && log.emitter !== log.sourceId) return err({ code: "INVALID_PAGE" });
+    if (
+      (log.kind === "PortfolioLaunched" || log.kind === "RouteRegistered" || log.kind === "ClankerMarketRegistered") &&
+      log.emitter !== log.sourceId
+    )
+      return err({ code: "INVALID_PAGE" });
+    if (
+      previous?.kind === "ClankerMarketRegistered" &&
+      (log.kind !== "RouteRegistered" ||
+        previous.transactionHash !== log.transactionHash ||
+        previous.emitter !== log.emitter ||
+        previous.logIndex + 1 !== log.logIndex ||
+        previous.topics[1] !== log.topics[1])
+    )
+      return err({ code: "INVALID_PAGE" });
     previous = log;
   }
+  if (previous?.kind === "ClankerMarketRegistered") return err({ code: "INVALID_PAGE" });
   return ok(undefined);
 }
 
