@@ -6,7 +6,7 @@ const admin = "postgresql://postgres:admin@postgres/fusion";
 const migrator = "postgresql://migrator:migration@postgres/fusion";
 const invalid = { kind: "error", error: { code: "INVALID_MIGRATION_CONFIG" } };
 
-test("separate the installer, schema migration and publisher logins", async () => {
+await test("separate the installer, schema migration and publisher logins", async () => {
   const migration = { MIGRATOR_DATABASE_URL: migrator };
   for (const url of [admin, migrator + "?role=postgres", migrator.replace("@postgres", "@outside.test")]) {
     assert.deepEqual(await runDatabaseCommand("migrate", { MIGRATOR_DATABASE_URL: url }), invalid);
