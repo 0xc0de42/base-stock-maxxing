@@ -35,7 +35,7 @@ export function openReaderPool(config: ReaderConfig, onError: () => void): Pool 
   return pool;
 }
 
-async function database<T>(run: () => Promise<Stored<T>>): Promise<Stored<T>> {
+export async function database<T>(run: () => Promise<Stored<T>>): Promise<Stored<T>> {
   try {
     return await run();
   } catch (cause) {

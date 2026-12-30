@@ -1,6 +1,7 @@
 import { none, type Option } from "@fusion/catalog-contracts";
 import type { Address } from "viem";
 import { parseReaderConfig } from "./manifest.js";
+import { runReviews } from "./review/worker.js";
 import { routeWake } from "./route-wake.js";
 import { createChainReader } from "./runtime.js";
 import { openReaderPool } from "./store.js";
@@ -17,6 +18,10 @@ async function main(): Promise<void> {
   process.once("SIGINT", () => stop.abort());
   const pool = openReaderPool(config.value, () => console.error("READER_DATABASE_IO"));
   const wake = routeWake(config.value.databaseUrl, stop.signal, () => console.error("READER_LISTEN_IO"));
+  const reviews = runReviews(config.value, pool, stop.signal).catch((cause: unknown) => {
+    stop.abort();
+    return cause instanceof Error ? cause : new Error("Unexpected review failure");
+  });
   try {
     const reader = createChainReader(config.value, pool);
     let nextSample = 0;
@@ -52,7 +57,13 @@ async function main(): Promise<void> {
       await wake.wait(Math.min(nextHead, nextSample) - Date.now());
     }
   } finally {
-    await Promise.all([wake.close(), pool.end()]);
+    stop.abort();
+    try {
+      const [, defect] = await Promise.all([wake.close(), reviews]);
+      if (defect) throw defect;
+    } finally {
+      await pool.end();
+    }
   }
 }
 

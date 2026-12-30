@@ -1,4 +1,4 @@
-import { Interface, isAddress, keccak256, toQuantity } from "ethers";
+import { isAddress, keccak256, toQuantity } from "ethers";
 import { z } from "zod";
 import {
   addressSchema,
@@ -18,6 +18,7 @@ type Config = {
   executionVersion: VaultVersion;
   factory: string;
   implementation: string;
+  executor?: string;
   baseHash: string;
   baseBlock: number;
 };
@@ -64,7 +65,12 @@ async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise
   if (code.kind === "error") return code;
   if (quote.kind === "error") return quote;
   if (executor.kind === "error") return executor;
-  if (version.value !== BigInt(executionVersion) || code.value !== implementation || quote.value !== usdc)
+  if (
+    version.value !== BigInt(executionVersion) ||
+    code.value !== implementation ||
+    quote.value !== usdc ||
+    (config.executor !== undefined && executor.value !== config.executor.toLowerCase())
+  )
     return failure("WRONG_FACTORY");
   const { sender } = action;
   let vault: string;

@@ -36,17 +36,19 @@ async function simulate(ctx: IndexedContext, input: unknown) {
   const result = await requestReview(ctx, { kind: "basket", action });
   if (ctx.store.signal.aborted) return failure("CANCELLED");
   if (result.kind === "error") {
+    if (result.error.code === "REVIEW_BUSY") return failure("BUSY");
     if (result.error.code === "READ_TIMEOUT") return failure("TIMEOUT");
     if (result.error.code === "STALE_BATCH") return failure("STALE_HASH");
     return unavailable;
   }
-  const body = decodeNestedResult(action, result.value);
+  const body = decodeNestedResult(action, result.value.result);
   if (body.kind === "ok") {
     const target = action.kind === "create" ? ctx.fork.factory : action.vault.toLowerCase();
     if (body.value.factory.toLowerCase() !== ctx.fork.factory || body.value.target.toLowerCase() !== target)
       return failure("WRONG_FACTORY");
     const current = await currentReviewBlock(ctx);
-    if (current.kind === "error" || !current.value) return failure("STALE_HASH");
+    if (current.kind === "error" || !current.value || result.value.expiresAt <= Date.now())
+      return failure("STALE_HASH");
   }
   return { status: 200, body };
 }
@@ -97,11 +99,12 @@ async function admissionsFor(ctx: IndexedContext, request: NestedCatalogRequest,
   const draftDigest = await reviewDigest([ctx.fork.factory, request.draftKey, ...selected]);
   const reviewed = await requestReview(ctx, { kind: "child", draftDigest, selected, candidates });
   if (reviewed.kind === "error") return;
-  const reply = childAnswers.safeParse(reviewed.value);
+  const reply = childAnswers.safeParse(reviewed.value.result);
   if (!reply.success || reply.data.draftDigest !== draftDigest || reply.data.answers.length !== candidates.length)
     return;
   if (reply.data.answers.some(({ child, count }, i) => candidates[i].child !== child || candidates[i].count !== count))
     return;
+  snapshot.expires = Math.min(snapshot.expires, reviewed.value.expiresAt);
   for (const { child, admission } of reply.data.answers) snapshot.admissions.set(child, admission);
 }
 
@@ -131,7 +134,7 @@ async function catalog(ctx: IndexedContext, input: unknown) {
   if (!snapshot || snapshot.key !== key || snapshot.expires <= Date.now()) return stale;
   const current = await currentReviewBlock(ctx);
   if (current.kind === "error") return unavailable;
-  if (!current.value) return stale;
+  if (!current.value || snapshot.expires <= Date.now()) return stale;
   pages.set(store.pool, snapshot);
   return catalogPage(q, snapshot.collection, snapshot.admissions, snapshot.tokens);
 }

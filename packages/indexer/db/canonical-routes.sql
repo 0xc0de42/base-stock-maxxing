@@ -197,7 +197,7 @@ WHERE q.requested_at<=now() AND q.deadline>clock_timestamp();
 
 -- The outer join distinguishes a pending answer from a lost binding.
 CREATE OR REPLACE VIEW fusion_app.current_review WITH (security_barrier=true) AS
-SELECT q.scope_id,q.generation_id,q.request_id,q.action_digest,q.block_hash,q.sender,r.result
+SELECT q.scope_id,q.generation_id,q.request_id,q.action_digest,q.block_hash,q.sender,r.result,r.expires_at
 FROM chain_ops.pending_review q LEFT JOIN chain_ops.review_result r
   ON q.scope_id=r.scope_id AND q.generation_id=r.generation_id AND q.request_id=r.request_id
   AND q.action_digest=r.action_digest AND q.manifest_hash=r.manifest_hash
@@ -207,3 +207,18 @@ FROM chain_ops.pending_review q LEFT JOIN chain_ops.review_result r
   AND r.expires_at>clock_timestamp() AND r.expires_at<=q.deadline;
 GRANT SELECT ON chain_ops.pending_review TO chain_reader;
 GRANT SELECT ON fusion_app.review_checkpoint, fusion_app.current_review TO fusion;
+
+-- Child evidence is a projection of the same short-lived result. Retaining
+-- another copy would extend the lifetime of a draft beyond its request.
+CREATE OR REPLACE VIEW chain_ops.child_probe WITH (security_barrier=true) AS
+SELECT q.scope_id,q.generation_id,q.request_id,q.manifest_hash,q.deployment_hash,
+       q.block_hash,q.policy_version,q.payload->>'draftDigest' AS draft_digest,
+       a.item->>'child' AS child,a.item->'count' AS selection_count,a.item->>'admission' AS admission,r.expires_at
+FROM chain_ops.pending_review q JOIN fusion_app.current_review r USING (scope_id,generation_id,request_id,action_digest,block_hash)
+CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.result->'answers')='array'
+  THEN r.result->'answers' ELSE '[]'::jsonb END) WITH ORDINALITY AS a(item,position)
+WHERE q.sender IS NULL AND q.payload->>'draftDigest'=r.result->>'draftDigest'
+  AND a.item->>'admission' IN ('eligible','unknown','unavailable')
+  AND a.item->>'child'=q.payload->'candidates'->(a.position::int-1)->>'child'
+  AND a.item->'count'=q.payload->'candidates'->(a.position::int-1)->'count';
+GRANT SELECT ON chain_ops.child_probe TO chain_reader;

@@ -33,7 +33,7 @@ function nonzeroAddress(value: unknown): value is string {
 /** Every address, limit and funding that a launch relies on, read at one block.
  * The caller rechecks its block hash after all number-tagged contract reads. */
 export async function verifyVaultWiring(provider: AbstractProvider, manifest: IndexedVaultDeployment,
-  blockNumber: number): Promise<void> {
+  blockNumber: number, expectedPreviewHash?: string): Promise<void> {
   if (manifest.routePolicyVersion !== 1 || manifest.chainId !== 31337 ||
       !Number.isSafeInteger(blockNumber) || blockNumber < manifest.deploymentBlock ||
       (await provider.getNetwork()).chainId !== 31337n)
@@ -57,6 +57,7 @@ export async function verifyVaultWiring(provider: AbstractProvider, manifest: In
       policy !== BigInt(manifest.routePolicyVersion) || !nonzeroAddress(verifier))
     throw new VaultWiringError("Vault factory or route policy mismatch.");
   if (!isHexString(code, true) || !previewRuntimeHashes.has(keccak256(code)) ||
+      (expectedPreviewHash !== undefined && keccak256(code) !== expectedPreviewHash) ||
       !sameAddress(target, contracts.factory) || !nonzeroAddress(funder))
     throw new VaultWiringError("Vault preview binding mismatch.");
 

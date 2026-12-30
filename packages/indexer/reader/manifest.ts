@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { keccak256, stringToHex, type Hash } from "viem";
 import { z } from "zod";
-import { blockHash, forkPin, jsonSetting, localSources } from "../src/sources.js";
+import { blockHash, contractAddress, forkPin, jsonSetting, localSources } from "../src/sources.js";
 import { parseReaderSettings, type ReaderSettings, type ReaderSettingsError } from "./settings.js";
 
 // The launcher passes the approved deployment, never Ponder's environment or
@@ -11,6 +11,7 @@ const fields = {
   sources: localSources,
   multicallCodeHash: blockHash,
   settlementCodeHash: blockHash,
+  preview: z.strictObject({ address: contractAddress, codeHash: blockHash }).optional(),
 };
 const manifest = z
   .discriminatedUnion("profile", [

@@ -1,7 +1,5 @@
-// The shared valuation adapters consume ethers CommonJS providers.
-import ethers = require("ethers");
-const { Contract, Interface, ZeroAddress, ZeroHash, isError, isHexString, keccak256 } = ethers;
-type JsonRpcProvider = ethers.JsonRpcProvider;
+import { Interface, ZeroAddress, ZeroHash, isError, isHexString, keccak256 } from "ethers";
+import { Contract, type JsonRpcProvider } from "./provider.cjs";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI } from "../../../fusion-read/src/indexAbi.js";
 import type { IndexedVaultDeployment } from "../../../fusion-read/src/indexDeployment.js";

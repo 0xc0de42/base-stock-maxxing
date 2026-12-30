@@ -2,7 +2,12 @@ import { Client } from "pg";
 
 // LISTEN is a hint. Reconcile the durable queue after subscribing, after a
 // disconnect and on a bounded timer even if a notification was lost.
-export function routeWake(databaseUrl: string, signal: AbortSignal, onError: () => void) {
+export function routeWake(
+  databaseUrl: string,
+  signal: AbortSignal,
+  onError: () => void,
+  channel: "route_work" | "review_work" = "route_work",
+) {
   let client: Client | undefined;
   let resolveWait: (() => void) | undefined;
   let pending = false;
@@ -30,7 +35,7 @@ export function routeWake(databaseUrl: string, signal: AbortSignal, onError: () 
     connection.on("notification", wake);
     try {
       await connection.connect();
-      await connection.query("LISTEN route_work");
+      await connection.query(channel === "route_work" ? "LISTEN route_work" : "LISTEN review_work");
       client = connection;
       wake();
     } catch (cause) {
@@ -60,5 +65,5 @@ export function routeWake(databaseUrl: string, signal: AbortSignal, onError: () 
     client = undefined;
     await connection?.end();
   }
-  return { subscribe, wait, close };
+  return { subscribe, wait, close, wake };
 }
