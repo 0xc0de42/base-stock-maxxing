@@ -42,7 +42,7 @@ Run `npm run test:fork-startup` with Docker Compose available. It exercises the 
 
 ## Startup configuration by owner
 
-The example values are explicit inputs. The application does not copy them into a missing environment. The [catalog schema](../../backend/src/config/env.ts), the [shared and Next schemas](../../packages/fusion-read/src/runtimeConfig.ts) and the [launcher schema](../../scripts/demo/anvil-settings.cts) define numeric bounds. Flags use exactly `0` or `1`.
+The example values are explicit inputs. The application does not copy them into a missing environment. The [catalog schema](../../backend/src/indexing/config.ts), the [shared and Next schemas](../../packages/fusion-read/src/runtimeConfig.ts) and the [launcher schema](../../scripts/demo/anvil-settings.cts) define numeric bounds. Flags use exactly `0` or `1`.
 
 | Owner | Required settings | Validation |
 | --- | --- | --- |

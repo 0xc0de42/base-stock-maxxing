@@ -7,24 +7,24 @@ The operator selector is `ENV=DEV` locally and `ENV=STAGING` for automated stagi
 ## Setup
 
 1. Run `npm run setup` on the clean worktree. Copy each `deploy/env/dev/*.env.example` to the corresponding filename without `.example` with mode 0600. Do not overwrite existing settings.
-2. Set the same randomly generated 32-byte hex `BACKEND_SERVICE_TOKEN` in frontend.env and gateway.env. Supply an archive-capable Base upstream only in anvil.env. Keep credentials out of logs and build contexts. The compose example uses three historical slots for a smoke run.
+2. Put a shared random 32-byte hex `BACKEND_SERVICE_TOKEN` in frontend.env and backend.env. Generate **five distinct** 32-byte lowercase hex database passwords. Match the postgres password to the administrator URL in db-bootstrap.env and fill the four role passwords there. Place each role's password in its own connection URL, including both URLs in publish.env. Set the Anvil upstream only in anvil.env and the dedicated read-only `PONDER_BASE_RPC_URL` only in ponder.env. Keep all credentials out of logs and build contexts.
 3. Run `docker build -f docker/Dockerfile -t fusion-split:dev .`. The current dev overlay uses a single image with different service commands. Set SPLIT_IMAGE in compose.env to the tag built.
 4. Run `npm run demo:split -- init` once on an empty project. The launcher verifies the pinned Base executable and selects the fork before starting bootstrap. If initialization is interrupted inspect the existing volumes, pin, bootstrap and funding files before any retry.
 5. Run `npm run demo:split -- status`. Check the app at http://127.0.0.1:34177 and the disposable wallet endpoint at http://127.0.0.1:8546. Confirm chain 31337 and pin before signing. Do not use real keys or funds. The wallet listener is intended for a trusted development machine only.
 6. Run `npm run demo:split -- populate` for the original smoke scenario. Confirm on-chain receipts and journal state before resuming interrupted jobs. This command does not add the curated cohort.
-7. Use `npm run demo:split -- stop` for a graceful checkpoint and `npm run demo:split -- resume` to verify and reopen the same generation. Avoid deleting volumes.
+7. Use `npm run demo:split -- stop` for a graceful checkpoint and `npm run demo:split -- resume` to verify and reopen the saved chain in a fresh index generation. Retain the matching database, chain, operations and identity volumes.
 
 ## Boundaries
 
-The frontend has no mounts and calls gateway:8080 with a service credential. The gateway shares the Anvil network namespace with the backend. The catalog and both RPC listeners bind only to loopback inside that namespace. Wallet traffic on 8546 accepts restricted reads and individually signed chain-31337 raw transactions. Read batches reject unknown or write methods. The service RPC path rejects writes.
+The frontend authenticates to Fusion at `http://backend:3001`. Only the frontend and wallet publish development ports on loopback. The browser uses the wallet origin for signed sends. The frontend forwards approved reads to `http://anvil:8546` without credentials. Fusion has no default network route or node transport. It can reach the SQL endpoint and PostgreSQL.
 
-GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload contains the pin, parsed manifest and a generation digest. A backend restart is required after a generation change. Identity documents live under /var/lib/fusion/metadata. POST /api/v1/identity requires the canonical origin. GET /api/v1/identity/{hash} verifies the stored digest. This fork-only service uses content addressing. External signed metadata publishing remains disabled.
+The fork launcher owns the loopback queue on 8545 and Anvil on 18567. Trusted Ponder and reader processes share this namespace. Ponder binds SQL to its private network interface. The reader has no HTTP listener. Separate Unix sockets carry launcher runtime checks, local health probes, host deployment checks and privileged operations. See [the startup and recovery checks](INDEXER-RUNTIME.md).
 
 ## Frontend settings
 
 `loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them when the server starts and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`. The read-only RPC proxy then sends nothing either and answers 502 `RPC_UNAVAILABLE`.
 
-`/api/config`, identity uploads and the approval check take their settings and the deployment from the same place. With refused settings, `/api/config` answers `configured: false`, identity uploads answer 503 `IDENTITY_UNAVAILABLE` (500 `INVALID_IDENTITY_ORIGIN` if `FUSION_IDENTITY_ORIGIN` is the refused one), and the approval check releases nothing. `/api/identity/<sha256>` reads the local app's `FUSION_IDENTITY_DIRECTORY` or the gateway, and answers 503 with refused settings.
+`/api/config`, identity uploads and the approval check take their settings and the deployment from the same place. With refused settings, `/api/config` answers `configured: false`, identity uploads answer 503 `IDENTITY_UNAVAILABLE` (500 `INVALID_IDENTITY_ORIGIN` if `FUSION_IDENTITY_ORIGIN` is the refused one), and the approval check releases nothing. `/api/identity/<sha256>` reads the local app's `FUSION_IDENTITY_DIRECTORY` or Fusion, and answers 503 with refused settings.
 
 ## Frontend logging
 
@@ -58,7 +58,7 @@ The page's chain reads don't use this client. They go to `/api/rpc` through the 
 
 On the server, `serviceClient` in [`service.ts`](../../frontend/src/fusion/catalog/service.ts) is the same client for the backend service. Before it sends, it adds the address and, for a split deployment, the service token. Refused settings count as a 503 of the service. The routes under `/api/v1` for asset lists, assets, health, nested indexes and route checks use it, and so does the read of the runtime. They read what the browser sent with `readRequestJson` in [`requestBody.ts`](../../frontend/src/net/requestBody.ts), which has a size limit too. Any failure of the service gets the route's own answer, for example 503 `ASSETS_UNAVAILABLE`.
 
-The routes for identities and the approval check use `serviceClient` too. `/api/identity/<sha256>` passes on the stored bytes unchanged, and reads and uploads keep the status of a refusal. The approval check answers 404 without evidence and 409 for any other refusal or a proof that doesn't match. All three answer 503 if the gateway gives no usable reply.
+The routes for identities and the approval check use `serviceClient` too. `/api/identity/<sha256>` passes on the stored bytes unchanged, and reads and uploads keep the status of a refusal. The approval check answers 404 without evidence and 409 for any other refusal or a proof that doesn't match. All three answer 503 if Fusion gives no usable reply.
 
 `/api/rpc` uses `serviceClient` in a split deployment and a plain client for the node of the local app. It waits `RPC_REQUEST_TIMEOUT_MS` and answers 504 `RPC_TIMEOUT` when that passes, when the connection times out first, or on a 408 or 504. A 429 stays 429 `RPC_CAPACITY`. Everything else, including a reply that doesn't answer every call of the request, is 502 `RPC_UNAVAILABLE`.
 
@@ -88,40 +88,20 @@ A browser can block its storage, and storage can be full. The settings, favourit
 
 Browser storage can also hold anything. [`savedSettings.ts`](../../frontend/src/fusion/shell/savedSettings.ts) checks each saved field of the quick buy and design settings. One that can't be used gets its default, and `settings.invalid` is logged with the storage `key` and the `field`, or only the `key` when nothing in it is readable. What was saved is never logged.
 
-## Gateway settings
+## Service settings
 
-`loadGatewayEnv` in [`backend/src/config/env.ts`](../../backend/src/config/env.ts) reads the gateway's settings once at start. The shapes shared with the frontend come from [`splitConfig.ts`](../../packages/fusion-read/src/splitConfig.ts).
+The [API configuration](../../backend/src/indexing/config.ts) verifies its database role, approved runtime, scope, deployment hash, instance, generation and service identity before binding. [Provisioning](../../scripts/indexer/provision.mts) verifies the deployment on the private queue and atomically publishes a sanitized binding. API, Ponder and reader each read this binding and receive a separate environment.
 
-| Setting | Dev | Stage |
-| --- | --- | --- |
-| `APP_ENV` | `dev` | `stage` |
-| `PUBLIC_APP_ORIGIN` | `http://127.0.0.1:<port>` | An HTTPS origin with a public hostname |
-| `BACKEND_AUTH_MODE` | `token` | `oidc` |
-| `BACKEND_SERVICE_TOKEN` | At least 32 characters without whitespace | Must be absent |
-| `VERCEL_OWNER_ID` | Not used | The Vercel team (`team_...`) |
-| `VERCEL_PROJECT_ID` | Not used | The Vercel project (`prj_...`) |
-| `STAGE_DEPLOYMENT_IDS` | Not used | Authorized deployments (`dpl_...`), separated by commas |
-| `LOG_LEVEL` | Optional; `debug`, `info` (default), `warn` or `error` | The same |
-| `STAGE_APPROVAL_REMOVAL` | Not used | Optional; see [below](#recovering-a-removed-stage-approval) |
-
-The gateway also refuses settings that belong to another role, such as `RPC_URL` or `PINATA_JWT`. On a missing or invalid setting it exits 1 before listening and prints one JSON line on stderr with `event` set to `config.invalid`, the error `code` and the setting's name in `field`. The line never contains the value. An invalid `STAGE_APPROVAL_REMOVAL` record does not stop the gateway; the recovery route answers 404 or 409 instead.
-
-On SIGTERM the gateway answers its open requests before it exits. If one of its ports is already in use, it exits 1. See the [crash policy](CATALOG-SERVER.md#start-shutdown-and-crash-policy).
+Local requests use the shared service token. Staging uses Vercel Preview OIDC and an explicit team, project and authorized deployment list. Replace the protected list at `/run/fusion/stage/preview/deployments` atomically and signal the backend with SIGHUP. An invalid update keeps the previous list. Test both the new Preview and rollback before removing the previous deployment.
 
 ## Checks and limits
 
-Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Compose launcher for other scenarios. APP_ENV is absent on that launcher. The split role templates under deploy/env/stage describe an isolated Preview with OIDC. The stage overlay does not configure TLS; on Lightsail, the separate `compose.ingress.yaml` overlay adds Caddy for the fixed HTTPS origins (see LIGHTSAIL-DEPLOYMENT.md). Do not expose the dev listeners externally. Stage ingress, protected Preview authorization, recovery and real wallet flows require independent verification before rollout.
+Run `npm run test:split`, `npm run test:fork-startup` and `npm run test:indexer:wallet`. The launcher counts individual operations across all public requests and caps both request concurrency and request size. Internal verification and indexing retain queue capacity. The wallet rejects mixed write batches and submissions for other chains.
 
 ## Stage background processing
 
-Only one catalog backend should share the VM's Anvil instance. In stage the backend starts at most one background operation at a time across the historical scanner, provider hints and route sweep. A tick that finds an HTTP request in progress or another background task running defers until a later tick. A new HTTP request can start immediately. Previously issued RPCs still run to completion, and the gateway and Anvil have separate request queues.
-
-Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the `source` field on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
-
-Stage uses `ANVIL_STATE_INTERVAL_SECONDS=300`. Anvil also saves state on graceful shutdown. A crash can lose changes since the last completed save. Keep the instance running until the final write has completed before copying or restoring a checkpoint. Verify the fork pin, head, balances and deployment receipts before enabling the gateway after a restore.
+A single Ponder service follows 31337 and scans Base up to the verified pin. See [Clanker eligibility](CLANKER-INDEX.md) for the distinction between launch coverage and tradability. Check both alongside the local execution head, canonical coverage, scheduled watermark and oldest pending job.
 
 ## Recovering a removed stage approval
 
-Set `NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN` at preview build time to the same HTTPS origin as `PUBLIC_APP_ORIGIN`. Leave it unset outside stage. Recovery requires the original browser profile and origin because the wallet journal lives in IndexedDB.
-
-The gateway accepts a single operator record in `STAGE_APPROVAL_REMOVAL` only for a witnessed removal of the sole queued approval. Keep the record outside source control. A missing receipt alone cannot establish removal. The authenticated gateway rechecks the deployment, fork, approval, transaction pool and sender nonce before returning evidence. The browser independently checks the matching journal entry and chain state before marking it cancelled. A signing attempt that triggers recovery stops for a fresh review. Remove the operator record after recovery or before replacing the fork.
+Follow the [staging operating procedure](INDEXER-CUTOVER.md). The fork launcher reads `/run/fusion/stage/approval/removal` from a separate read-only mount on each request. Missing evidence returns 404. Conflicting or unverifiable evidence returns 409. The launcher verifies the live fork, deployment, pending transaction and sender nonce. The browser checks the matching journal and approval state again before clearing an entry. Require fresh review before signing. A missing receipt alone is insufficient.
