@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -309,7 +309,10 @@ test(
     interrupted.server.listen(0, host);
     await once(interrupted.server, "listening");
     servers.push(relay, interrupted.server);
-    servers.push(requireOk(await openForkOperations(wallet, interrupted, { ...env, APP_ENV: "stage" }, root)));
+    const startStage = async () =>
+      requireOk(await openForkOperations(wallet, interrupted, { ...env, APP_ENV: "stage" }, root));
+    const beforeRestart = await startStage();
+    servers.push(beforeRestart);
     const directory = join(root, "approval");
     const removal = join(directory, "removal");
     await mkdir(directory, { mode: 0o750 });
@@ -333,6 +336,22 @@ test(
     const mined = await provider.getBlock("latest");
     assert.ok(mined?.hash);
     const retry = { ...evidence, fork: { ...stageFork, headHash: mined.hash } };
+    const journal = join(root, "operations", "unresolved-registration.json");
+    assert.equal((await stat(journal)).mode & 0o777, 0o600);
+    const saved = JSON.parse(await readFile(journal, "utf8"));
+    assert.deepEqual(Object.keys(saved).sort(), [
+      "digest",
+      "executor",
+      "hash",
+      "issuer",
+      "kind",
+      "positionId",
+      "token",
+    ]);
+    assert.equal(saved.hash, mined.transactions[0]);
+    beforeRestart.close();
+    await once(beforeRestart, "close");
+    servers.push(await startStage());
     assert.equal((await stage.readiness(retry.fork)).kind, "error");
     assert.deepEqual(await stage.register(retry), { status: "retry", reason: "RPC_FAILURE" });
     recover();
@@ -342,5 +361,9 @@ test(
     assert.equal((await stage.register({ ...retry, fork: { ...retry.fork, headHash: latest.hash } })).status, "ready");
     assert.equal(count(), 1);
     assert.equal(await provider.getTransactionCount(localVerifier), 1);
+    await assert.rejects(stat(journal), { code: "ENOENT" });
+    await writeFile(journal, "{", { mode: 0o600 });
+    assert.equal((await stage.readiness({ ...retry.fork, headHash: latest.hash })).kind, "error");
+    assert.equal(count(), 1);
   },
 );

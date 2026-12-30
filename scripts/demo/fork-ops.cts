@@ -34,7 +34,7 @@ const settings = z.object({
 });
 
 function operationHandler(config: OperationSettings, queue: LocalRpcQueue, root: string) {
-  const signer = registrationSigner();
+  const signer = registrationSigner(join(root, "operations"));
   const writes = new Map<string, Promise<OperationReply>>();
   let binding: Option<WalletBinding> = none();
 

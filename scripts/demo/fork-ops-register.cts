@@ -1,4 +1,5 @@
-import { none, some, type Option, type RouteStatus } from "@fusion/catalog-contracts";
+import type { RouteStatus } from "@fusion/catalog-contracts";
+import { receiptStorage, type Submitted } from "./fork-ops-receipt.cts";
 import { Contract, Interface, Transaction, ZeroHash, id, zeroPadValue, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { contractReverted } from "../../backend/src/catalog/trading-routes/revert";
@@ -25,16 +26,6 @@ function fresh(evidence: RegistrationEvidence) {
   const remaining = evidence.expiresAtMs - Date.now();
   return remaining > 0 && remaining <= 120_000;
 }
-
-type Submitted = {
-  hash: string;
-  executor: string;
-  token: string;
-  issuer: string;
-  digest: string;
-  kind: bigint;
-  positionId: string;
-};
 
 async function state(provider: JsonRpcProvider, executor: string, token: string, blockTag: number) {
   const contract = new Contract(executor, policy, provider);
@@ -95,14 +86,15 @@ async function reconcile(provider: JsonRpcProvider, tx: Submitted): Promise<Rout
 // the queue's exclusive barrier. Retain the transaction identity, never the
 // signed bytes or a command to replay. Missing or conflicting proof blocks
 // new sends until read-only reconciliation succeeds.
-export function registrationSigner() {
-  let pending: Option<Submitted> = none();
+export function registrationSigner(directory: string) {
+  const receipts = receiptStorage(directory);
   async function settled(provider: JsonRpcProvider) {
-    if (pending.kind === "none") return true;
-    const status = await reconcile(provider, pending.value);
+    const pending = await receipts.load();
+    if (pending.kind === "error") return false;
+    if (pending.value.kind === "none") return true;
+    const status = await reconcile(provider, pending.value.value);
     if (status.status === "retry") return false;
-    pending = none();
-    return true;
+    return (await receipts.clear()).kind === "ok";
   }
   async function register(
     settings: OperationSettings,
@@ -177,13 +169,16 @@ export function registrationSigner() {
       kind,
       positionId,
     };
-    pending = some(submitted);
+    if ((await receipts.reserve(submitted)).kind === "error") return disabled;
+    if (!fresh(evidence) || signal.aborted) {
+      return (await receipts.clear()).kind === "ok" ? stale : disabled;
+    }
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: [raw] });
     const response = await queuedRpc(port, body, AbortSignal.timeout(30_000));
     const ack = z.strictObject({ jsonrpc: z.literal("2.0"), id: z.literal(1), result: z.literal(submitted.hash) });
     if (response.kind === "error" || !ack.safeParse(response.value.parsed).success) return uncertain;
     const status = await reconcile(provider, submitted);
-    if (status.status !== "retry") pending = none();
+    if (status.status !== "retry" && (await receipts.clear()).kind === "error") return uncertain;
     return status;
   }
   return { register, settled };

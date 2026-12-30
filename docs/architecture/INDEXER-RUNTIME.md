@@ -124,3 +124,11 @@ The API obtains current verifier readiness on the operations socket. The launche
 Withdraw the observation on signer or socket failure. Invalidate on expiry, a new head or a changed binding. Check freshness again when serving a previously visible choice. A matching row permits only a read-only registration simulation from the verifier address. Hide candidates needing registration on failure. Existing canonical registrations still require current route checks.
 
 Only an authenticated explicit selection may request registration. Send a typed operation with the token and bound canonical launch, deployment, path and digest evidence. Reject arbitrary URLs, methods, accounts, destinations, calldata and caller-selected paths. Never authorize submission from a stored observation. The launcher repeats identity and current evidence checks, simulates pending state and serializes submissions per signer. Skip stocks and matching registrations. Require a verified receipt and matching digest. Reconcile uncertain submissions read-only without automatic resubmission. Approval proof accepts only a transaction hash on a matching staging fork and checks the operator record inside the launcher.
+
+### Restart after an uncertain registration
+
+The launcher creates `operations/unresolved-registration.json` in its own private volume with mode 0600 and flushes it before sending. Preserve this file when restoring the fork. It contains the transaction hash, executor, token, issuer and expected event fields only. Neither the signed bytes nor a command to replay them are stored.
+
+After a restart the launcher checks the receipt, canonical block, executor digest and event before releasing the signer. A missing or conflicting receipt leaves the signer unavailable. An unreadable or truncated record also blocks new registrations. Preserve the record for investigation and reconcile it against the matching fork backup. Never discard it merely to reopen the signer. A confirmed success or a proven revert closes the record.
+
+The [operations fixture](../../tests/integration/indexer-operations.test.mts) disconnects the sender, restarts the operations listener, substitutes an orphaned receipt and restores the canonical receipt. The test asserts exactly one network submission and verifies that a malformed record blocks readiness.
