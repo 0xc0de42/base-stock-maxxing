@@ -661,7 +661,7 @@ jobs:
           INTEGRATION: ${{ needs.integration.result }}:${{ needs.changes.outputs.integration }}
           IMAGE: ${{ needs.image.result }}:${{ needs.changes.outputs.image }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}:${{ needs.changes.outputs.infrastructure }}
-          # Same-repository PRs publish the fixture preview when frontend inputs change.
+          # Only same-repository PRs with preview inputs publish a temporary fixture preview.
           PREVIEW: ${{ needs.preview.result }}:${{ github.event_name == 'pull_request' && needs.changes.outputs.preview == 'true' }}
           DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
           # Base fork acceptance runs only in the weekly run.

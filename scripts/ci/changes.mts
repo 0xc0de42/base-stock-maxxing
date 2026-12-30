@@ -16,9 +16,9 @@ const environment = z.object({
 function changedFiles(): Result<string[], ChangesError> {
   let text: string;
   try {
-    text = execFileSync("git", ["diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+    text = execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   } catch { return err({ code: "CHANGES_GIT_DIFF_FAILED" }); }
-  return ok(text.split("\n").map(line => line.trim()).filter(Boolean));
+  return ok(text.split("\0").filter(Boolean));
 }
 
 async function main(): Promise<Result<Selection, ChangesError>> {

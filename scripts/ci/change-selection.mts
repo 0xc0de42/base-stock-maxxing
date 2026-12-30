@@ -21,18 +21,18 @@ const RULES: readonly Rule[] = [
   { matches: under("infra/"), jobs: ["infrastructure"] },
   { matches: under("backend/", "packages/indexer/", "scripts/indexer/", "tests/unit/indexing/"), jobs: ["backend", "integration", "image"] },
   { matches: under("scripts/baseline/", "tests/unit/baseline/"), jobs: ["backend", "image"] },
-  { matches: under("packages/"), jobs: ["backend", "frontend", "integration", "image", "preview"] },
-  { matches: under("frontend/"), jobs: ["frontend", "integration", "image", "preview"] },
+  { matches: under("packages/"), jobs: ["backend", "frontend", "integration", "image"] },
+  { matches: under("frontend/"), jobs: ["frontend", "integration", "image"] },
   { matches: under("contracts/", "scripts/contracts/"), jobs: ["contracts", "frontend", "integration", "image"] },
   { matches: under("scripts/demo/"), jobs: ["integration", "image"] },
-  { matches: exactly("scripts/frontend.cts"), jobs: ["frontend", "image", "preview"] },
+  { matches: exactly("scripts/frontend.cts"), jobs: ["frontend", "image"] },
   { matches: under("scripts/deploy/"), jobs: ["integration", "image"] },
   { matches: under("scripts/ci/", "scripts/maintenance/"), jobs: ["image"] },
   { matches: under("tests/unit/catalog/"), jobs: ["backend", "image"] },
   { matches: exactly("tests/baselines/catalog.json"), jobs: ["backend", "image"] },
   { matches: under("tests/unit/frontend/", "tests/browser/"), jobs: ["frontend", "image"] },
   { matches: exactly("tests/baselines/frontend.json"), jobs: ["frontend", "image"] },
-  { matches: under("tests/fixtures/frontend/"), jobs: ["frontend", "image", "preview"] },
+  { matches: under("tests/fixtures/frontend/"), jobs: ["frontend", "image"] },
   { matches: under("tests/integration/"), jobs: ["integration", "image"] },
   { matches: under("tests/unit/demo/", "tests/unit/tooling/", "tests/fixtures/tooling/", "tests/ci/", "tests/fork/",
     "tests/archive/", "tests/types/"), jobs: ["image"] },
@@ -51,17 +51,23 @@ const every = selection(() => true);
 /** Every job, for master, weekly and manual runs, and for a PR whose changes cannot be classified. */
 export function fullSelection(): Selection { return every; }
 
-/**
- * Jobs for a PR's complete diff against its base. An empty diff, or any path no rule names (workflows,
- * root package and TypeScript configuration, shared test helpers, the script runner), selects every job.
- */
+/** Preview deployment is independent of wider CI validation. */
+export function previewInput(path: string): boolean {
+  if (/(^|\/)(__tests__|__mocks__|__snapshots__|tests?|test-results|docs?|e2e|specs?|fixtures|server)(\/|$)/i.test(path)
+    || /\.(mdx?|rst|txt|snap)$|\.(test|spec)\.[^/]+$/i.test(path)
+    || /^frontend\/(app\/api\/|pages\/api\/|lib\/fusion\/|scripts\/|instrumentation\.ts$)/.test(path)) return false;
+  return path.startsWith("frontend/") || /^packages\/(catalog-contracts|catalog-domain|fusion-read|http)\//.test(path)
+    || ["scripts/frontend.cts", "package.json", "package-lock.json"].includes(path);
+}
+
+/** Unknown paths still run the full validation suite. Only frontend inputs trigger publication. */
 export function selectJobs(files: readonly string[]): Selection {
-  if (!files.length) return every;
   const selected = new Set<Job>(["tooling"]);
+  const preview = files.some(previewInput);
   for (const file of files) {
     const rule = RULES.find(candidate => candidate.matches(file));
-    if (!rule) return every;
+    if (!rule) return { ...every, preview };
     for (const job of rule.jobs) selected.add(job);
   }
-  return selection(job => selected.has(job));
+  return files.length ? { ...selection(job => selected.has(job)), preview } : { ...every, preview };
 }

@@ -1,0 +1,31 @@
+name: Expire tagged PR previews
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: expire-pr-previews
+jobs:
+  cleanup:
+    if: github.repository == 'investifi/base-stock-maxxing' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/expire-previews.mts
+            /package-lock.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install only the locked response validator
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/zod'].version")
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund "zod@$version"
+      - run: node scripts/ci/expire-previews.mts
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

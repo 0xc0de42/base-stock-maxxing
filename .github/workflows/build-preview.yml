@@ -109,3 +109,11 @@ jobs:
           set +x
           unset DEBUG VERCEL_TELEMETRY_DEBUG
           node --import ./scripts/register.mjs scripts/ci/preview-publish.mts "$RUNNER_TEMP/fusion-preview-artifact"
+      - name: Remove superseded or closed previews
+        if: always() && steps.publish.outcome != 'skipped'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          PREVIEW_PR: ${{ github.event.number }}
+          PREVIEW_EVENT: ${{ github.event.action }}
+        run: node scripts/ci/expire-previews.mts
