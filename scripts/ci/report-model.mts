@@ -40,6 +40,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   suite("be", "backend", "test:baseline", "Migration baseline contracts"),
   step("be", "integration", "indexer-database", "PostgreSQL role and publication contracts"),
   step("be", "integration", "indexer-recovery", "V5 creation, consumer recovery and canonical replacement"),
+  step("be", "integration", "indexer-replay", "Rebuild local history after pruning and restart"),
   suite("be", "tooling", "typecheck:tools", "Tooling type check"),
   suite("be", "tooling", "test:tooling", "Demo and tooling unit tests"),
   suite("be", "backend", "build:backend", "Backend build"),

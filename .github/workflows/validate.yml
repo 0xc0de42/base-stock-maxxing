@@ -371,6 +371,9 @@ jobs:
         run: |
           npm run compile 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-compile.log"
           npm run test:indexer:integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-recovery.log"
+      - name: Rebuild local history after pruning and restart
+        id: indexer-replay
+        run: npm run test:indexer:replay 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-replay.log"
       - name: Split runtime, gateway and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
