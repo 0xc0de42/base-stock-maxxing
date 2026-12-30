@@ -175,3 +175,35 @@ GRANT SELECT ON fusion_app.route_execution, fusion_app.route_registration, fusio
   fusion_app.route_target, fusion_app.route_job, fusion_app.saved_route, fusion_app.checked_route,
   fusion_app.tradable_clanker, chain_v1.route_coverage TO fusion;
 GRANT SELECT ON chain_ops.pending_route_input, chain_ops.saved_route TO chain_reader;
+
+-- Interactive reviews need the exact execution head, including completed
+-- scheduling. Never use an older covered hash after the fork advances.
+CREATE OR REPLACE VIEW fusion_app.review_checkpoint AS
+SELECT h.scope_id,h.generation_id,h.runtime_generation,h.manifest_hash,h.deployment_hash,
+       h.block_number,h.block_hash,h.block_timestamp,h.policy_version,h.factory
+FROM fusion_app.route_execution h
+JOIN chain_v1.stream_head s USING (scope_id,generation_id,stream_id)
+JOIN fusion_app.consumer_cursor c USING (scope_id,generation_id,stream_id)
+WHERE s.through_block=h.block_number AND s.through_hash=h.block_hash
+  AND c.consumer='fusion' AND c.through_block=h.block_number AND c.through_hash=h.block_hash
+  AND c.partial_block IS NULL AND c.reconciled_at BETWEEN now()-interval '120 seconds' AND now()
+  AND h.verified_at>clock_timestamp()-interval '30 seconds' AND h.expires_at>clock_timestamp();
+
+CREATE OR REPLACE VIEW chain_ops.pending_review WITH (security_barrier=true) AS
+SELECT q.*,h.block_timestamp,h.factory
+FROM fusion_app.review_request q JOIN fusion_app.review_checkpoint h
+  USING (scope_id,generation_id,runtime_generation,manifest_hash,deployment_hash,block_number,block_hash,policy_version)
+WHERE q.requested_at<=now() AND q.deadline>clock_timestamp();
+
+-- The outer join distinguishes a pending answer from a lost binding.
+CREATE OR REPLACE VIEW fusion_app.current_review WITH (security_barrier=true) AS
+SELECT q.scope_id,q.generation_id,q.request_id,q.action_digest,q.block_hash,q.sender,r.result
+FROM chain_ops.pending_review q LEFT JOIN chain_ops.review_result r
+  ON q.scope_id=r.scope_id AND q.generation_id=r.generation_id AND q.request_id=r.request_id
+  AND q.action_digest=r.action_digest AND q.manifest_hash=r.manifest_hash
+  AND q.runtime_generation=r.runtime_generation AND q.deployment_hash=r.deployment_hash
+  AND q.block_number=r.block_number AND q.block_hash=r.block_hash AND q.policy_version=r.policy_version
+  AND q.sender IS NOT DISTINCT FROM r.sender AND r.verified_at BETWEEN q.requested_at AND now()
+  AND r.expires_at>clock_timestamp() AND r.expires_at<=q.deadline;
+GRANT SELECT ON chain_ops.pending_review TO chain_reader;
+GRANT SELECT ON fusion_app.review_checkpoint, fusion_app.current_review TO fusion;
