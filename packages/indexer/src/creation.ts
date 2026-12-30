@@ -3,7 +3,6 @@ import {
   decodeEventLog,
   encodeAbiParameters,
   keccak256,
-  parseAbi,
   parseAbiParameters,
   toEventSelector,
   zeroAddress,
@@ -14,13 +13,8 @@ import {
 } from "viem";
 import { z } from "zod";
 
-export const factoryEvents = parseAbi([
-  "event PortfolioCreated(address indexed creator, address indexed vault, address indexed token, uint256 shares, uint256 spent)",
-]);
-const vaultEvents = parseAbi([
-  "event Transfer(address indexed from, address indexed to, uint256 value)",
-  "event Deposited(address indexed holder, uint256 shares, uint256 spentQuote, uint256[] amounts)",
-]);
+import { factoryEvents, vaultEvents } from "./events.js";
+
 const transfer = toEventSelector(vaultEvents[0]);
 const deposited = toEventSelector(vaultEvents[1]);
 
@@ -31,14 +25,14 @@ const address = z
 const word = z.custom<Hash>((value) => typeof value === "string" && /^0x[0-9a-f]{64}$/.test(value));
 const hash = word.refine((value) => value !== zeroHash);
 const index = z.int().min(0).max(2_147_483_647);
-const log = z.object({
+export const log = z.object({
   address,
   logIndex: index,
   removed: z.literal(false),
   data: z.custom<Hex>((value) => typeof value === "string" && /^0x(?:[0-9a-f]{2})*$/.test(value)),
   topics: z.array(word).max(4),
 });
-const position = z.object({
+export const position = z.object({
   blockHash: hash,
   blockNumber: z.bigint().nonnegative(),
   transactionHash: hash,
@@ -51,7 +45,7 @@ const receipt = transaction.extend({
 });
 const callback = transaction.extend({ log, blockTimestamp: z.bigint().nonnegative() });
 const quantity = z.string().regex(/^0x(?:0|[1-9a-f][0-9a-f]*)$/);
-const batch = z.array(
+export const batch = z.array(
   log.extend({
     blockHash: hash,
     transactionHash: hash,
@@ -72,6 +66,7 @@ export type Seed = Creation & {
   amounts: bigint[];
   deposit: RawLog;
   creation: RawLog;
+  receiptLogs: RawLog[];
 };
 type EvidenceError = {
   code: "INVALID_FACTORY_LOG" | "INVALID_RECEIPT" | "INVALID_SEED";
@@ -190,7 +185,7 @@ export function inspectCreation(factory: Address, input: unknown, fullReceipt: u
       deposit.data !== encodeAbiParameters(parseAbiParameters("uint256, uint256, uint256[]"), [shares, spent, amounts])
     )
       return err({ code: "INVALID_SEED" });
-    return ok({ ...created.value, amounts, creation, deposit });
+    return ok({ ...created.value, amounts, creation, deposit, receiptLogs: logs });
   } catch {
     return err({ code: "INVALID_SEED" });
   }

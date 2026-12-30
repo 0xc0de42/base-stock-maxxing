@@ -1,6 +1,9 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { err, ok, type Option, type Result } from "@fusion/catalog-contracts";
 import type { Context, Event } from "ponder:registry";
-import { decodeFunctionData, getContractAddress, isAddressEqual, parseAbi, zeroAddress, type Address } from "viem";
+import { getContractAddress, isAddressEqual, parseAbi, zeroAddress, type Address } from "viem";
+import { canonical, cloneCode, factoryAbi, type BindingClient, type Head } from "./deployment.js";
+import { label, verifiedSalt } from "./initialization.js";
+import type { LocalSource } from "./sources.js";
 import { inspectCreation, type Seed } from "./creation.js";
 
 type Client = Context["client"];
@@ -16,21 +19,23 @@ type BindingError = {
     | "INVALID_SEED"
     | "INVALID_CREATION_INPUT"
     | "INVALID_VAULT"
+    | "INVALID_ESCROW"
+    | "BINDING_HEAD_CHANGED"
     | "VAULT_UNAVAILABLE";
 };
 
-const factoryAbi = parseAbi([
-  "function executionVersion() view returns (uint256)",
-  "function issuanceModel() view returns (string)",
-  "function implementation() view returns (address)",
-  "function vaultOf(address) view returns (address)",
-  "function createPortfolio((string name, string symbol, string metadataURI, bytes32 salt, address[] assets, uint256[] amounts, uint256 maxQuote, uint256 deadline, (uint32 depositRate, uint32 withdrawalRate, uint16 accumulationBps) fees) c) returns (address)",
-]);
 const vaultAbi = parseAbi([
   "function factory() view returns (address)",
   "function creator() view returns (address)",
-  "function name() view returns (string)",
-  "function symbol() view returns (string)",
+  "function name() view returns (bytes)",
+  "function symbol() view returns (bytes)",
+  "function metadataURI() view returns (bytes)",
+  "function settlementToken() view returns (address)",
+  "function executor() view returns (address)",
+  "function protocolRecipient() view returns (address)",
+  "function feeEscrow() view returns (address)",
+  "function fees() view returns (uint32,uint32,uint16)",
+  "function token() view returns (address)",
   "function constituents() view returns (address[])",
 ]);
 
@@ -81,18 +86,35 @@ export async function verifyFactory(
   }
 }
 
-type VerifiedSeed = Seed & { name: string; symbol: string };
+const escrowAbi = parseAbi([
+  "function vault() view returns (address)",
+  "function settlement() view returns (address)",
+  "function protocolRecipient() view returns (address)",
+  "function creatorAdmin() view returns (address)",
+]);
+
+export type VerifiedSeed = Seed & {
+  name: Option<string>;
+  symbol: Option<string>;
+  metadataUri: Option<string>;
+  assets: Address[];
+  head: Head;
+  policy:
+    | { version: 2 }
+    | { version: 5; fees: readonly [number, number, number]; escrow: Address; protocolRecipient: Address };
+};
 
 export async function verifyCreation(
-  client: Client,
+  client: BindingClient,
   factory: Address,
   event: Created,
+  source: LocalSource | undefined,
 ): Promise<Result<VerifiedSeed, BindingError>> {
-  if (event.transactionReceipt?.status !== "success") return err({ code: "INVALID_RECEIPT" });
+  if (!source && event.transactionReceipt?.status !== "success") return err({ code: "INVALID_RECEIPT" });
   const { transaction, block } = event;
   let receipt: unknown;
   try {
-    receipt = await client.getTransactionReceipt({ hash: transaction.hash, retryEmptyResponse: false });
+    receipt = await client.getTransactionReceipt({ hash: transaction.hash });
   } catch {
     return err({ code: "RECEIPT_UNAVAILABLE" });
   }
@@ -112,63 +134,127 @@ export async function verifyCreation(
   );
   if (seed.kind === "error") return seed;
 
-  const { vault, creator, amounts, spent } = seed.value;
-  const contract = { ...fixed, address: vault, abi: vaultAbi };
-  const registry = { ...fixed, address: factory, abi: factoryAbi };
+  const { vault, creator, amounts } = seed.value;
   try {
-    const [registration, implementation, code, parent, author, name, symbol, assets] = await Promise.all([
-      client.readContract({ ...registry, functionName: "vaultOf", args: [vault] }),
-      client.readContract({ ...registry, functionName: "implementation" }),
-      client.getCode({ ...fixed, address: vault }),
-      client.readContract({ ...contract, functionName: "factory" }),
-      client.readContract({ ...contract, functionName: "creator" }),
-      client.readContract({ ...contract, functionName: "name" }),
-      client.readContract({ ...contract, functionName: "symbol" }),
-      client.readContract({ ...contract, functionName: "constituents" }),
-    ]);
-    // OpenZeppelin Clones deploys an ERC-1167 minimal proxy. Recheck ancestry
-    // after the latest reads, including when a salt is reused after a reorg.
-    const clone = "0x363d3d373d3d3d363d73" + implementation.slice(2).toLowerCase() + "5af43d82803e903d91602b57fd5bf3";
-    const canonical = await client.getBlock({ blockNumber: block.number, retryEmptyResponse: false });
+    const { number, hash } = await client.getBlock();
+    const head = { number, hash };
+    const at = { blockHash: hash, requireCanonical: true } as const;
+    const contract = { ...at, address: vault, abi: vaultAbi };
+    const registry = { ...at, address: factory, abi: factoryAbi };
+    const [registration, implementation, code, parent, author, name, symbol, uri, assets, quote, executor] =
+      await Promise.all([
+        client.readContract({ ...registry, functionName: "vaultOf", args: [vault] }),
+        client.readContract({ ...registry, functionName: "implementation" }),
+        client.getCode({ ...at, address: vault }),
+        client.readContract({ ...contract, functionName: "factory" }),
+        client.readContract({ ...contract, functionName: "creator" }),
+        client.readContract({ ...contract, functionName: "name" }),
+        client.readContract({ ...contract, functionName: "symbol" }),
+        client.readContract({ ...contract, functionName: "metadataURI" }),
+        client.readContract({ ...contract, functionName: "constituents" }),
+        client.readContract({ ...contract, functionName: "settlementToken" }),
+        client.readContract({ ...contract, functionName: "executor" }),
+      ]);
     if (
-      code !== clone ||
-      canonical.hash !== block.hash ||
+      code !== cloneCode(implementation) ||
       !isAddressEqual(registration, vault) ||
       !isAddressEqual(parent, factory) ||
       !isAddressEqual(author, creator) ||
       assets.length !== amounts.length ||
-      !name ||
-      !symbol ||
-      name.includes("\0") ||
-      symbol.includes("\0") ||
-      Buffer.byteLength(name) > 100 ||
-      Buffer.byteLength(symbol) > 25
+      new Set(assets).size !== assets.length ||
+      assets.includes(zeroAddress) ||
+      assets.includes(vault) ||
+      (source &&
+        (!isAddressEqual(source.contracts.implementation, implementation) ||
+          !isAddressEqual(source.contracts.executor, executor) ||
+          !isAddressEqual(source.settlementToken, quote)))
+    ) {
+      return err({ code: "INVALID_VAULT" });
+    }
+
+    let policy: VerifiedSeed["policy"] = { version: 2 };
+    if (source?.executionVersion !== 2) {
+      const [escrow, protocolRecipient, treasury, fees] = await Promise.all([
+        client.readContract({ ...contract, functionName: "feeEscrow" }),
+        client.readContract({ ...contract, functionName: "protocolRecipient" }),
+        client.readContract({ ...registry, functionName: "protocolRecipient" }),
+        client.readContract({ ...contract, functionName: "fees" }),
+      ]);
+      // In this implementation the first CREATE by the new clone constructs
+      // its one escrow. Do not infer it from Credited or current recipients.
+      if (escrow !== getContractAddress({ from: vault, nonce: 1n }) || protocolRecipient !== treasury)
+        return err({ code: "INVALID_ESCROW" });
+      const payment = { ...at, address: escrow, abi: escrowAbi };
+      const [bytecode, owner, currency, protocol, admin] = await Promise.all([
+        client.getCode({ ...at, address: escrow }),
+        client.readContract({ ...payment, functionName: "vault" }),
+        client.readContract({ ...payment, functionName: "settlement" }),
+        client.readContract({ ...payment, functionName: "protocolRecipient" }),
+        client.readContract({ ...payment, functionName: "creatorAdmin" }),
+      ]);
+      if (!bytecode || owner !== vault || currency !== quote || protocol !== protocolRecipient || admin !== creator)
+        return err({ code: "INVALID_ESCROW" });
+      policy = { version: 5, fees, escrow, protocolRecipient };
+    }
+    if (transaction.to && isAddressEqual(transaction.to, factory)) {
+      const salt = verifiedSalt(transaction.input, seed.value, {
+        name,
+        symbol,
+        uri,
+        assets,
+        fees: policy.version === 5 ? policy.fees : null,
+      });
+      if (
+        !isAddressEqual(transaction.from, creator) ||
+        salt.kind === "none" ||
+        (await client.readContract({ ...registry, functionName: "predictVault", args: [creator, salt.value] })) !==
+          vault
+      )
+        return err({ code: "INVALID_CREATION_INPUT" });
+    }
+    if (!(await canonical(client, head, block))) return err({ code: "BINDING_HEAD_CHANGED" });
+    return ok({
+      ...seed.value,
+      head,
+      name: label(name),
+      symbol: label(symbol),
+      metadataUri: label(uri),
+      assets: [...assets],
+      policy,
+    });
+  } catch {
+    return err({ code: "VAULT_UNAVAILABLE" });
+  }
+}
+
+export async function verifyNative(
+  client: BindingClient,
+  source: LocalSource,
+  event: Event<"NativeFactory:PortfolioLaunched">,
+): Promise<Result<void, BindingError>> {
+  const { vault, token, creator } = event.args;
+  const factory = source.contracts.factory;
+  try {
+    const head = await client.getBlock();
+    const at = { blockHash: head.hash, requireCanonical: true } as const;
+    const contract = { ...at, address: vault, abi: vaultAbi };
+    const [registered, code, parent, author, share] = await Promise.all([
+      client.readContract({ ...at, address: factory, abi: factoryAbi, functionName: "vaultOf", args: [token] }),
+      client.getCode({ ...at, address: vault }),
+      client.readContract({ ...contract, functionName: "factory" }),
+      client.readContract({ ...contract, functionName: "creator" }),
+      client.readContract({ ...contract, functionName: "token" }),
+    ]);
+    if (
+      code !== cloneCode(source.contracts.implementation) ||
+      !isAddressEqual(registered, vault) ||
+      !isAddressEqual(parent, factory) ||
+      !isAddressEqual(author, creator) ||
+      !isAddressEqual(share, token)
     )
       return err({ code: "INVALID_VAULT" });
-
-    // Direct calls expose the original initialization fields. Never interpret
-    // arbitrary outer calldata as a factory call, or fetch the metadata URI.
-    if (transaction.to && isAddressEqual(transaction.to, factory)) {
-      try {
-        const input = decodeFunctionData({ abi: factoryAbi, data: transaction.input });
-        if (input.functionName !== "createPortfolio") return err({ code: "INVALID_CREATION_INPUT" });
-        const [creation] = input.args;
-        if (
-          !isAddressEqual(transaction.from, creator) ||
-          creation.name !== name ||
-          creation.symbol !== symbol ||
-          creation.maxQuote < spent ||
-          creation.amounts.length !== amounts.length ||
-          creation.amounts.some((amount, i) => amount !== amounts[i]) ||
-          creation.assets.length !== assets.length ||
-          creation.assets.some((asset, i) => !isAddressEqual(asset, assets[i]))
-        )
-          return err({ code: "INVALID_CREATION_INPUT" });
-      } catch {
-        return err({ code: "INVALID_CREATION_INPUT" });
-      }
-    }
-    return ok({ ...seed.value, name, symbol });
+    if (!(await canonical(client, head, event.block))) return err({ code: "BINDING_HEAD_CHANGED" });
+    return ok(undefined);
   } catch {
     return err({ code: "VAULT_UNAVAILABLE" });
   }

@@ -1,0 +1,118 @@
+import { isDeepStrictEqual } from "node:util";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import type { Event } from "ponder:registry";
+import { feeEscrow, portfolio } from "ponder:schema";
+import { z } from "zod";
+import { log, position } from "./creation.js";
+import type { BindingClient } from "./deployment.js";
+import { creationTopic, decodeLocalLog, escrowTopics, launchTopic, vaultTopics } from "./events.js";
+import { rawEvent, type Db, type RawEvent, type Stream } from "./project.js";
+import type { LocalSource } from "./sources.js";
+
+type Block = Event<"Local:block">["block"];
+const retained = position.extend({
+  status: z.enum(["success", "reverted"]),
+  logs: z.array(log.extend(position.shape)),
+  cumulativeGasUsed: z.bigint().nonnegative(),
+});
+type Failure = { code: "RECEIPT_UNAVAILABLE" | "INVALID_RECEIPT" | "INVALID_EVENT_LOG" | "INCOMPLETE_BLOCK" };
+
+// Local forks retain transactions and receipts even after state is pruned.
+// Check every nonempty block against this independent evidence. This catches a
+// truncated getLogs result, a dropped callback and a missing discovery log.
+async function evidence(client: BindingClient, block: Block): Promise<Result<z.output<typeof retained>[], Failure>> {
+  if (block.gasUsed === 0n) return ok([]);
+  const invalid = err({ code: "INVALID_RECEIPT" } as const);
+  try {
+    const header = await client.getBlock({ blockNumber: block.number });
+    if (header.hash !== block.hash || !header.transactions.length || header.gasUsed !== block.gasUsed) return invalid;
+    const receipts: z.output<typeof retained>[] = [];
+    let cursor = 0;
+    for (const [i, hash] of header.transactions.entries()) {
+      const response: unknown = await client.getTransactionReceipt({ hash });
+      const parsed = retained.safeParse(response);
+      if (!parsed.success) return invalid;
+      const tx = parsed.data;
+      if (
+        tx.blockHash !== block.hash ||
+        tx.blockNumber !== block.number ||
+        tx.transactionHash !== hash ||
+        tx.transactionIndex !== i ||
+        (tx.status !== "success" && tx.logs.length)
+      )
+        return invalid;
+      for (const entry of tx.logs) {
+        if (
+          entry.blockHash !== block.hash ||
+          entry.blockNumber !== block.number ||
+          entry.transactionHash !== hash ||
+          entry.transactionIndex !== i ||
+          entry.logIndex !== cursor++
+        )
+          return invalid;
+      }
+      receipts.push(tx);
+    }
+    if (receipts.at(-1)?.cumulativeGasUsed !== block.gasUsed) return invalid;
+    return ok(receipts);
+  } catch {
+    return err({ code: "RECEIPT_UNAVAILABLE" });
+  }
+}
+
+export async function verifyBlock(
+  client: BindingClient,
+  db: Db,
+  stream: Stream,
+  sources: LocalSource[],
+  block: Block,
+  rows: RawEvent[],
+): Promise<Result<void, Failure>> {
+  const result = await evidence(client, block);
+  if (result.kind === "error") return result;
+  let next = 0;
+  const launches = new Map<string, (typeof portfolio.$inferSelect)["vault"]>();
+  const fills = new Map<string, number>();
+  for (const receipt of result.value) {
+    const transaction = { hash: receipt.transactionHash, transactionIndex: receipt.transactionIndex };
+    for (const entry of receipt.logs) {
+      const [topic] = entry.topics;
+      let sourceId: string | undefined;
+      if (topic === creationTopic || topic === launchTopic) {
+        const factory = sources.find((item) => item.contracts.factory === entry.address);
+        if (
+          factory &&
+          (BigInt(factory.deploymentBlock) > block.number ||
+            (factory.issuanceModel === "native") !== (topic === launchTopic))
+        )
+          return err({ code: "INVALID_EVENT_LOG" });
+        sourceId = factory?.contracts.factory;
+      } else if (vaultTopics.has(topic)) {
+        sourceId = (await db.find(portfolio, { ...stream, vault: entry.address }))?.sourceId;
+      } else if (escrowTopics.has(topic)) {
+        sourceId = (await db.find(feeEscrow, { ...stream, escrow: entry.address }))?.sourceId;
+      }
+      if (!sourceId) continue;
+      const parsed = decodeLocalLog(entry);
+      if (parsed.kind === "error") return parsed;
+      const decoded = parsed.value;
+      const raw = rawEvent(stream, sourceId, { block, transaction }, entry, decoded.eventName);
+      if (!isDeepStrictEqual(rows[next++], raw)) return err({ code: "INCOMPLETE_BLOCK" });
+      if (decoded.eventName === "PortfolioCreated") {
+        launches.set(decoded.args.vault.toLowerCase(), decoded.args.vault);
+      } else if (
+        decoded.eventName === "Deposited" ||
+        decoded.eventName === "Redeemed" ||
+        decoded.eventName === "CashReinvested"
+      ) {
+        fills.set(entry.address, (fills.get(entry.address) ?? 0) + 1);
+      }
+    }
+  }
+  if (next !== rows.length) return err({ code: "INCOMPLETE_BLOCK" });
+  for (const [address, vault] of launches) {
+    if (!fills.has(address)) return err({ code: "INCOMPLETE_BLOCK" });
+    await db.update(portfolio, { ...stream, vault }).set({ isolated: fills.get(address) === 1 });
+  }
+  return ok(undefined);
+}

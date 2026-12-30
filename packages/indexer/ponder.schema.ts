@@ -114,11 +114,14 @@ export const portfolio = onchainTable(
     seedEventId: t.hex().notNull(),
     initialShares: t.bigint().notNull(),
     initialSpend: t.bigint().notNull(),
-    name: t.text().notNull(),
-    symbol: t.text().notNull(),
+    name: t.text(),
+    symbol: t.text(),
+    launchBlock: t.bigint().notNull(),
+    isolated: t.boolean().notNull(),
   }),
   (t) => ({
     pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.vault] }),
+    byFactory: index("portfolio_factory").on(t.scopeId, t.generationId, t.streamId, t.factory, t.launchBlock),
     creation: uniqueIndex("portfolio_creation").on(t.scopeId, t.generationId, t.streamId, t.creationEventId),
     seed: uniqueIndex("portfolio_seed").on(t.scopeId, t.generationId, t.streamId, t.seedEventId),
   }),
@@ -138,5 +141,145 @@ export const settlement = onchainTable(
   }),
   (t) => ({
     pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    byVault: index("settlement_vault").on(t.scopeId, t.generationId, t.streamId, t.vault),
+  }),
+);
+
+export const nativeRegistration = onchainTable(
+  "native_registration",
+  (t) => ({
+    ...stream(t),
+    eventId: t.hex().notNull(),
+    factory: t.hex().notNull(),
+    creator: t.hex().notNull(),
+    vault: t.hex().notNull(),
+    token: t.hex().notNull(),
+    poolId: t.hex().notNull(),
+    outstandingSupply: t.bigint().notNull(),
+    creatorShares: t.bigint().notNull(),
+    venue: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    token: uniqueIndex("native_token").on(t.scopeId, t.generationId, t.streamId, t.factory, t.token),
+    vault: uniqueIndex("native_vault").on(t.scopeId, t.generationId, t.streamId, t.factory, t.vault),
+  }),
+);
+
+const binding = (t: PgColumnsBuilders) => ({
+  ...stream(t),
+  sourceId: t.text().notNull(),
+  version: t.integer().notNull(),
+  settlementToken: t.hex().notNull(),
+  bindingBlock: t.bigint().notNull(),
+  bindingHash: t.hex().notNull(),
+});
+
+export const factoryBinding = onchainTable(
+  "factory_binding",
+  (t) => ({
+    ...binding(t),
+    executor: t.hex().notNull(),
+    implementation: t.hex().notNull(),
+    factoryCodeHash: t.hex().notNull(),
+    executorCodeHash: t.hex().notNull(),
+    implementationCodeHash: t.hex().notNull(),
+    routePolicyVersion: t.integer(),
+    forkInstance: t.hex(),
+    pinBlock: t.bigint(),
+    pinHash: t.hex(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.sourceId] }),
+  }),
+);
+
+export const vaultBinding = onchainTable(
+  "vault_binding",
+  (t) => ({
+    ...binding(t),
+    vault: t.hex().notNull(),
+    creationEventId: t.hex().notNull(),
+    implementation: t.hex().notNull(),
+    assets: t.hex().array().notNull(),
+    metadataUri: t.text(),
+    depositRate: t.integer(),
+    withdrawalRate: t.integer(),
+    accumulationBps: t.integer(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.vault] }),
+  }),
+);
+
+export const feeEscrow = onchainTable(
+  "fee_escrow",
+  (t) => ({
+    ...binding(t),
+    escrow: t.hex().notNull(),
+    vault: t.hex().notNull(),
+    creationEventId: t.hex().notNull(),
+    protocolRecipient: t.hex().notNull(),
+    initialCreatorRecipient: t.hex().notNull(),
+    creatorRecipient: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.escrow] }),
+    vault: uniqueIndex("escrow_vault").on(t.scopeId, t.generationId, t.streamId, t.vault),
+  }),
+);
+
+const payment = (t: PgColumnsBuilders) => ({
+  ...stream(t),
+  eventId: t.hex().notNull(),
+  escrow: t.hex().notNull(),
+  recipient: t.hex().notNull(),
+  currency: t.hex().notNull(),
+  amount: t.bigint().notNull(),
+});
+
+export const feeCredit = onchainTable("fee_credit", payment, (t) => ({
+  pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+}));
+
+export const feeClaim = onchainTable(
+  "fee_claim",
+  (t) => ({
+    ...payment(t),
+    destination: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+  }),
+);
+
+export const recipientChange = onchainTable(
+  "recipient_change",
+  (t) => ({
+    ...stream(t),
+    eventId: t.hex().notNull(),
+    escrow: t.hex().notNull(),
+    previousRecipient: t.hex().notNull(),
+    nextRecipient: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+  }),
+);
+
+export const feeBalance = onchainTable(
+  "fee_balance",
+  (t) => ({
+    ...stream(t),
+    escrow: t.hex().notNull(),
+    recipient: t.hex().notNull(),
+    currency: t.hex().notNull(),
+    credited: t.bigint().notNull(),
+    claimed: t.bigint().notNull(),
+    outstanding: t.bigint().notNull(),
+    lastEventId: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.escrow, t.recipient, t.currency] }),
   }),
 );

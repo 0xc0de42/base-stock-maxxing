@@ -1,5 +1,5 @@
 import { err, none, ok, some, type Result } from "@fusion/catalog-contracts";
-import { isAddress, isHash, zeroAddress, zeroHash, type Address, type Hash } from "viem";
+import { contractAddress, blockHash, jsonSetting, localSources, forkPin, type ForkPin } from "./src/sources.js";
 import { z } from "zod";
 
 export const indexId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/);
@@ -21,28 +21,37 @@ const database = z.url({ protocol: /^postgres(ql)?$/ }).refine((value) => {
   );
 });
 
-const environment = z
-  .object({
-    DATABASE_URL: database,
-    DATABASE_SCHEMA: indexSchema,
-    DATABASE_PRIVATE_URL: z.never().optional(),
-    DATABASE_VIEWS_SCHEMA: z.never().optional(),
-    CHAIN_SCOPE_ID: indexId,
-    INDEX_GENERATION_ID: indexId,
-    PONDER_LOCAL_RPC_URL: z
-      .string()
-      .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/)
-      .refine((value) => URL.canParse(value)),
-    PONDER_FACTORY_ADDRESS: z
-      .string()
-      .toLowerCase()
-      .pipe(z.custom<Address>((value) => typeof value === "string" && isAddress(value) && value !== zeroAddress)),
+const common = z.object({
+  DATABASE_URL: database,
+  DATABASE_SCHEMA: indexSchema,
+  DATABASE_PRIVATE_URL: z.never().optional(),
+  DATABASE_VIEWS_SCHEMA: z.never().optional(),
+  CHAIN_SCOPE_ID: indexId,
+  INDEX_GENERATION_ID: indexId,
+  PONDER_LOCAL_RPC_URL: z
+    .string()
+    .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/)
+    .refine((value) => URL.canParse(value)),
+  PONDER_END_BLOCK: height.optional(),
+});
+
+function shared(env: z.output<typeof common>) {
+  return {
+    databaseUrl: env.DATABASE_URL,
+    databaseSchema: env.DATABASE_SCHEMA,
+    rpcUrl: env.PONDER_LOCAL_RPC_URL,
+    scopeId: env.CHAIN_SCOPE_ID,
+    generationId: env.INDEX_GENERATION_ID,
+    endBlock: env.PONDER_END_BLOCK === undefined ? none<number>() : some(env.PONDER_END_BLOCK),
+  };
+}
+
+const fixture = common
+  .extend({
+    PONDER_FACTORY_ADDRESS: contractAddress,
     PONDER_FACTORY_BLOCK: height,
-    PONDER_FACTORY_BLOCK_HASH: z
-      .string()
-      .toLowerCase()
-      .pipe(z.custom<Hash>((value) => typeof value === "string" && isHash(value) && value !== zeroHash)),
-    PONDER_END_BLOCK: height.optional(),
+    PONDER_FACTORY_BLOCK_HASH: blockHash,
+    PONDER_LOCAL_PIN: z.never().optional(),
   })
   .refine(
     ({ PONDER_FACTORY_BLOCK, PONDER_END_BLOCK }) =>
@@ -50,18 +59,53 @@ const environment = z
     { path: ["PONDER_END_BLOCK"] },
   )
   .transform((env) => ({
-    databaseUrl: env.DATABASE_URL,
-    databaseSchema: env.DATABASE_SCHEMA,
-    rpcUrl: env.PONDER_LOCAL_RPC_URL,
-    scopeId: env.CHAIN_SCOPE_ID,
-    generationId: env.INDEX_GENERATION_ID,
+    ...shared(env),
+    mode: "fixture" as const,
     factory: env.PONDER_FACTORY_ADDRESS,
     startBlock: env.PONDER_FACTORY_BLOCK,
     anchorHash: env.PONDER_FACTORY_BLOCK_HASH,
-    endBlock: env.PONDER_END_BLOCK === undefined ? none<number>() : some(env.PONDER_END_BLOCK),
   }));
 
-export type IndexerSettings = z.output<typeof environment>;
+const local = common
+  .extend({
+    PONDER_LOCAL_SOURCES: jsonSetting.pipe(localSources),
+    PONDER_LOCAL_PIN: jsonSetting.pipe(forkPin).optional(),
+    PONDER_FACTORY_ADDRESS: z.never().optional(),
+    PONDER_FACTORY_BLOCK: z.never().optional(),
+    PONDER_FACTORY_BLOCK_HASH: z.never().optional(),
+  })
+  .refine(
+    ({ PONDER_LOCAL_SOURCES, PONDER_END_BLOCK }) =>
+      PONDER_END_BLOCK === undefined || PONDER_LOCAL_SOURCES.every((item) => item.deploymentBlock <= PONDER_END_BLOCK),
+    { path: ["PONDER_END_BLOCK"] },
+  )
+  .refine(
+    ({ PONDER_LOCAL_SOURCES: sources, PONDER_LOCAL_PIN: pin }) =>
+      !pin ||
+      (sources[0]?.issuanceModel === "clanker-vault" &&
+        sources[0].routePolicyVersion === 1 &&
+        sources.every(
+          (item) =>
+            item.deploymentBlock > pin.blockNumber &&
+            item.settlementToken === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        )),
+    { path: ["PONDER_LOCAL_PIN"] },
+  )
+  .transform((env) => {
+    const sources = env.PONDER_LOCAL_SOURCES;
+    const first = sources.reduce((a, b) => (a.deploymentBlock <= b.deploymentBlock ? a : b));
+    return {
+      ...shared(env),
+      mode: "local" as const,
+      sources,
+      pin: env.PONDER_LOCAL_PIN ? some(env.PONDER_LOCAL_PIN) : none<ForkPin>(),
+      factory: first.contracts.factory,
+      startBlock: first.deploymentBlock,
+      anchorHash: first.anchorHash,
+    };
+  });
+
+export type IndexerSettings = z.output<typeof fixture> | z.output<typeof local>;
 export type SettingsError = { code: "INVALID_INDEXER_SETTINGS"; fields: string[] };
 
 // The fixture gets one node endpoint and one PostgreSQL login. Reject settings
@@ -79,6 +123,7 @@ export function parseIndexerSettings(input: unknown): Result<IndexerSettings, Se
     const fields = Object.keys(input).filter(belongsToAnotherRole);
     if (fields.length > 0) return err({ code: "INVALID_INDEXER_SETTINGS", fields });
   }
+  const environment = typeof input === "object" && input !== null && "PONDER_LOCAL_SOURCES" in input ? local : fixture;
   const parsed = environment.safeParse(input);
   if (!parsed.success) {
     return err({ code: "INVALID_INDEXER_SETTINGS", fields: parsed.error.issues.map((issue) => issue.path.join(".")) });
