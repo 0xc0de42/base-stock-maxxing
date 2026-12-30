@@ -24,7 +24,7 @@ const manifest = z
     return (
       input.pin.blockNumber > 0 &&
       active?.issuanceModel === "clanker-vault" &&
-      active.routePolicyVersion === 1 &&
+      active.routePolicyVersion !== undefined &&
       input.sources.every(
         (source) =>
           source.deploymentBlock > input.pin.blockNumber &&

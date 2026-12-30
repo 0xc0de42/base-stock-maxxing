@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { v4Path } from "./route-schema.js";
+import { isNativeRoute } from "./native-route.js";
 import { routeStatusSchema } from "./vault-route.js";
 import { indexIdentifier } from "./index-connections.js";
 import { addressSchema, hashSchema, timestampSchema, uint256Schema } from "./primitives.js";
@@ -6,6 +8,7 @@ import { addressSchema, hashSchema, timestampSchema, uint256Schema } from "./pri
 const hash = hashSchema.toLowerCase().refine((value) => !/^0x0+$/.test(value));
 const address = addressSchema.toLowerCase().refine((value) => !/^0x0+$/.test(value));
 export const fork = z.strictObject({
+  policy: z.literal(2).optional(),
   profile: z.enum(["demo", "dev", "stage"]),
   chainId: z.literal(31337),
   scopeId: indexIdentifier,
@@ -24,9 +27,9 @@ export type ForkProfile = z.output<typeof fork>;
 export const verifier = z.strictObject({
   fork,
   implementation: z.literal("LocalClankerVaultExecution"),
-  policy: z.literal(1),
+  policy: z.literal([1, 2]),
   verifier: address,
-});
+}).refine((binding) => binding.policy === (binding.fork.policy ?? 1));
 export const readiness = z.strictObject({
   binding: verifier,
   observedAtMs: timestampSchema,
@@ -39,20 +42,13 @@ export type VerifierReadiness = z.output<typeof readiness>;
 export const localVerifier = "0x2546bcd3c84621e976d8185a91a922ae77ecec30";
 export const verifierLeaseMs = 30_000;
 
-const pool = z.strictObject({
-  currency0: address,
-  currency1: address,
-  fee: z.int().min(0).max(0xffffff),
-  tickSpacing: z.int().min(1).max(0x7fffff),
-  hooks: addressSchema.toLowerCase(),
-});
 const route = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("v3"),
     tokens: z.array(address).min(2).max(3),
     fees: z.array(z.int().positive().max(0xffffff)).min(1).max(2),
   }),
-  z.strictObject({ kind: z.literal("v4"), pools: z.array(pool).min(1).max(2) }),
+  v4Path,
 ]);
 
 // Private Fusion-to-launcher evidence for one explicit selection. Public
@@ -73,7 +69,10 @@ export const registrationEvidence = z.strictObject({
   digest: hash,
   positionId: uint256Schema,
   expiresAtMs: timestampSchema,
-});
+}).refine(({ route, fork, token, positionId }) =>
+  route.kind !== "v4" || !isNativeRoute(route.pools) ||
+  (fork.policy === 2 && positionId === "0" && isNativeRoute(route.pools, token)),
+);
 export type RegistrationEvidence = z.output<typeof registrationEvidence>;
 
 export const operation = z.discriminatedUnion("kind", [

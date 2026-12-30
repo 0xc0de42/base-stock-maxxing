@@ -391,6 +391,7 @@ function vaultCell(ui: CellUi, row: AssetRow): AssetCell {
 export function typeSourceText(ui: CellUi, row: AssetRow): string {
   const sources =
     row.classification === "fusion-portfolio" ? [] : row.provenance.map((source) => sourceName(ui, source));
+  if (row.pairType && row.pairType !== "OTHER") sources.push(row.pairType);
   return [ui.t(`table.class.${row.classification}`), ...sources].join(" · ");
 }
 

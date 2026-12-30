@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { encodeAbiParameters, keccak256, zeroAddress, type Address } from "viem";
 import { localVerifier, verifierLeaseMs, type ForkProfile } from "../../catalog-contracts/src/fork-operations.js";
+import { isNativeRoute } from "../../catalog-contracts/src/native-route.js";
 import type { CheckTask, InputTask } from "../../catalog-contracts/src/route-evidence.js";
 import { routesAbi, policyIssuers } from "../src/route-proof.js";
 import { activeExecutor } from "../src/sources.js";
@@ -41,6 +42,7 @@ export function bound(config: ReaderConfig, head: VerifiedHead, task: InputTask)
     scopeId: config.scopeId,
     generationId: config.generationId,
     runtimeGeneration: manifest.runtimeGeneration,
+    ...(source.policy === 2 && { policy: source.policy }),
     profile: manifest.profile,
     chainId: 31337,
     instanceId: config.instanceId,
@@ -93,7 +95,10 @@ export function routeTuple(path: Path) {
 function validPath(task: InputTask, path: Path, digest: string): boolean {
   const { version, token, paired } = task;
   const count = path.kind === "v3" ? path.fees.length : path.pools.length;
-  const quote = count === 1 ? usdc : weth;
+  const native = path.kind === "v4" && isNativeRoute(path.pools, token);
+  if (native && (task.fork.policy !== 2 || version !== "v5" || paired !== zeroAddress || task.poolId === null))
+    return false;
+  const quote = native ? zeroAddress : count === 1 ? usdc : weth;
   if (paired !== null && paired !== quote) return false;
   if (path.kind === "v3") {
     const { tokens, fees } = path;
@@ -121,6 +126,7 @@ function validPath(task: InputTask, path: Path, digest: string): boolean {
     const first = path.pools[0];
     if (
       count === 2 &&
+      !native &&
       (first.currency0 !== weth ||
         first.currency1 !== usdc ||
         first.fee !== 3000 ||

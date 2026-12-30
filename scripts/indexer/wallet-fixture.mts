@@ -76,7 +76,7 @@ export async function deployWalletForkFixture(provider: JsonRpcProvider) {
     chainId: 31337,
     deploymentBlock: receipt.blockNumber,
     settlementToken: usdc,
-    routePolicyVersion: 1,
+    routePolicyVersion: 2,
     preview: await preview.getAddress(),
     contracts: { factory: await factory.getAddress(), implementation, executor: await routes.getAddress() },
     receipts: [

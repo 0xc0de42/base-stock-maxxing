@@ -1,6 +1,8 @@
+import { probeAmount } from "./probe.js";
 import {
   concatHex,
   encodeAbiParameters,
+  formatUnits,
   keccak256,
   maxUint256,
   parseAbiItem,
@@ -51,7 +53,7 @@ const missing = { kind: "unknown", reason: "RPC_FAILURE" } as const;
 const indexing = { kind: "unknown", reason: "INDEXING" } as const;
 type Failure = Extract<CheckResult, { kind: "failed" | "unknown" }>;
 
-type Spot = { kind: "spot"; amount: bigint; liquidity: bigint };
+type Spot = { kind: "spot"; amount: bigint; liquidity: bigint; spotUsdc: string };
 
 export async function marketRatio(rpc: RouteRpc, { route, poolRefs }: Pick<CheckTask, "route" | "poolRefs">) {
   let numerator = 1n;
@@ -92,13 +94,17 @@ export async function marketRatio(rpc: RouteRpc, { route, poolRefs }: Pick<Check
   return { kind: "ratio", numerator, denominator, depth } as const;
 }
 
-async function spot(rpc: RouteRpc, task: CheckTask): Promise<Spot | Failure> {
+async function spot(rpc: RouteRpc, task: CheckTask, precision: number): Promise<Spot | Failure> {
   const ratio = await marketRatio(rpc, task);
   if (ratio.kind !== "ratio") return ratio;
   const { numerator, denominator, depth } = ratio;
-  // Round exactly once, even when the price crosses the WETH bridge.
-  const amount = (1_000_000n * numerator) / denominator;
-  return amount > 0n && amount < 1n << 127n ? { kind: "spot", amount, liquidity: depth } : illiquid;
+  // Round exactly once, even when the price crosses a bridge.
+  const amount = probeAmount(numerator, denominator);
+  if (!amount) return illiquid;
+  // The ratio is raw token units per raw USDC unit. Invert the unrounded
+  // ratio for display. 48 decimal places preserve even a 127-bit probe.
+  const scaled = (denominator * 10n ** BigInt(precision + 48 - 6)) / numerator;
+  return { kind: "spot", amount, liquidity: depth, spotUsdc: formatUnits(scaled, 48) };
 }
 
 function v3Path(route: Extract<Path, { kind: "v3" }>) {
@@ -126,8 +132,10 @@ async function quotes(rpc: RouteRpc, { route, token }: CheckTask, amount: bigint
   function request(side: "buy" | "sale") {
     // V3 encodes exact output backwards, identical to the return sale.
     if (route.kind === "v3") return rpc.direct(call(v3Quoter, side === "buy" ? v3Buy : v3Sale, v3Path(route), amount));
+    // Both approved bridges have USDC as currency1. Keep currency0 intact
+    // (including native ETH) so both full-path quotes execute the actual hook.
     const path = route.pools.map(
-      (pool, i) => [i === 0 ? usdc : weth, pool.fee, pool.tickSpacing, pool.hooks, "0x"] as const,
+      (pool, i) => [i === 0 ? usdc : route.pools[0].currency0, pool.fee, pool.tickSpacing, pool.hooks, "0x"] as const,
     );
     if (side === "sale") path.reverse();
     return rpc.direct(call(v4Quoter, side === "buy" ? v4Buy : v4Sale, [token, path, amount]));
@@ -176,11 +184,16 @@ export async function checkSavedRoute(
     if (!ready(task, Date.now())) return disabled;
   }
 
-  const market = await spot(rpc, task);
+  const market = await spot(rpc, task, precision);
   if (market.kind !== "spot") return market;
   const result = await quotes(rpc, task, market.amount);
   if (result.kind !== "quoted") return result;
-  const evidence = { buy: result.buy, sale: result.sale, liquidity: market.liquidity.toString() };
+  const evidence = {
+    buy: result.buy,
+    sale: result.sale,
+    liquidity: market.liquidity.toString(),
+    spotUsdc: market.spotUsdc,
+  };
   if (registration) return { kind: "registered", digest, ...evidence };
 
   // The verifier address is bound during verifyDeployment. The only operation

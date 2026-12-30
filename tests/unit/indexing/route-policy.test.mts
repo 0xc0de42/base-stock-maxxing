@@ -111,22 +111,21 @@ test("V4 enforces dynamic fee, hook and paired currency while V5 enforces its or
   assert.deepEqual(buildRoute(facts, { ...input, key: { ...pool, currency0: weth, currency1: token } }), bad);
 });
 
+function routeDigest(pools: PoolKey[]) {
+  return keccak256(
+    encodeAbiParameters(parseAbiParameters("(uint8,(address,address,uint24,int24,address)[],address[],uint24[])"), [
+      [0, pools.map((key) => [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks] as const), [], []],
+    ]),
+  );
+}
+
 test("V5 reuses an exact registered route without discovery and fails closed on conflict", () => {
   const result = buildRoute(facts, input);
   assert.equal(result.kind, "ok");
   const route = { kind: "v4" as const, pools: [bridge, pool] };
   assert.deepEqual(result.value.route, route);
   assert.deepEqual(result.value.poolRefs, [reference(bridge), reference(pool)]);
-  const digest = keccak256(
-    encodeAbiParameters(parseAbiParameters("(uint8,(address,address,uint24,int24,address)[],address[],uint24[])"), [
-      [
-        0,
-        [bridge, pool].map((key) => [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks] as const),
-        [],
-        [],
-      ],
-    ]),
-  );
+  const digest = routeDigest(route.pools);
   assert.equal(result.value.digest, digest);
   const registration = { eventId: digest, positionId: "0", digest, route };
   assert.deepEqual(buildRoute({ ...facts, registration }, null), result);
@@ -143,4 +142,65 @@ test("the reader contract rejects partial passing results, zero liquidity and ou
   assert.equal(checkResult.safeParse({ ...pass, sale: undefined }).success, false);
   assert.equal(inputResult.safeParse({ ...legacy, positionId: (2n ** 256n).toString() }).success, false);
   assert.equal(inputResult.safeParse({ ...legacy, calldata: "0x" }).success, false);
+});
+
+test("only policy 2 accepts the exact USDC to ETH bridge and V5 launch pool", () => {
+  const asset: PoolKey = { currency0: zeroAddress, currency1: token, hooks, fee: 0, tickSpacing: 200 };
+  const ethBridge: PoolKey = { currency0: zeroAddress, currency1: usdc, hooks: zeroAddress, fee: 500, tickSpacing: 10 };
+  const launch = { ...facts, paired: zeroAddress, poolId: reference(asset) };
+  const discovery = { ...input, key: asset, poolId: launch.poolId };
+  assert.deepEqual(buildRoute(launch, discovery), { kind: "error", error: "UNSUPPORTED_CURRENCY" });
+  const result = buildRoute(launch, discovery, 2);
+  assert.equal(result.kind, "ok");
+  const route = { kind: "v4" as const, pools: [ethBridge, asset] };
+  assert.deepEqual(result.value.route, route);
+  assert.deepEqual(result.value.poolRefs, [reference(ethBridge), launch.poolId]);
+  assert.ok(validateSavedRoute(launch, result.value, 2));
+  const digest = routeDigest(route.pools);
+  const registration = { eventId: reference(asset), positionId: "0", digest, route };
+  const registered = { ...launch, registration };
+  assert.deepEqual(buildRoute(registered, null, 2), result);
+  const invalidBridges: PoolKey[] = [
+    bridge,
+    { ...ethBridge, fee: 3000 },
+    { ...ethBridge, hooks },
+    { ...ethBridge, tickSpacing: 60 },
+  ];
+  for (const first of invalidBridges) {
+    const pools = [first, asset];
+    const forged = { ...registration, route: { ...route, pools }, digest: routeDigest(pools) };
+    assert.deepEqual(buildRoute({ ...launch, registration: forged }, null, 2), bad);
+  }
+  for (const policy of [0, 1, 3]) {
+    assert.equal(buildRoute(registered, null, policy).kind, "error");
+    assert.equal(validateSavedRoute(launch, result.value, policy), false);
+  }
+  const invalidLaunches: LaunchFacts[] = [
+    { ...launch, paired: null },
+    { ...launch, paired: weth },
+    { ...launch, poolId: null },
+    { ...launch, poolId: reference(bridge) },
+    { ...launch, issuer: v4, version: "v4" },
+  ];
+  for (const invalid of invalidLaunches) {
+    assert.equal(buildRoute({ ...invalid, registration }, null, 2).kind, "error");
+    assert.equal(validateSavedRoute(invalid, result.value, 2), false);
+  }
+  assert.deepEqual(buildRoute(launch, { ...discovery, poolId: reference(bridge) }, 2), bad);
+  for (const key of [
+    { ...asset, fee: 500 },
+    { ...asset, tickSpacing: 60 },
+    { ...asset, hooks: zeroAddress },
+  ]) {
+    const poolId = reference(key);
+    assert.deepEqual(buildRoute({ ...launch, poolId }, { ...discovery, key, poolId }, 2), bad);
+  }
+});
+
+test("policy 2 preserves WETH routes while unknown policies fail closed", () => {
+  const result = buildRoute(facts, input);
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(buildRoute(facts, input, 2), result);
+  assert.deepEqual(buildRoute(facts, input, 3), bad);
+  assert.equal(validateSavedRoute(facts, result.value, 3), false);
 });

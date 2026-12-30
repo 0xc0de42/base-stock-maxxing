@@ -67,7 +67,7 @@ async function verify(provider: JsonRpcProvider, raw: unknown) {
     record(raw.fork);
     if (raw.fork.blockHash !== fork.blockHash || raw.fork.blockNumber !== fork.blockNumber ||
         raw.fork.chainId !== fork.upstreamChainId ||
-        manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1 ||
+        manifest.executionVersion !== 5 || manifest.routePolicyVersion === undefined ||
         !manifest.preview || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase() ||
         await provider.getCode(manifest.preview) === "0x") {
       throw new Error("Expected the indexed local factory, Base USDC and a deployed preview.");

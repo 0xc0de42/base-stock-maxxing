@@ -75,6 +75,9 @@ test("a stale value is marked without a word beside it, and a missing one explai
   assert.equal(missing.kind, "missing");
   assert.doesNotMatch(missing.title, INTERNAL);
   assert.equal(typeSourceText(ui, portfolio(1, 0)), "Fusion portfolio");
+  const token: AssetRow = { ...portfolio(1), classification: "token", provenance: ["clanker"] };
+  assert.equal(typeSourceText(ui, { ...token, pairType: "ETH" }), typeSourceText(ui, token) + " · ETH");
+  assert.equal(typeSourceText(ui, { ...token, pairType: "OTHER" }), typeSourceText(ui, token));
 });
 
 test("list, loading and market copy never describes the implementation, in either language", () => {

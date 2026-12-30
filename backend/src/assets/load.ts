@@ -193,6 +193,7 @@ export async function readAssetView(
   const collection = await read({
     scope: query.scope,
     sources: query.filters.sources,
+    ...(trending && { includeTrending: true }),
   });
   if (collection.kind === "error") return collection;
   const data = collection.value;

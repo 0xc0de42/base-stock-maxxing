@@ -1,3 +1,4 @@
+import { registerNext } from "./routes/registration.js";
 import type { Logger } from "../config/logger.js";
 import type { ApplicationSettings } from "./config.js";
 import { startConsumer } from "./consumer.js";
@@ -20,6 +21,33 @@ export function startWorkers(
     if (!store.signal.aborted) logger.warn("fusion.index.worker", { code: error.code });
   };
   const routes = startRouteWorker(store, settings.consumer.databaseUrl, report);
+  async function renew() {
+    const head = await verifiedHead(store, settings.expected);
+    if (head.kind === "ok" && (await refreshVerifier(head.value.context, launcher)) && !registration) {
+      registration = registerNext(head.value.context, settings.expected, launcher)
+        .then((result) => {
+          if (result.kind === "error") report(result.error);
+        })
+        .finally(() => {
+          registration = undefined;
+        });
+      registration.catch((cause: unknown) => {
+        queueMicrotask(() => {
+          throw cause;
+        });
+      });
+    }
+  }
+  let registration: Promise<void> | undefined;
+  let renewal: Promise<void> | undefined;
+  function tick() {
+    if (!renewal && !store.signal.aborted)
+      renewal = renew().finally(() => {
+        renewal = undefined;
+      });
+  }
+  const lease = setInterval(tick, 10000);
+  tick();
   let previous: string | undefined;
   let active: Promise<void> | undefined;
   let pending = false;
@@ -39,7 +67,6 @@ export function startWorkers(
       const result = await routes.reconcile();
       if (result.kind === "ok") previous = checkpoint;
     }
-    await refreshVerifier(context, launcher);
     const sampled = await valueSample(context);
     if (sampled.kind === "error") report(sampled.error);
     else if (sampled.value) pending = true;
@@ -77,6 +104,9 @@ export function startWorkers(
     onSynchronized: wake,
   });
   return async () => {
+    clearInterval(lease);
+    await renewal;
+    await registration;
     clearTimeout(timer);
     const [closed] = await Promise.all([consumer.stop(), routes.stop(), active]);
     return closed;

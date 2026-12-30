@@ -67,7 +67,7 @@ contract LocalClankerVaultExecution is ClankerVaultExecution {
     address private constant POSITIONS = 0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1;
     address private constant AERO = 0x9CB220581b91b0C83223012FE69688b92aD07a76;
 
-    uint256 public constant routePolicyVersion = 1;
+    uint256 public constant routePolicyVersion = 2;
     address public immutable verifier;
     mapping(address => bytes32) public routeDigest;
 
@@ -155,10 +155,16 @@ contract LocalClankerVaultExecution is ClankerVaultExecution {
         address quote = BASE_USDC;
         if (pools.length == 2) {
             PoolKey calldata bridge = pools[0];
-            if (Currency.unwrap(bridge.currency0) != WETH || Currency.unwrap(bridge.currency1) != BASE_USDC
-                || bridge.fee != 3000 || bridge.tickSpacing != 60 || address(bridge.hooks) != address(0))
+            quote = Currency.unwrap(bridge.currency0);
+            if (Currency.unwrap(bridge.currency1) != BASE_USDC || address(bridge.hooks) != address(0))
                 revert InvalidPool();
-            quote = WETH;
+            if (quote == address(0)) {
+                // The typed route checks already bind the final key to ETH and this asset.
+                if (issuer != BASE_CLANKER_FACTORY || bridge.fee != 500 || bridge.tickSpacing != 10
+                    || pools[1].tickSpacing != 200) revert InvalidPool();
+            } else if (quote != WETH || bridge.fee != 3000 || bridge.tickSpacing != 60) {
+                revert InvalidPool();
+            }
         }
         for (uint256 i; i < pools.length; ++i) {
             PoolId id = pools[i].toId();
@@ -185,24 +191,28 @@ contract LocalClankerVaultExecution is ClankerVaultExecution {
     }
 
     // Preserve any pre-existing balances. No intermediate tokens belong to a holder.
-    modifier noResidualWeth() {
+    modifier noResidualIntermediates() {
+        uint256 localEth = address(this).balance;
+        uint256 marketEth = address(market).balance;
+        uint256 routerEth = ROUTER.balance;
         IERC20 weth = IERC20(WETH);
         uint256 localBefore = weth.balanceOf(address(this));
         uint256 marketBefore = weth.balanceOf(address(market));
         uint256 routerBefore = weth.balanceOf(ROUTER);
         _;
-        if (weth.balanceOf(address(this)) != localBefore || weth.balanceOf(address(market)) != marketBefore
+        if (address(this).balance != localEth || address(market).balance != marketEth || ROUTER.balance != routerEth
+            || weth.balanceOf(address(this)) != localBefore || weth.balanceOf(address(market)) != marketBefore
             || weth.balanceOf(ROUTER) != routerBefore) revert BalanceMismatch();
     }
 
     function exactOutput(address asset, uint256 amount, uint256 cap, address recipient, uint256 deadline)
-        public override noResidualWeth returns (uint256)
+        public override noResidualIntermediates returns (uint256)
     {
         return super.exactOutput(asset, amount, cap, recipient, deadline);
     }
 
     function sell(address asset, uint256 amount, uint256 minimum, address recipient, uint256 deadline)
-        public override noResidualWeth returns (uint256)
+        public override noResidualIntermediates returns (uint256)
     {
         return super.sell(asset, amount, minimum, recipient, deadline);
     }

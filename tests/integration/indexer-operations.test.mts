@@ -201,6 +201,7 @@ test(
     const head = await provider.getBlock("latest");
     assert.ok(head?.hash);
     const fork: ForkProfile = {
+      policy: 2,
       profile: "dev",
       scopeId,
       generationId: "g1",

@@ -18,7 +18,6 @@ import {
 } from "viem";
 import { aggregate, chainCheck, decodeAggregate } from "./multicall.js";
 import { multicall3, type Fetcher, type VerifiedHead } from "./verification.js";
-import type { ReaderConfig } from "./manifest.js";
 
 type ReadError = { code: "RPC_FAILURE" | "REVERTED" };
 type Read<T> = Result<T, ReadError>;
@@ -57,16 +56,17 @@ export interface RouteMetrics {
 // Private calls are constructed exclusively by the policy-1 adapter. Only
 // compatible reads use Multicall3. Never batch a quote or a verifier call.
 export function routeRpc(
-  config: ReaderConfig,
+  config: { readonly rpcUrl: string },
   head: VerifiedHead,
   fetchFn: Fetcher,
   metrics: RouteMetrics,
   structural = new Map<string, Hex>(),
+  timeout = 3000,
 ) {
   const rpc = http(config.rpcUrl, {
     methods: { include: ["eth_getCode", "eth_call"] },
     retryCount: 0,
-    timeout: 3000,
+    timeout,
     maxResponseBodySize: 65_536,
     fetchFn,
     fetchOptions: { redirect: "error", credentials: "omit" },

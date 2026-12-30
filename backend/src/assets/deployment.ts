@@ -35,7 +35,7 @@ export const depositDeploymentSchema = (forkPin: BasePin) =>
         const { assets: _assets, ...legacy } = parsed;
         return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
       }
-      if (parsed.routePolicyVersion !== 1) return parsed;
+      if (parsed.routePolicyVersion === undefined) return parsed;
       if (value.fork !== undefined) {
         const pin = parseBasePin(value.fork);
         if (

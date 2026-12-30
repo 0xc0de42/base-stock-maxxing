@@ -1,4 +1,4 @@
-import { err, ok } from "@fusion/catalog-contracts";
+import { err, nonnegativeDecimalSchema, ok } from "@fusion/catalog-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { registrationEvidence } from "../../../packages/catalog-contracts/src/fork-operations.js";
@@ -49,7 +49,7 @@ export async function routeProgress(ctx: IndexedContext, db: PoolClient): Promis
       checked.*
     FROM chain_v1.route_coverage c CROSS JOIN (
       SELECT count(*) AS resolved, count(*) FILTER (WHERE status='failed' AND checked_at<=now()) AS failed,
-        count(*) FILTER (WHERE passing) AS tradable FROM fusion_app.checked_route
+        count(*) FILTER (WHERE passing AND registration_id IS NOT NULL) AS tradable FROM fusion_app.checked_route
       WHERE scope_id=$1 AND generation_id=$2 AND block_hash=$5 AND block_number=$6
     ) checked
     WHERE c.scope_id=$1 AND c.generation_id=$2 AND c.stream_id='base' AND c.pin_number=$3 AND c.pin_hash=$4`,
@@ -86,13 +86,15 @@ const launch = z.object({
   issuer: address,
   launch: registrationEvidence.shape.launch,
   route_digest: hash,
-  registration_required: z.boolean(),
+  registration_required: z.literal(false),
   expires_at: z.date(),
+  checked_at: z.date(),
+  spot_usdc: nonnegativeDecimalSchema.nullable(),
   name: label(256),
   symbol: label(64),
   enriched_name: label(256),
   enriched_symbol: label(64),
-  pair_type: z.enum(["USDC", "WETH", "OTHER"]).nullable().catch(null),
+  pair_type: z.enum(["USDC", "WETH", "ETH", "OTHER"]).nullable().catch(null),
   block_timestamp: count.nullable(),
 });
 
@@ -116,10 +118,10 @@ export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInvento
       `SELECT c.from_block,c.through_block,c.complete AND c.through_block=c.pin_number AS complete,
         (SELECT count(*) FROM chain_v1.launch_metadata WHERE scope_id=$1 AND generation_id=$2 AND stream_id='base') AS indexed,
         (SELECT count(*) FROM fusion_app.resolve_route WHERE scope_id=$1 AND generation_id=$2
-          AND executor=$5 AND factory=$6 AND policy_version=1 AND state IN ('completed','rejected')) AS candidates
+          AND executor=$5 AND factory=$6 AND policy_version=$7 AND state IN ('completed','rejected')) AS candidates
        FROM chain_v1.route_coverage c
        WHERE c.scope_id=$1 AND c.generation_id=$2 AND c.stream_id='base' AND c.pin_number=$3 AND c.pin_hash=$4`,
-      [store.scopeId, store.generationId, fork.pinNumber, fork.pinHash, fork.executor, fork.factory],
+      [store.scopeId, store.generationId, fork.pinNumber, fork.pinHash, fork.executor, fork.factory, fork.policy ?? 1],
     );
     const boundary = z
       .array(
@@ -142,17 +144,25 @@ export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInvento
       .safeParse(cursors.rows);
     if (!epochs.success) return err({ code: "INVALID_CHECKPOINT" });
     const rows = await db.query(
-      `SELECT t.token,t.issuer,t.launch,t.route_digest,t.registration_required,t.expires_at,
+      `SELECT t.token,t.issuer,t.launch,t.route_digest,t.registration_required,t.expires_at,t.checked_at,t.spot_usdc::text,
         m.name,m.symbol,m.pair_type,m.block_timestamp,t.name AS enriched_name,t.symbol AS enriched_symbol
-       FROM fusion_app.tradable_clanker t
+       FROM fusion_app.ready_clanker t
        LEFT JOIN chain_v1.launch_metadata m ON m.scope_id=t.scope_id AND m.generation_id=t.generation_id
          AND m.stream_id=t.launch_stream_id AND m.event_id=t.event_id AND m.token=t.token
        WHERE t.scope_id=$1 AND t.generation_id=$2 AND t.stream_id='local' AND t.launch_stream_id='base'
-         AND t.block_number=$3 AND t.block_hash=$4 AND t.factory=$5 AND t.executor=$6 AND t.policy_version=1
+         AND t.block_number=$3 AND t.block_hash=$4 AND t.factory=$5 AND t.executor=$6 AND t.policy_version=$7
          AND t.expires_at>clock_timestamp()
        ORDER BY (t.launch->>'blockNumber')::bigint DESC, (t.launch->>'transactionIndex')::int DESC,
          (t.launch->>'logIndex')::int DESC, t.token ASC`,
-      [store.scopeId, store.generationId, ctx.blockNumber, ctx.blockHash, fork.factory, fork.executor],
+      [
+        store.scopeId,
+        store.generationId,
+        ctx.blockNumber,
+        ctx.blockHash,
+        fork.factory,
+        fork.executor,
+        fork.policy ?? 1,
+      ],
     );
     const parsed = z.array(launch).safeParse(rows.rows);
     if (

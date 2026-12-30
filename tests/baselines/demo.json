@@ -190,6 +190,13 @@
     },
     {
       "file": "batches.test",
+      "name": "seed reads wait for the public reader and stop immediately on conflicting evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
       "name": "trade blocks keep the reviewed timestamp and reconcile the entire wallet debit",
       "nesting": 0,
       "skip": false,

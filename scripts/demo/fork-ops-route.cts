@@ -1,4 +1,5 @@
 import { AbiCoder, Contract, keccak256, toQuantity, ZeroAddress, type JsonRpcProvider } from "ethers";
+import { isNativeRoute } from "../../packages/catalog-contracts/src/native-route.js";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import type { RegistrationEvidence } from "../../packages/catalog-contracts/src/fork-operations.js";
 import { decodeClankerLaunch } from "../../backend/src/catalog/indexer/events";
@@ -26,10 +27,12 @@ export function savedRoute(evidence: RegistrationEvidence): Result<Route, "UNSUP
       )
         return unsupported;
     } else {
+      const eth = isNativeRoute(route.pools, token);
+      if (eth && (evidence.fork.policy !== 2 || issuer !== BASE_FACTORY.toLowerCase())) return unsupported;
       const [first] = route.pools;
       const bridge = route.pools.length === 2;
       if (
-        bridge &&
+        bridge && !eth &&
         (first.currency0 !== BASKET_WETH ||
           first.currency1 !== BASE_USDC ||
           first.hooks !== ZeroAddress ||
@@ -39,10 +42,10 @@ export function savedRoute(evidence: RegistrationEvidence): Result<Route, "UNSUP
         return unsupported;
       const last = route.pools.at(-1);
       const native = issuer === BASE_FACTORY.toLowerCase();
-      const quote = bridge ? BASKET_WETH : BASE_USDC;
+      const quote = eth ? ZeroAddress : bridge ? BASKET_WETH : BASE_USDC;
       if (
         !last ||
-        ![last.currency0, last.currency1].includes(quote) ||
+        ![last.currency0, last.currency1].some((value) => value === quote) ||
         ![last.currency0, last.currency1].some((value) => value.toLowerCase() === token) ||
         last.hooks.toLowerCase() !== (native ? BASE_HOOK.toLowerCase() : reviewedHook) ||
         last.fee !== (native ? 0 : 0x800000)
@@ -57,11 +60,11 @@ export function savedRoute(evidence: RegistrationEvidence): Result<Route, "UNSUP
 }
 
 // The fork has access to the original launch receipt through its own
-// pinned upstream. No extra provider, discovery scan or caller URL.
+// pinned upstream. Historical receipts and windowed receipts require the
+// same proof. The scan cutoff only limits contiguous index coverage.
 export async function verifyLaunch(
   provider: JsonRpcProvider,
   evidence: RegistrationEvidence,
-  hours: number,
 ): Promise<Result<void, "NO_LAUNCH" | "BLOCK_REPLACED" | "INDEXING" | "UNSUPPORTED_POOL">> {
   const { fork, launch, token, issuer, positionId, route } = evidence;
   if (launch.blockNumber > fork.pinNumber) return invalidLaunch;
@@ -82,7 +85,8 @@ export async function verifyLaunch(
     return err("BLOCK_REPLACED");
   if (
     block.timestamp > pin.timestamp ||
-    block.timestamp <= pin.timestamp - 3600 * hours ||
+    block.number !== launch.blockNumber ||
+    pin.number !== fork.pinNumber ||
     block.transactions[launch.transactionIndex] !== launch.transactionHash ||
     receipt.status !== 1 ||
     receipt.hash !== launch.transactionHash ||
@@ -123,7 +127,7 @@ export async function verifyLaunch(
   )
     return invalidLaunch;
   if (route.kind === "v4") {
-    if (event.pairType.kind !== "some" || event.pairType.value !== (route.pools.length === 1 ? "USDC" : "WETH"))
+    if (event.pairType.kind !== "some" || event.pairType.value !== (route.pools.length === 1 ? "USDC" : isNativeRoute(route.pools, token) ? "ETH" : "WETH"))
       return unsupported;
   } else if (!attested) {
     const registry = new Contract(issuer, LEGACY_REGISTRY, provider);

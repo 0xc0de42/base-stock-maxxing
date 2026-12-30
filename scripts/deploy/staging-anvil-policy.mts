@@ -177,7 +177,7 @@ export function cutoverProof(input: unknown, sha: string, current: string, binar
   const { state, image, indexGeneration } = parsed.data;
   const runtime = decodeRuntime(parsed.data.runtime);
   if (runtime.kind === "error" || runtime.value.manifest.executionVersion !== 5 || state.head.hash !== state.checkpointHash ||
-    runtime.value.manifest.routePolicyVersion !== 1 || BigInt(state.head.number) < runtime.value.manifest.deploymentBlock || chainReady(state, runtime.value).kind === "error") return invalid;
+    runtime.value.manifest.routePolicyVersion === undefined || BigInt(state.head.number) < runtime.value.manifest.deploymentBlock || chainReady(state, runtime.value).kind === "error") return invalid;
   return ok({ runtime: runtime.value, state, image, indexGeneration });
 }
 

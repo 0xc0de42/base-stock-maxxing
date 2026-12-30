@@ -54,7 +54,7 @@ export function decodeBinding(raw: string, expected: Scope): Result<Approved, Bi
   if (
     manifest.profile !== expected.APP_ENV ||
     active.executionVersion !== 5 ||
-    active.routePolicyVersion !== 1 ||
+    active.routePolicyVersion === undefined ||
     manifest.runtimeGeneration !== runtime.generation ||
     manifest.pin.blockNumber !== runtime.pin.blockNumber ||
     manifest.pin.blockHash !== runtime.pin.blockHash ||

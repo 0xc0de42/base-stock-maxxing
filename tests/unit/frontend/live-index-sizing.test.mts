@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nestedActionSchema } from "@fusion/catalog-contracts";
+import { nativeBridge, nativeCurrency, nestedActionSchema } from "@fusion/catalog-contracts";
 import { BASE_POOL_MANAGER } from "../../../frontend/src/fusion/live/valuation.ts";
 import { muiHoldings, muiLaunch } from "../../fixtures/frontend/mui.mts";
 import { Interface, ZeroAddress, keccak256, toBeHex, toQuantity, type JsonRpcProvider, type JsonRpcSigner, type Signer, type TransactionReceipt } from "ethers";
@@ -44,7 +44,7 @@ const simulation = new Interface([
   "error PurchaseFailed()", "error DepositFailed()", "error SaleFailed()",
 ]);
 
-function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, Client: typeof IndexClient = IndexClient) {
+function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, Client: typeof IndexClient = IndexClient, policy: 1 | 2 = 1) {
   const calls: string[] = [];
   const costs: bigint[] = [];
   const provider = testDouble<JsonRpcProvider>({
@@ -81,7 +81,7 @@ function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, 
   const client = new Client({
     schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault",
     executionVersion: 5,
-    routePolicyVersion: 1, preview, deploymentBlock: 1,
+    routePolicyVersion: policy, preview, deploymentBlock: 1,
     settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     contracts: { factory, implementation: toBeHex(105, 20), executor: toBeHex(106, 20) },
   }, provider);
@@ -377,16 +377,16 @@ test(`V5 MUI fails during child sizing with a direct stock or a second leaf`, as
 });
 
 test(`V5 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck`, async t => {
-  const { client, calls } = fixture(() => 4_900_000n);
+  const { client, calls } = fixture(() => 4_900_000n, false, IndexClient, 2);
   const factoryAbi = creation, vaultAbi = child;
   const stock = asAddress(first), native = asAddress(second), leaf = asAddress(toBeHex(3, 20));
   const underlying = asAddress(toBeHex(4, 20)), parent = asAddress(toBeHex(104, 20));
-  const pool = { currency0: native, currency1: client.manifest.settlementToken, hooks: asAddress(factory), fee: 0, tickSpacing: 200 };
+  const pool = { currency0: nativeCurrency, currency1: native, hooks: asAddress("0x5e320ea6278107968c119942e57d876c5f922acc"), fee: 0, tickSpacing: 200 } as const;
   const picks = [{ address: stock, weight: "25" }, { address: native, weight: "25" }, { address: leaf, weight: "50" }];
   let leafAsset = stock;
   client.route = async address => ({
     route: address === leaf ? { kind: "index", address } : address === native
-      ? { kind: "v4", pools: [pool] } : { kind: "aerodrome", pool: address },
+      ? { kind: "v4", pools: [nativeBridge, pool] } : { kind: "aerodrome", pool: address },
     ratio: { numerator: 1n, denominator: 1n },
   });
   client.market = async address => ({
@@ -461,7 +461,10 @@ test(`V5 requires ordered evidence for shared parent and leaf liquidity on launc
       legs: [
         { asset: stock, amount: amounts[0], usdc: buy ? "1176025" : "1249524", pools: ["aero:" + stock] },
         { asset: native, amount: amounts[1], usdc: buy ? "1176025" : "1249525",
-          pools: [["v4", BASE_POOL_MANAGER, native, pool.currency1, 0, 200, factory].join(":").toLowerCase()] },
+          pools: [
+            ["v4", BASE_POOL_MANAGER, ZeroAddress, native, 0, 200, pool.hooks].join(":").toLowerCase(),
+            ["v4", BASE_POOL_MANAGER, ZeroAddress, nativeBridge.currency1, 500, 10, ZeroAddress].join(":").toLowerCase(),
+          ] },
         { asset: leaf, amount: amounts[2], usdc: buy ? child.gross : child.net, pools: [] },
       ] };
     if (corrupt === "order") parentProof.legs.reverse();

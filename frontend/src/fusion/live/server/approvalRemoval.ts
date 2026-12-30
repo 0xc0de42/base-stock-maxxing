@@ -76,7 +76,7 @@ async function localRemoval(hash: string, config: LocalFrontendEnv): Promise<Res
     if (!("issuanceModel" in deployment)) return jsonResponse({ code: "NOT_LOCAL" }, 403);
     if (
       deployment.executionVersion !== 5 ||
-      (config.DEMO_INDEXED_PRESET === "1" && deployment.routePolicyVersion !== 1)
+      (config.DEMO_INDEXED_PRESET === "1" && deployment.routePolicyVersion === undefined)
     )
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const pin = baseFork(config.FUSION_BASE_FORK_FILE);

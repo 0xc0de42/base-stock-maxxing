@@ -1,5 +1,6 @@
 import { assertNever } from "@fusion/catalog-contracts";
 import { parseAbiItem, zeroAddress, zeroHash } from "viem";
+import { isNativeAssetKey } from "../../catalog-contracts/src/native-route.js";
 import type { InputResult, InputTask, V3Pool } from "./route-store.js";
 import {
   manager,
@@ -150,7 +151,8 @@ async function v4(rpc: RouteRpc, { token, issuer, paired, poolId: expected }: In
   return { kind: "v4", token, issuer, positionId: positionId.toString(), locker, key };
 }
 
-async function v5(rpc: RouteRpc, { token, issuer, paired, poolId: expected }: InputTask): Promise<InputResult> {
+async function v5(rpc: RouteRpc, task: InputTask): Promise<InputResult> {
+  const { token, issuer, paired, poolId: expected } = task;
   const binding = await rpc.batch("structural", [
     call(issuer, launched, token),
     call(token, owner),
@@ -185,8 +187,12 @@ async function v5(rpc: RouteRpc, { token, issuer, paired, poolId: expected }: In
   if (!initialized) return missing;
   const tokenIsFirst = BigInt(token) < BigInt(quote);
   if (asset.toLowerCase() !== token || tokenFirst !== tokenIsFirst) return unsupported;
-  if (quote.toLowerCase() !== usdc && quote.toLowerCase() !== weth) return currency;
   const key = { ...ordered(token, quote), tickSpacing: ticks, fee: 0, hooks: nativeHook } as const;
+  if (quote === zeroAddress) {
+    if (task.fork.policy !== 2) return currency;
+    if (paired === null || expected === null) return incomplete;
+    if (!isNativeAssetKey(key, token)) return unsupported;
+  } else if (quote.toLowerCase() !== usdc && quote.toLowerCase() !== weth) return currency;
   if (poolId(key) !== id || (paired !== null && paired !== quote.toLowerCase())) return unsupported;
   return { kind: "v5", token, issuer, poolId: id, key };
 }

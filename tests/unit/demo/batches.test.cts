@@ -1,3 +1,4 @@
+import { checkAppBlock } from "../../../scripts/demo/seed/app-block";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SeedClient } from "../../../scripts/demo/seed-client";
@@ -212,4 +213,19 @@ test("a seed trade is priced in the block that will mine it, on the reviewed sta
   const client = seedClient(rpc), route = { kind: "aerodrome" as const, pool: address(7) };
   assert.equal(await client.cost(address(6), route, 1000n, head), 242527n);
   assert.equal(await client.proceeds(address(6), route, 1000n, head), 242503n);
+});
+
+test("seed reads wait for the public reader and stop immediately on conflicting evidence", async () => {
+  const head = { number: 10, hash: ZeroHash };
+  const heights: number[] = [];
+  const app = { async getBlock(height: number) {
+    heights.push(height);
+    if (heights.length === 1) throw Object.assign(new Error(), { info: { responseStatus: "502 Bad Gateway" } });
+    return heights.length === 2 ? head : { hash: toBeHex(1, 32) };
+  } };
+  assert.deepEqual(await checkAppBlock(app, head), { kind: "ok", value: true });
+  assert.deepEqual(await checkAppBlock(app, head), { kind: "error", error: "APP_FORK_MISMATCH" });
+  assert.deepEqual(heights, [10, 10, 10]);
+  await assert.rejects(checkAppBlock(app, head, AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(heights.length, 3);
 });

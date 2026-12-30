@@ -1,3 +1,4 @@
+import { checkAppBlock } from "../seed/app-block";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -95,7 +96,7 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
   const active = config.parse(await response.json());
   const manifest = parseIndexDeployment(active.manifest);
   assert(active.localWalletRpc === scope.wallet && manifest.executionVersion === 5 &&
-    manifest.chainId === 31337 && manifest.routePolicyVersion === 1, "Expected the local indexed vault preset");
+    manifest.chainId === 31337 && manifest.routePolicyVersion !== undefined, "Expected the local indexed vault preset");
   assert.deepEqual(manifest, parseIndexDeployment(json(join(root, "indexed.json"))));
   const info = seedForkMetadata(pin.blockNumber).parse(await rpc.send("anvil_metadata", []));
   assert.equal((await rpc.getBlock(pin.blockNumber))?.hash, pin.blockHash);
@@ -104,7 +105,7 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
   rpc.scheduleSeedReads(width);
   const client = new SeedClient(manifest, rpc, simulate);
   const head = await client.block();
-  assert.equal((await app.getBlock(head.number))?.hash, head.hash);
+  assert.equal((await checkAppBlock(app, head, rpc.stop)).kind, "ok");
   await client.validate(head);
   const result = collection(recipes);
   assert(result.kind === "ok" && result.value.length === 17, "Invalid curated collection");
@@ -154,7 +155,7 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
   assert.equal(new Set(hashes).size, hashes.length, "Duplicate transaction evidence");
   if (previous) {
     await verifyPreviousCollection(ctx, previous.value, wallets, width);
-    assert.equal((await app.getBlock(head.number))?.hash, head.hash);
+    assert.equal((await checkAppBlock(app, head, rpc.stop)).kind, "ok");
     return;
   }
   const issues = new Map<string, string>();
@@ -235,7 +236,7 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
       throw new Error("Collection incomplete. Inspect the reported slots.",
         { cause: failures.find(failure => !isInterruption(failure)) ?? failures[0] });
     const tip = await client.block();
-    assert.equal((await app.getBlock(tip.number))?.hash, tip.hash);
+    assert.equal((await checkAppBlock(app, tip, rpc.stop)).kind, "ok");
     if (tip.timestamp < start.timestamp) console.warn("History unavailable. Fork timestamps decreased.");
   }
 }

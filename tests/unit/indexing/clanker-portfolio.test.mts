@@ -3,11 +3,10 @@ import { test } from "node:test";
 import { none, some, type AssetLoadResponseV2 } from "@fusion/catalog-contracts";
 import { id, toBeHex } from "ethers";
 import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
-import { registerVaultRoute } from "../../../frontend/src/fusion/index/routeCheck.js";
+
 import { originalStocks } from "../../../scripts/demo/original-stocks.js";
 import { catalogToken } from "../../helpers/catalog-snapshot.mjs";
 import {
-  pageFetch,
   portfolioFixture,
   portfolioLookup,
   portfolioPicks,
@@ -39,7 +38,15 @@ function lookup(): Lookup {
   function row(address: string, source: "clanker" | "stocks") {
     const asset = catalogToken({ token: address, name: source, symbol: source }, source);
     if (source === "clanker") asset.launchedAtMs = some(timestamp * 1000);
-    return normalizeCatalog(asset, factory, execution);
+    const row = normalizeCatalog(asset, factory, execution);
+    row.capabilities = {
+      status: "verified",
+      deploymentId: factory,
+      funding: true,
+      redemption: true,
+      block: { number: "123", hash: id("head") },
+    };
+    return row;
   }
   return {
     version: 2,
@@ -95,87 +102,26 @@ test("window excludes the cutoff and post-pin launches, with no fallback for mis
   assert.throws(() => portfolioPicks(fixture, timestamp, response), /final hour/);
 });
 
-test("mixed provenance, disabled stocks and a registered launch cannot be selected", () => {
+test("mixed provenance, disabled stocks and an unregistered launch cannot be selected", () => {
   const response = lookup();
   response.rows[1].provenance.push("stocks");
   assert.throws(() => portfolioPicks(fixture, timestamp, response));
   const disabled = lookup();
   disabled.rows[0].capabilities = { status: "unavailable", deploymentId: fixture.factory, reason: "route-unavailable" };
   assert.throws(() => portfolioPicks(fixture, timestamp, disabled), /Disabled asset/);
-  const registered = lookup();
-  registered.rows[1].capabilities = {
-    status: "verified",
-    deploymentId: fixture.factory,
-    funding: true,
-    redemption: true,
-    block: { number: "123", hash: id("head") },
-  };
-  assert.throws(() => portfolioPicks(fixture, timestamp, registered), /already registered/);
+  const simulated = lookup();
+  simulated.rows[1].capabilities = { status: "unverified", deploymentId: fixture.factory };
+  assert.throws(() => portfolioPicks(fixture, timestamp, simulated), /Disabled asset/);
 });
-
-const available = { status: "available", description: "tradable" } as const;
-test("failed read-only checks stop before the picker can submit", async () => {
+test("a failed round trip stops portfolio review", async () => {
   const picks = portfolioPicks(fixture, timestamp, lookup());
-  const attempts: string[] = [];
-  for (const blocked of picks) {
+  for (const blocked of picks)
     await assert.rejects(
-      selectPortfolio(
-        picks,
-        async (pick) => (pick === blocked ? { status: "unavailable", reason: "no route" } : available),
-        async (pick) => {
-          attempts.push(pick.address);
-          return available;
-        },
+      selectPortfolio(picks, async (pick) =>
+        pick === blocked
+          ? { status: "unavailable", reason: "no route" }
+          : { status: "available", description: "tradable" },
       ),
       /no route/,
     );
-  }
-  assert.deepEqual(attempts, []);
-});
-
-test("selects only the launch once and forwards the browser origin to route-register", async (t) => {
-  const picks = portfolioPicks(fixture, timestamp, lookup());
-  const origin = new URL("http://127.0.0.1:3000");
-  const calls: Request[] = [];
-  const original = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = original;
-  });
-  globalThis.fetch = pageFetch(origin, async (input, init) => {
-    calls.push(new Request(input, init));
-    return Response.json({ status: "ready", block: 123, hash: id("ready") });
-  });
-  const checked: string[] = [];
-  await selectPortfolio(
-    picks,
-    async (pick) => {
-      checked.push(pick.address.toLowerCase());
-      return pick === picks[0] ? { status: "registration_required" } : available;
-    },
-    async (pick) => {
-      const result = await registerVaultRoute(
-        {
-          chainId: 31337,
-          factory: fixture.factory,
-          executor: toBeHex(15, 20),
-          token: pick.address,
-        },
-        AbortSignal.timeout(1000),
-      );
-      assert.equal(result.status, "ready");
-      return available;
-    },
-  );
-  assert.deepEqual(checked, [...fixture.stocks, token]);
-  assert.equal(calls.length, 1);
-  const [request] = calls;
-  assert.equal(request.url, origin.origin + "/api/v1/assets/route-register");
-  assert.equal(request.headers.get("origin"), origin.origin);
-  assert.equal(request.headers.get("content-type"), "application/json");
-  assert.deepEqual(await request.json(), {
-    chainId: 31337,
-    factory: fixture.factory,
-    executor: toBeHex(15, 20),
-    token: picks[0].address,
-  });
 });

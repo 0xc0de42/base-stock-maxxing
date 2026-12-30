@@ -47,6 +47,49 @@ The [route worker](../../backend/src/indexing/routes/jobs.ts) resolves each vali
 
 A read-only route check may return `registration_required`. Only explicit selection sends an authenticated registration request. Fusion verifies the token and its current evidence before contacting the private launcher. Draft restoration, background work and retries remain read-only. See [restricted fork operations](INDEXER-RUNTIME.md#restricted-fork-operations).
 
+## Trending discovery
+
+On non-fixture forks the [reader](../../packages/indexer/reader/trending.ts) requests
+[Clanker's public Trending list](https://docs.clanker.world/api-reference/public)
+once per minute. The [adapter](../../backend/src/catalog/clankerTrending.ts)
+matches ranked pool IDs to Base token records, verifies their chain and base token
+addresses, and keeps the first occurrence of each contract. It stores only the
+ordered addresses, names and symbols in `chain_ops.clanker_trending` for the
+active scope and generation. Network errors and invalid responses leave the last
+successful sample in place. New Trending requests ignore samples older than five minutes.
+
+When a Base record has a transaction hash, the reader uses it to locate a
+[launch receipt](../../packages/indexer/reader/historical-launch.ts) through
+the authenticated local fork. The reader verifies the fork identity and pin,
+the receipt status, the canonical block and transaction position, and a unique
+matching event from a known factory. A missing or invalid hint leaves ranking
+available for independently indexed tokens.
+
+Migration 008 stores verified launches separately in `chain_ops.historical_launch`.
+The publication joins only pre-window evidence for the same scope, generation,
+pin and factory deployment. These rows enter the usual route jobs and remain
+available after the ranking expires. They never extend the contiguous range.
+The registration signer independently checks the original launch receipt and
+pin twice before submission, regardless of launch age.
+
+V5 events omit token names and symbols. The reader queries each ERC-20 label
+at the same canonical execution head on the pinned fork. A pruned node can
+serve that state even when launch-time state is unavailable. Migration 010
+allows the reader to fill missing labels for a matching event on later polls.
+Malformed or unavailable labels fall back to the contract address.
+
+Migration 011 records the USDC spot price alongside each successful route
+check. The reader combines pool ratios before rounding and applies the token
+and USDC decimal scales. The picker shows this value only at the verified
+block while the check is valid. Execution previews use separate quotes that
+account for fees, trade size and slippage. An older check without a price
+shows an unavailable value until the next verification.
+
+Both picker load versions intersect the ranking with currently tradable Clankers
+before alternating them with stocks. Unranked eligible launches follow in newest-first
+order. Provider records alone never add an asset to the picker. The Clanker tab, ordinary lookup, registration
+and transaction review still require independent indexed evidence.
+
 ## Indexed load requests
 
 Both load versions, search, exact lookup, hydration and trending filter membership before counting or paging. Missing provider ranking data leaves newest eligible launches first. Incomplete coverage has unknown totals. A continuation must still match the execution head and current eligibility. Expired or replaced evidence can return `409 STALE_CURSOR`.

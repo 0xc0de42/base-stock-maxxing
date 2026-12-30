@@ -78,10 +78,10 @@ export function LaunchBasketStep({
                       {symbol}: {ui.t("launch.route.available")}
                     </li>
                   );
-                if (result?.status === "registration_required")
+                if (result?.status === "stale")
                   return (
                     <li key={asset} className="text-amber-300">
-                      {ui.t("launch.route.reselect", { symbol })}
+                      {ui.t("launch.route.stale", { symbol })}
                     </li>
                   );
                 if (result?.status !== "unavailable" && result?.status !== "error")
@@ -101,7 +101,7 @@ export function LaunchBasketStep({
             </ul>
           )}
           {form.picks.some(({ asset }) =>
-            ["unavailable", "error"].includes(basketEligibility[low(asset)]?.status ?? ""),
+            ["unavailable", "error","stale"].includes(basketEligibility[low(asset)]?.status ?? ""),
           ) && (
             <button
               type="button"

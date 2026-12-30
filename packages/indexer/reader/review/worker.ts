@@ -15,7 +15,11 @@ type Running = { cancel: AbortController; done: Promise<void> };
 export async function runReviews(config: ReaderConfig, pool: Pool, signal: AbortSignal): Promise<void> {
   const { manifest } = config;
   const [active] = manifest.sources;
-  if (manifest.profile === "fixture" || active.issuanceModel !== "clanker-vault" || active.routePolicyVersion !== 1)
+  if (
+    manifest.profile === "fixture" ||
+    active.issuanceModel !== "clanker-vault" ||
+    active.routePolicyVersion === undefined
+  )
     return;
   const simulate = createSimulator({
     ...active.contracts,

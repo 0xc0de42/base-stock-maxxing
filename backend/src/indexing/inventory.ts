@@ -16,6 +16,7 @@ import { unavailableSource } from "../assets/sourceHealth.js";
 import { indexedBaskets } from "./baskets.js";
 import { indexedExecution, type IndexedContext } from "./features.js";
 import { readLaunches, type Launch } from "./launches.js";
+import { rankedLaunches } from "./trending.js";
 import { readStocks } from "./stocks.js";
 
 const digest = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -38,20 +39,34 @@ function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
       image: none(),
       creator: none(),
     },
-    valuation: { primary: absent, alternatives: [] },
+    valuation: {
+      primary:
+        item.spot_usdc === null
+          ? absent
+          : {
+              status: "available",
+              value: { amount: item.spot_usdc, currency: "USDC", basis: "market-price", valuationMethod: "route-spot" },
+              context: {
+                source: "clanker",
+                fetchedAtMs: item.checked_at.getTime(),
+                measuredAtMs: some(item.checked_at.getTime()),
+                block: some({ number: String(ctx.blockNumber), hash: ctx.blockHash }),
+                derivation: { kind: "derived", method: "route-spot", inputs: [item.route_digest] },
+              },
+            },
+      alternatives: [],
+    },
     holders: absent,
     supplyValue: absent,
     volume24h: absent,
     returns: { "1h": absent, "4h": absent, "12h": absent, "24h": absent },
-    capabilities: item.registration_required
-      ? { status: "unverified", deploymentId }
-      : {
-          status: "verified",
-          deploymentId,
-          funding: true,
-          redemption: true,
-          block: { number: String(ctx.blockNumber), hash: ctx.blockHash },
-        },
+    capabilities: {
+      status: "verified",
+      deploymentId,
+      funding: true,
+      redemption: true,
+      block: { number: String(ctx.blockNumber), hash: ctx.blockHash },
+    },
     extension: { kind: "none" },
   };
 }
@@ -65,7 +80,7 @@ export function inventory(ctx: IndexedContext) {
   let expiresAt = Infinity;
   const execution = indexedExecution(ctx);
 
-  const read: CollectionRead = async ({ scope, sources = all, addresses }) => {
+  const read: CollectionRead = async ({ scope, sources = all, addresses, includeTrending }) => {
     if (scope.chainId !== 8453 || scope.deploymentId !== ctx.fork.factory)
       return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const [stock, base, fusion] = await Promise.all([
@@ -95,6 +110,7 @@ export function inventory(ctx: IndexedContext) {
       } else health.push(unavailableSource("fusion", "upstream-failure"));
     }
     if (stock) {
+      expiresAt = Math.min(expiresAt, stock.expiresAt ?? Infinity);
       health.push(stock.health);
       rows.push(...stock.rows);
       binding.push(stock.rows.map((row) => [row.identity.address, row.capabilities.status]));
@@ -138,8 +154,8 @@ export function inventory(ctx: IndexedContext) {
     const merged = mergeAssets(keys ? rows.filter((row) => keys.has(row.identity.address.toLowerCase())) : rows);
     binding.push(health.map(({ fetchedAtMs, ...state }) => state));
     const eligibilityRevision = digest(binding);
-    // With no external ranking observations, preserve the canonical newest-first order.
-    const clankerRanking = launchHints.map(({ token }) => token);
+    const eligible = launchHints.map(({ token }) => token);
+    const clankerRanking = includeTrending && eligible.length ? await rankedLaunches(ctx.store, eligible) : eligible;
     return ok({
       execution,
       rows: merged,
@@ -149,7 +165,7 @@ export function inventory(ctx: IndexedContext) {
       clankerRanking,
       launchHints: launchHints.filter(({ token }) => !keys || keys.has(token)),
       eligibilityRevision,
-      dataRevision: digest([eligibilityRevision, merged]),
+      dataRevision: digest([eligibilityRevision, merged, clankerRanking]),
     });
   };
   return {

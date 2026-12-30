@@ -4,7 +4,7 @@ import { addressSchema, assetIdentitySchema, blockSchema, executionContextSchema
 
 export const assetSourceSchema = z.enum(["fusion", "clanker", "stocks"]);
 /** The currency a Clanker launch pool pairs its token with, on Base. */
-export const pairTypeSchema = z.enum(["USDC", "WETH", "OTHER"]);
+export const pairTypeSchema = z.enum(["USDC", "WETH", "ETH", "OTHER"]);
 export type PairType = z.infer<typeof pairTypeSchema>;
 /** Exact decimal notation only: callers round for display, never for transport. */
 export const decimalSchema = z.string().max(256).regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/);

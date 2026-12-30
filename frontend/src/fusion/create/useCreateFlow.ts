@@ -88,14 +88,12 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   const [enteredTotal, setTotal] = useState(saved?.total ?? DEFAULT_TOTAL);
   const total = feeVault ? VAULT_FIRST_PURCHASE.budgetUsdc : enteredTotal;
   const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
-  const {
-    results: basketEligibility,
-    select,
-    deselect,
-  } = useIndexBasketEligibility(
+  const basketEligibility = useIndexBasketEligibility(
     ctx.indexClient,
     live?.block,
     form.picks.map((item) => item.asset),
+    pages.flatMap((page) => page.rows),
+    picker.lookupQuery.kind === "some" ? picker.lookupQuery.value : undefined,
     eligibilityRefresh,
   );
   const basketRoutesReady =
@@ -157,11 +155,6 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   const togglePick = (asset: Address) => {
     const has = form.picks.some((item) => same(item.asset, asset));
     if (!has && form.picks.length >= MAX_ASSETS) return;
-    if (has) deselect(asset);
-    else {
-      const row = pages.flatMap((page) => page.rows).find((entry) => same(entry.identity.address, asset));
-      if (row) select(asset, row);
-    }
     setSelectedMetadata((previous) => {
       const next = { ...previous };
       if (has) delete next[low(asset)];
@@ -217,7 +210,6 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   };
   const connectWallet = () => (wallet.isConnected ? ctx.switchNetwork() : ctx.connect());
   const startOver = () => {
-    for (const pick of form.picks) deselect(pick.asset);
     setForm(startingForm());
     setImage({ status: "idle" });
     setPickScope("all");

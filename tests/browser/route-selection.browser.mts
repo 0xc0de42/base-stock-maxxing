@@ -22,7 +22,7 @@ function row(asset: string, symbol: string, stock = false): AssetRow {
     valuation: { primary: missing, alternatives: [] },
     returns: { "1h": missing, "4h": missing, "12h": missing, "24h": missing },
     supplyValue: missing, volume24h: missing, holders: missing,
-    capabilities: { status: "unverified", deploymentId: identity.factory }, extension: { kind: "none" },
+    capabilities: { status: "verified", deploymentId: identity.factory,funding:true,redemption:true,block:{number:"10",hash} }, extension: { kind: "none" },
   };
 }
 const rows = [row(identity.token, "SPRING"), row(address(4), "STOCK", true)];
@@ -48,6 +48,7 @@ const bundle = await build({
     const indexClient = {
       manifest, validate: async () => {}, unchanged: async () => {}, block: async () => block,
       async route(asset) {
+        window.routeCalls=(window.routeCalls??0)+1;
         if (asset === token.identity.address && !window.registered) throw new UnregisteredVaultAsset();
         return { route: asset === stock.identity.address ? { kind: "aerodrome", pool: executor }
           : { kind: "v3", tokens: [BASE_USDC, asset], fees: [500] }, ratio: { numerator: 1n, denominator: 1n } };
@@ -103,8 +104,6 @@ try {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     const checks: unknown[] = [], registrations: unknown[] = [];
-    let stage: "offline" | "candidate" | "confirmed" = "candidate";
-    const registration = Promise.withResolvers<void>();
     await page.route("**/*", route => route.abort());
     await page.route(origin + "/", route => route.fulfill({
       contentType: "text/html", body: `<!doctype html><style>${css}</style><main></main>`,
@@ -113,16 +112,9 @@ try {
       route.fulfill({ path: path.join(frontend, "public", new URL(route.request().url()).pathname) }));
     await page.route("**/api/v1/assets/route-check", async route => {
       checks.push(route.request().postDataJSON());
-      if (stage === "offline") return route.abort();
-      return route.fulfill({ json: { status: "registration_required" } });
+      return route.abort();
     });
-    await page.route("**/api/v1/assets/route-register", async route => {
-      registrations.push(route.request().postDataJSON());
-      if (stage === "candidate") return route.abort();
-      await registration.promise;
-      await page.evaluate(() => Reflect.set(window, "registered", true));
-      return route.fulfill({ json: { status: "ready", block: 10, hash } });
-    });
+    await page.route("**/api/v1/assets/route-register",async route=>{registrations.push(route.request().postDataJSON());return route.abort();});
     const pick = page.locator('[data-row-key="' + identity.token + '"]');
     const stock = page.locator('[data-row-key="' + address(4) + '"]');
     const routes = page.getByLabel("Selected asset funding routes");
@@ -139,54 +131,27 @@ try {
     const blocked = (expected: boolean) => expect(page.locator("[data-blocked]")).toHaveAttribute("data-blocked", String(expected));
     await open();
     await pick.click();
-    await expect(routes).toContainText("Couldn’t check");
-    await blocked(true);
-    assert.deepEqual(registrations, [identity]);
-    await capture("error");
-    await page.getByText("Check again", { exact: true }).click();
-    await expect(routes).toContainText("select it again");
-    await open(); // restore the saved draft under StrictMode
-    await expect(routes).toContainText("select it again");
-    await capture("restored");
-    await blocked(true);
-    stage = "offline";
-    await advance();
-    await expect(routes).toContainText("Couldn’t check");
-    stage = "candidate";
-    await advance();
-    await expect(routes).toContainText("select it again");
-    await page.locator("#launch-assets input").first().fill("SPRING");
-    assert.deepEqual(registrations, [identity]);
-    await pick.click();
+    await expect(routes).toContainText("SPRING: Ready");
     await stock.click();
     await expect(routes).toContainText("STOCK: Ready");
     await blocked(false);
-    assert.deepEqual(registrations, [identity]);
-    stage = "confirmed";
-    // Two activations in the same render must share the in-flight selection.
-    await pick.evaluate(row => {
-      row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    await expect.poll(() => registrations.length).toBe(2);
-    await expect(routes).toContainText("Checking SPRING");
-    await blocked(true);
-    await advance();
-    await capture("checking");
-    registration.resolve();
-    await expect(routes).toContainText("SPRING: Ready");
-    await blocked(false);
     await capture("ready");
-    await pick.click();
-    await pick.click();
+    await open();
     await expect(routes).toContainText("SPRING: Ready");
     await blocked(false);
-    assert.deepEqual(registrations, [identity, identity]);
-    assert(checks.length >= 5);
-    for (const request of checks) assert.deepEqual(request, { ...identity, readOnly: true });
+    await capture("restored");
+    await stock.click();
+    await advance();
+    await expect(routes).toContainText("no longer verified");
+    await blocked(true);
+    await capture("stale");
+    await pick.click();
+    assert.deepEqual(checks,[]);
+    assert.deepEqual(registrations,[]);
+    assert.equal(await page.evaluate(()=>Reflect.get(window,"routeCalls")??0),0);
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("PASS", name, "picker restore, refresh, retry, block changes, stock, explicit selection and registered route.");
+    console.log("PASS", name, "picker restore, immediate selection, stock, stale block and removal without route requests.");
   }
 } finally {
   await browser.close();

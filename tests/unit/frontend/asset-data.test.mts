@@ -543,6 +543,8 @@ test("query scope preserves canonical chain while candidate selection preserves 
   assert.equal(queryResult.value.scope.chainId, 8453); assert.equal(queryResult.value.scope.deploymentId, factory.toLowerCase());
   assert.deepEqual(queryResult.value.filters.sources, ["fusion"]);
   const asset = row(1); asset.execution = { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "fork", forkBlock: { number: "1", hash: `0x${"a".repeat(64)}` } };
+  asset.pairType = "ETH";
+  assert.equal(assetRowToCandidate(asset).trending?.pair, asset.metadata.symbol + "/ETH");
   const candidate = assetRowToCandidate(asset); assert.equal(candidate.chainId, 31337); assert.equal(candidate.change, undefined); assert.equal(candidate.capability?.inKind, "unknown");
   const selected = { ...candidate, fusionRegistration: { vault: candidate.address }, logoURI: "https://example.com/selected.png" };
   const registry = assetCandidateRegistry([asset], { [candidate.address]: selected, other: selected });

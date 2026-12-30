@@ -23,7 +23,12 @@ const [register, legacyRoute, kind, digest, spacing, hook] = routesAbi;
 // V2 allows three V4 legs. Do not widen the policy-1 route-check schema.
 const legacyPath = z.discriminatedUnion("kind", [
   path.options[0],
-  path.options[1].extend({ pools: z.array(path.options[1].shape.pools.element).min(1).max(3) }),
+  path.options[1].extend({
+    pools: z
+      .array(path.options[1].shape.pools.element.refine((key) => key.currency0 !== zeroAddress))
+      .min(1)
+      .max(3),
+  }),
 ]);
 const stored = { ...legacyRoute, name: "executionRoute" } as const;
 const stockPool = parseAbiItem("function stockPool(address) view returns (address)");

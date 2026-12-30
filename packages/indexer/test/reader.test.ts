@@ -1,3 +1,6 @@
+import fixtures from "../../../tests/unit/catalog/fixtures/clanker-logs.json" with { type: "json" };
+import { encodeAbiParameters } from "viem";
+import { blockHash, contractAddress } from "../src/sources.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeFunctionData, encodeFunctionResult, isHex, multicall3Abi, toHex, type Hex } from "viem";
@@ -232,4 +235,56 @@ await test("timeout aborts a blocked aggregate without replaying the group", asy
     error: { code: "RPC_TIMEOUT" },
   });
   assert.equal(attempts, 1);
+});
+
+await test("historical V5 labels use the current canonical fork hash and a bad name leaves the symbol intact", async () => {
+  const { token, log } = fixtures[7];
+  const height = Number(log.blockNumber);
+  const manifest = {
+    ...fork,
+    pin: { ...fork.pin, blockNumber: height + 1 },
+    sources: [{ ...source, deploymentBlock: height + 2, routePolicyVersion: 2 }],
+  };
+  const settings = parseReaderConfig({ ...environment, CHAIN_READER_MANIFEST: JSON.stringify(manifest) });
+  assert.equal(settings.kind, "ok");
+  const calls: unknown[] = [];
+  const reply: Fetcher = async (_, init) => {
+    const { id, method, params } = request.parse(JSON.parse(String(init?.body)));
+    const respond = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "eth_chainId") return respond(toHex(31337));
+    if (method === "anvil_metadata")
+      return respond({ chainId: 31337, instanceId: fork.pin.instance, forkedNetwork: { forkBlockNumber: height + 1 } });
+    if (method === "eth_getTransactionReceipt") return respond({ ...log, status: "0x1", logs: [log] });
+    if (method === "eth_call") {
+      calls.push(params[1]);
+      const call = z.object({ to: z.literal(token), data: z.string() }).parse(params[0]);
+      return respond(call.data === "0x95d89b41" ? encodeAbiParameters([{ type: "string" }], ["TEST"]) : "0xff");
+    }
+    if (params[0] === log.blockNumber)
+      return respond({
+        number: log.blockNumber,
+        timestamp: log.blockTimestamp,
+        hash: log.blockHash,
+        parentHash: hash(21),
+        transactions: [
+          ...Array.from({ length: Number(log.transactionIndex) }, (_, i) => hash(i + 1)),
+          log.transactionHash,
+        ],
+      });
+    const current = params[0] === "latest";
+    return respond({
+      number: toHex(height + (current ? 3 : 1)),
+      timestamp: toHex(100),
+      hash: current ? head.hash : fork.pin.blockHash,
+      transactions: [],
+    });
+  };
+  const result = await verification(settings.value, reply).historical({
+    address: contractAddress.parse(token),
+    transaction: blockHash.parse(log.transactionHash),
+  });
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(result.value.launch.name, { kind: "none" });
+  assert.deepEqual(result.value.launch.symbol, { kind: "some", value: "TEST" });
+  assert.deepEqual(calls, Array(2).fill({ blockHash: head.hash, requireCanonical: true }));
 });

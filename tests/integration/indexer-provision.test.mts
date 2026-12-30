@@ -334,7 +334,7 @@ test("the private queue provisions a pruned fork before API or wallet readiness"
         { receipts: active.receipts.slice(0, 1) },
         { receipts: [{ ...active.receipts[0], blockHash: head.hash }, active.receipts[1]] },
         { deploymentBlock: v2.creation.blockNumber },
-        { routePolicyVersion: 2 },
+        { routePolicyVersion: 1 },
         { preview: previous.preview },
         { previousVaultDeployments: [{ ...previous, deploymentBlock: active.deploymentBlock }] },
       ]) {

@@ -24,12 +24,6 @@ const settings = z.object({
   APP_ENV: z.enum(["dev", "stage"]),
   CHAIN_SCOPE_ID: indexIdentifier,
   INDEX_GENERATION_ID: indexIdentifier,
-  CLANKER_BACKFILL_HOURS: z
-    .string()
-    .regex(/^[1-9]\d{0,2}$/)
-    .default("1")
-    .transform(Number)
-    .pipe(z.int().max(168)),
   STAGE_APPROVAL_REMOVAL: z.never().optional(),
 });
 
@@ -87,7 +81,7 @@ function operationHandler(config: OperationSettings, queue: LocalRpcQueue, root:
             binding: {
               fork: expected,
               implementation: "LocalClankerVaultExecution",
-              policy: 1,
+              policy: expected.policy ?? 1,
               verifier: localVerifier,
             },
             observedAtMs,
@@ -149,7 +143,6 @@ export async function openForkOperations(
     profile: parsed.data.APP_ENV,
     scopeId: parsed.data.CHAIN_SCOPE_ID,
     generationId: parsed.data.INDEX_GENERATION_ID,
-    backfillHours: parsed.data.CLANKER_BACKFILL_HOURS,
   };
   const handle = operationHandler(config, queue, root);
   let ready = false;

@@ -7,6 +7,10 @@ import { JsonRpcProvider, keccak256, toBeHex, toQuantity } from "ethers";
 import { Pool } from "pg";
 import { z } from "zod";
 import { localVerifier } from "../../packages/catalog-contracts/src/fork-operations.js";
+import { scheduleRoutes } from "../../backend/src/indexing/routes/jobs.js";
+import { readerStore } from "../../packages/indexer/reader/store.js";
+import { parseReaderConfig } from "../../packages/indexer/reader/manifest.js";
+import { discoverTrending } from "../../packages/indexer/reader/trending.js";
 import { blockHash, forkPin, localSources } from "../../packages/indexer/src/sources.js";
 import { host, requireOk, startLoopbackFork, startPonder, until } from "../../scripts/indexer/local.mjs";
 import { startPostgres } from "../../scripts/indexer/postgres.mjs";
@@ -35,9 +39,10 @@ async function seed(upstream: string, dense: boolean) {
       await provider.send("anvil_setCode", [address, "0x365f5f37" + pushed + "365fa" + topics.length + "00"]);
       const mined = await (await signer.sendTransaction({ to: address, data, gasLimit: 200_000 })).wait();
       assert.equal(mined?.logs.length, 1);
+      return blockHash.parse(mined.hash);
     }
     await provider.send("evm_setNextBlockTimestamp", [cutoff]);
-    await emit(fixtures[0].log);
+    const historical = await emit(fixtures[0].log);
     await provider.send("evm_setNextBlockTimestamp", [cutoff + 1]);
     if (dense) {
       for (const { version, log } of fixtures) {
@@ -65,7 +70,7 @@ async function seed(upstream: string, dense: boolean) {
     const current = await provider.getBlockNumber();
     await provider.send("anvil_mine", [toQuantity(terminal - current - 1), "0x0"]);
     await provider.send("evm_setNextBlockTimestamp", [cutoff + 3600]);
-    return { cutoff, upstream, hash: genesis.hash };
+    return { cutoff, upstream, hash: genesis.hash, historical };
   } finally {
     provider.destroy();
   }
@@ -157,7 +162,7 @@ for (const dense of [true, false])
     t.after(() => endpoint.close());
     const provider = new JsonRpcProvider(fork.rpc, undefined, { cacheTimeout: -1, batchMaxCount: 1 });
     t.after(() => provider.destroy());
-    const { contracts, receipts, settlementToken } = await deployWalletForkFixture(provider);
+    const { contracts, receipts, settlementToken, routePolicyVersion } = await deployWalletForkFixture(provider);
     const { instanceId } = z.object({ instanceId: blockHash }).parse(await provider.send("anvil_metadata", []));
     const pin = forkPin.parse({
       blockNumber: fork.pin.blockNumber,
@@ -171,7 +176,7 @@ for (const dense of [true, false])
         contracts,
         issuanceModel: "clanker-vault",
         executionVersion: 5,
-        routePolicyVersion: 1,
+        routePolicyVersion,
         settlementToken,
         deploymentBlock: receipts[0].blockNumber,
         anchorHash: receipts[0].blockHash,
@@ -190,8 +195,9 @@ for (const dense of [true, false])
     const pg = requireOk(await startPostgres());
     const db = new Pool({ connectionString: pg.urls.fusion });
     const owner = new Pool({ connectionString: pg.urls.ponder });
+    const reader = new Pool({ connectionString: pg.urls.chain_reader });
     t.after(async () => {
-      await Promise.all([db.end(), owner.end()]);
+      await Promise.all([db.end(), owner.end(), reader.end()]);
       requireOk(await pg.stop());
     });
     const runs = dense ? ["glaunch", "glaunch", "greplay"] : ["gempty"];
@@ -250,6 +256,62 @@ for (const dense of [true, false])
           assert.equal(v0.symbol, "CLANKER");
           assert.equal(values.find((row) => row.token === fixtures[6].token).pair_type, "WETH");
           assert.equal(values.find((row) => row.token === fixtures[7].token).name, null);
+        }
+        if (!dense) {
+          const config = requireOk(
+            parseReaderConfig({
+              DATABASE_URL: pg.urls.chain_reader,
+              CHAIN_SCOPE_ID: target.scopeId,
+              INDEX_GENERATION_ID: generation,
+              EXPECTED_CHAIN_ID: "31337",
+              CHAIN_READER_RPC_URL: "http://127.0.0.1:8545",
+              FUSION_VALUATION_INTERVAL_MS: "15000",
+              CHAIN_READER_MANIFEST: JSON.stringify({
+                profile: "dev",
+                sources,
+                pin,
+                runtimeGeneration: "a".repeat(64),
+                settlementCodeHash: await codeHash(settlementToken),
+                multicallCodeHash: pin.blockHash,
+              }),
+            }),
+          );
+          const transaction = seeded.historical;
+          const hints = [fixtures[1].token, fixtures[0].token].map((address) => ({
+            address: z.string().parse(address),
+            transaction,
+          }));
+          for (let attempt = 0; attempt < 2; attempt++)
+            await discoverTrending(config, reader, hints, new AbortController().signal, (_, init) =>
+              fetch(fork.rpc, init),
+            );
+          requireOk(
+            await readerStore(config, reader).publish(
+              {
+                number: BigInt(head.number),
+                hash: blockHash.parse(head.hash),
+                timestamp: BigInt(head.timestamp),
+              },
+              new Date(),
+            ),
+          );
+          const client = await db.connect();
+          try {
+            assert.equal(await scheduleRoutes(client, config, 10), 1);
+            assert.equal(await scheduleRoutes(client, config, 10), 0);
+          } finally {
+            client.release();
+          }
+          assert.deepEqual((await db.query("SELECT token,state FROM fusion_app.route_job")).rows, [
+            { token: fixtures[0].token, state: "waiting" },
+          ]);
+          assert.equal((await db.query("SELECT * FROM fusion_app.tradable_clanker")).rowCount, 0);
+          assert.deepEqual((await db.query("SELECT token,block_timestamp FROM chain_v1.launch_metadata")).rows, [
+            { token: fixtures[0].token, block_timestamp: String(seeded.cutoff) },
+          ]);
+          assert.deepEqual((await db.query("SELECT from_block,complete FROM chain_v1.route_coverage")).rows, [
+            { from_block: String(first), complete: true },
+          ]);
         }
         if (index === 0) {
           assert.ok(requests.length >= 1800 && requests.length <= 1840);

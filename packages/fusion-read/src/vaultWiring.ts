@@ -9,6 +9,7 @@ const launchCap = 5_000_000n;
 // The expanded pool library changes the embedded Solidity source metadata.
 // Existing deployments retain the preview built with the original 14-stock library.
 const previewRuntimeHashes = new Set([
+  "0xbf21a0c8537d36c013eaa06bee39a0d4dd6a042e0d0c29e2382dc584241c30e1",
   "0x67aa5e94061f37077d5390a8a0d45c8ff9f67e554b9a6a03ca58baa625eae1e3",
   "0x67e687985f76cfa1af14513e2cc72a3d9d3c1dbc0737c5cfe79cd816e2a9e0dd",
 ]);
@@ -37,7 +38,7 @@ function nonzeroAddress(value: unknown): value is string {
  * The caller rechecks its block hash after all number-tagged contract reads. */
 export async function verifyVaultWiring(provider: AbstractProvider, manifest: IndexedVaultDeployment,
   blockNumber: number, expectedPreviewHash?: string): Promise<void> {
-  if (manifest.routePolicyVersion !== 1 || manifest.chainId !== 31337 ||
+  if (manifest.routePolicyVersion === undefined || manifest.chainId !== 31337 ||
       !Number.isSafeInteger(blockNumber) || blockNumber < manifest.deploymentBlock ||
       (await provider.getNetwork()).chainId !== 31337n)
     throw new VaultWiringError("Expected a local indexed vault deployment.");

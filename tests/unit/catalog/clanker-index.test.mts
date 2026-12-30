@@ -66,6 +66,8 @@ const fixture = (version: string) => {
 const v4 = success(decodeClankerLaunch(fixture("v4")));
 test("launch events name the pair from v4 on, and earlier events leave it unread", () => {
   assert.deepEqual(v4.pairType, some("WETH"));
+  const v5 = fixture("v5");
+  assert.deepEqual(success(decodeClankerLaunch({ ...v5, data: hash(0) + v5.data.slice(66) })).pairType, some("ETH"));
   // This v5 launch pairs with another token.
   assert.deepEqual(success(decodeClankerLaunch(fixture("v5"))).pairType, some("OTHER"));
   for (const version of ["v0", "v1", "v2", "v3", "v3.1"])

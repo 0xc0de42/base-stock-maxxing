@@ -57,7 +57,7 @@ function interpret(value: unknown): Snapshot {
   if (row.status === "failed") return reason("unavailable", row.reason);
   if (row.status === "unknown") return reason("retry", row.reason);
   const task = checkTask.safeParse(row.task);
-  if (!task.success || !validateSavedRoute(task.data, task.data)) return err(indexing);
+  if (!task.success || !validateSavedRoute(task.data, task.data, task.data.fork.policy)) return err(indexing);
   if (!task.data.registration && !task.data.readiness) return err(disabled);
   if (!row.passing || !row.expires_at || row.expires_at.valueOf() <= Date.now()) return err(indexing);
   return ok({ task: task.data, launch: row.launch, expiresAtMs: row.expires_at.valueOf() });
@@ -110,7 +110,7 @@ export async function routeStatus(store: Store, request: RouteRequest): Promise<
 
 export type Recheck = (token: string, signal: AbortSignal) => Promise<Outcome<string>>;
 
-// Called exclusively by the authenticated explicit selection handler. Even
+// Shared by the local worker and the legacy authenticated handler. Even
 // this function cannot submit. The caller owns the separate launcher client.
 export async function selectRoute(
   store: Store,
@@ -162,7 +162,7 @@ export function updateVerifier(
     const binding = {
       fork: expected,
       implementation: "LocalClankerVaultExecution",
-      policy: 1,
+      policy: expected.policy ?? 1,
       verifier: localVerifier,
     };
     if (

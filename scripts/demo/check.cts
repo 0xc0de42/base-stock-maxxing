@@ -29,7 +29,7 @@ async function main() {
   const indexed = process.env.DEMO_INDEXED_PRESET === "1";
   if (indexed) {
     const expected = parseIndexDeployment(JSON.parse(fs.readFileSync(path.join(root, "indexed.json"), "utf8")));
-    assert(active.executionVersion === 5 && active.routePolicyVersion === 1 && active.preview);
+    assert(active.executionVersion === 5 && active.routePolicyVersion !== undefined && active.preview);
     assert.deepEqual(active, expected, "App is serving the wrong deployment");
   } else {
     assert.equal(active.issuanceModel, "deposit");

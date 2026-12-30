@@ -1,7 +1,6 @@
 import { Interface, ZeroHash } from "ethers";
-import { err, none, ok, some, type Option, type Result, type RouteStatus } from "@fusion/catalog-contracts";
+import { isNativeRoute, none, some, type Option } from "@fusion/catalog-contracts";
 import { BASE_USDC, BASKET_WETH } from "../../../../packages/fusion-read/src/routeQuotes";
-import { UnregisteredVaultAsset } from "../../../../packages/fusion-read/src/vaultRoutes";
 import { isRetryableConstituentError } from "../live/constituentAvailability";
 import type { Address, BlockRef } from "../live/types";
 import { errorMessage, sameAddress } from "../live/units";
@@ -9,13 +8,13 @@ import { FEE_VAULT_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexClient } from "./client";
 import { DEFAULT_VAULT_FEES, vaultPrincipal } from "./feePolicy";
-import { requestVaultRoute, retryReasons, unavailableReasons } from "./routeCheck";
+import { unavailableReasons } from "./routeCheck";
 import type { IndexRoute } from "./types";
 import { VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
 
 export type BasketEligibility =
   | { status: "checking" }
-  | { status: "registration_required" }
+  | { status: "stale" }
   | { status: "available"; description: string }
   | { status: "unavailable"; reason: string }
   | { status: "error"; reason: string };
@@ -34,6 +33,7 @@ function description(route: IndexRoute): string {
     case "v3":
       return route.fees.length === 2 ? "USDC → WETH → asset · V3" : "USDC → asset · V3";
     case "v4":
+      if (isNativeRoute(route.pools)) return "USDC → ETH → asset · V4";
       return route.pools.length
         ? `USDC · ${route.pools.length} swap${route.pools.length === 1 ? "" : "s"} · V4`
         : "USDC";
@@ -44,7 +44,8 @@ function description(route: IndexRoute): string {
   }
 }
 
-function supportedPath(route: IndexRoute, token: Address): boolean {
+function supportedPath(route: IndexRoute, token: Address, policy: 1 | 2 | undefined): boolean {
+  if (route.kind === "v4" && isNativeRoute(route.pools, token)) return policy === 2;
   if (route.kind === "index") return sameAddress(route.address, token);
   if (route.kind === "aerodrome") return true;
   const hops = route.kind === "v3" ? route.fees.length : route.pools.length;
@@ -74,7 +75,7 @@ async function separateCost(
     if (
       route.kind === "index" &&
       client.manifest.executionVersion !== 2 &&
-      client.manifest.routePolicyVersion === 1 &&
+      client.manifest.routePolicyVersion !== undefined &&
       error instanceof Error &&
       "code" in error &&
       error.code === "SHARED_LIQUIDITY"
@@ -102,7 +103,8 @@ async function probe({
   const available: Eligibility = { status: "available", description: description(route) };
   const { manifest } = client;
   if (manifest.executionVersion === 2) return available;
-  if (!supportedPath(route, token)) return unavailable(unavailableReasons.UNSUPPORTED_POOL);
+  if (!supportedPath(route, token, manifest.routePolicyVersion))
+    return unavailable(unavailableReasons.UNSUPPORTED_POOL);
   if (ratio.numerator <= 0n || ratio.denominator <= 0n) return unavailable(unavailableReasons.INSUFFICIENT_LIQUIDITY);
 
   const spendLimit = (budget * 10_000n) / (10_000n + slippageBps) / BigInt(count);
@@ -118,7 +120,7 @@ async function probe({
         continue;
       }
     }
-    if (manifest.routePolicyVersion !== 1) {
+    if (manifest.routePolicyVersion === undefined) {
       return (await client.proceeds(token, route, amount, block)) > 0n
         ? available
         : unavailable(unavailableReasons.SALE_FAILED);
@@ -177,23 +179,6 @@ export interface EligibilityRequest {
   signal: AbortSignal;
 }
 
-/** A ready reply is only a pointer to a block. The browser verifies it before reading the route again. */
-export async function confirmedBlock(
-  client: IndexClient,
-  block: BlockRef,
-  status: Extract<RouteStatus, { status: "ready" }>,
-): Promise<Result<BlockRef, EligibilityError>> {
-  try {
-    const current = await client.block();
-    if (current.number < status.block || (await client.provider.getBlock(status.block))?.hash !== status.hash)
-      return err(snapshotChanged());
-    await client.unchanged(block);
-    return ok(current);
-  } catch (error) {
-    return err(retry(errorMessage(error)));
-  }
-}
-
 export async function checkIndexBasketEligibility({
   client,
   block,
@@ -219,40 +204,8 @@ export async function checkIndexBasketEligibility({
       if (factories.length && (await client.isPreviousPortfolio(token, block, factories)))
         return unavailable("This portfolio belongs to an earlier factory and cannot be nested here.");
     }
-    let resolved: Resolved;
-    try {
-      // route verifies code at the supplied hash and reads current registry membership and nesting depth.
-      resolved = await client.route(token, block);
-    } catch (failure) {
-      if (
-        !(failure instanceof UnregisteredVaultAsset) ||
-        manifest.executionVersion === 2 ||
-        manifest.routePolicyVersion !== 1
-      )
-        return classifyFailure(failure);
-      await client.unchanged(block);
-      if (signal.aborted) return snapshotChanged();
-      const status = await requestVaultRoute(
-        {
-          chainId: manifest.chainId,
-          factory: manifest.contracts.factory,
-          executor: manifest.contracts.executor,
-          token,
-        },
-        signal,
-      );
-      if (status.status === "retry") return retry(retryReasons[status.reason]);
-      if (status.status === "unavailable") return unavailable(unavailableReasons[status.reason]);
-      if (status.status === "registration_required") {
-        await client.unchanged(block);
-        return status;
-      }
-      const confirmation = await confirmedBlock(client, block, status);
-      if (confirmation.kind === "error") return confirmation.error;
-      block = confirmation.value;
-      await client.validate(block);
-      resolved = await client.route(token, block);
-    }
+    if (signal.aborted) return snapshotChanged();
+    const resolved = await client.route(token, block);
     const result = await probe({ client, block, token, count, resolved });
     await client.unchanged(block);
     return result;

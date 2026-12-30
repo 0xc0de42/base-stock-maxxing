@@ -122,6 +122,8 @@ async function verifyCreate(
 // immutable addresses and is checked against the approved deployment below.
 const policyOneCodeHash = "0x96ec30fb7cd1d9d0ed4755dd1fac0d9cdbeda7965c3178d41a273c45da0e1974";
 
+const policyTwoCodeHash = "0x4b9539e00caf68641c179ba4bc9f672358b6116e80d5c5f8611bbba5e9559967";
+
 export async function verifyDeployment(
   client: BindingClient,
   head: Head,
@@ -158,14 +160,14 @@ export async function verifyDeployment(
     (await client.readContract({ ...contract, functionName: "issuanceModel" })) !== source.issuanceModel
   )
     return err({ code: "UNSUPPORTED_FACTORY" });
-  if (source.issuanceModel === "clanker-vault" && source.routePolicyVersion === 1) {
+  if (source.issuanceModel === "clanker-vault" && source.routePolicyVersion !== undefined) {
     const policy = { ...fixed, address: executor, abi: policyAbi };
     const [routePolicy, verifier, currency] = await Promise.all([
       client.readContract({ ...policy, functionName: "routePolicyVersion" }),
       client.readContract({ ...policy, functionName: "verifier" }),
       client.readContract({ ...policy, functionName: "settlementToken" }),
     ]);
-    if (routePolicy !== 1n || verifier === zeroAddress || currency !== token)
+    if (routePolicy !== BigInt(source.routePolicyVersion) || verifier === zeroAddress || currency !== token)
       return err({ code: "UNSUPPORTED_FACTORY" });
     if (source.executorDeployment) {
       const deployment = await verifyCreate(client, source.executorDeployment, executor);
@@ -173,7 +175,8 @@ export async function verifyDeployment(
       const codeSize = size(deployment.value) - 5 * 32;
       if (
         codeSize <= 0 ||
-        keccak256(slice(deployment.value, 0, codeSize)) !== policyOneCodeHash ||
+        keccak256(slice(deployment.value, 0, codeSize)) !==
+          (source.routePolicyVersion === 2 ? policyTwoCodeHash : policyOneCodeHash) ||
         !isAddressEqual(verifier, source.executorDeployment.verifier)
       )
         return err({ code: "UNSUPPORTED_EXECUTOR" });

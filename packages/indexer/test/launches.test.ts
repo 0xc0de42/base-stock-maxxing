@@ -4,7 +4,7 @@ import { err, none, ok, some } from "@fusion/catalog-contracts";
 import { encodeAbiParameters, encodeFunctionResult, multicall3Abi, numberToHex, parseAbiParameters, toHex } from "viem";
 import fixtures from "../../../tests/unit/catalog/fixtures/clanker-logs.json" with { type: "json" };
 import type { Request } from "../src/base/archive.js";
-import { decodeClankerLaunch, deployments, earliestDeploymentBlock } from "../src/base/events.js";
+import { decodeClankerLaunch, deployments, earliestDeploymentBlock, pairTypeOf } from "../src/base/events.js";
 import { enrich } from "../src/base/enrichment.js";
 import { checkReceipts, readLogs } from "../src/base/receipts.js";
 import { resolveWindow } from "../src/base/window.js";
@@ -75,7 +75,10 @@ function block(height: number) {
 const headers: Request = async (method, [n]) => ok(method === "eth_chainId" ? "0x2105" : block(Number(n)));
 
 await test("strict lower timestamp bound with adjacent equal block times, changed pin and factory lifetime", async () => {
-  const start = await resolveWindow(settings, headers);
+  const start = await resolveWindow(settings, async (method, params) => {
+    if (method === "eth_getBlockByNumber") assert.ok(Number(params[0]) >= pin.blockNumber - 18_000);
+    return headers(method, params);
+  });
   assert.equal(start.kind, "ok");
   assert.equal(start.value.start.number, 73_259_762);
   assert.equal(start.value.start.timestamp, start.value.cutoff + 1);
@@ -121,6 +124,16 @@ await test("missing, contradictory, noncanonical and changed pin headers withhol
     ).kind,
     "error",
   );
+});
+
+await test("the zero currency in a V5 launch means ETH and remains distinct from a missing pair", () => {
+  const fixture = fixtures.find((row) => row.version === "v5");
+  assert.ok(fixture);
+  const launch = decodeClankerLaunch({ ...fixture.log, data: hash(0) + fixture.log.data.slice(66) });
+  assert.equal(launch.kind, "ok");
+  assert.deepEqual(launch.value.paired, some(address(0)));
+  assert.equal(pairTypeOf(address(0)), "ETH");
+  assert.equal(pairTypeOf(address(1)), "OTHER");
 });
 
 await test("authenticate eight factories and six topics, keeping identity independent of UTF-8 labels", () => {

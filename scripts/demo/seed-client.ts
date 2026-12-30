@@ -150,7 +150,7 @@ export async function verifySeedReceipt(client: IndexClient, receipt: Transactio
   const [tx, quoteBlock, mined] = batch ? [batch.tx, batch.parent, batch.mined] : await Promise.all([
     provider.getTransaction(receipt.hash), provider.getBlock(terms.quoteBlock.number), provider.getBlock(receipt.blockNumber),
   ]);
-  if (manifest.executionVersion !== 5 || manifest.chainId !== 31337 || manifest.routePolicyVersion !== 1 ||
+  if (manifest.executionVersion !== 5 || manifest.chainId !== 31337 || manifest.routePolicyVersion === undefined ||
       quoteBlock?.hash !== terms.quoteBlock.hash || quoteBlock.number !== terms.quoteBlock.number ||
       mined?.hash !== receipt.blockHash || mined.number !== receipt.blockNumber ||
       receipt.blockNumber <= terms.quoteBlock.number || receipt.status !== 1 ||

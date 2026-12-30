@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { nativeBridge, nativeCurrency } from "@fusion/catalog-contracts";
 import { Interface, keccak256, ZeroAddress, type JsonRpcProvider } from "ethers";
 import { testDouble } from "../../helpers/test-double.cts";
 import { ax1, legacyMarkets, stockRegistry, v4Hook } from "../../../scripts/contracts/vault-base-markets.cts";
@@ -7,7 +8,7 @@ import { BASE_USDC } from "../../../packages/fusion-read/src/routeQuotes.ts";
 import { VAULT_EXECUTION_ABI } from "../../../packages/fusion-read/src/vaultRoutes.ts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
-import { selectBasketAsset } from "../../../frontend/src/fusion/index/routeSelection.ts";
+
 import { UnregisteredVaultAsset } from "../../../packages/fusion-read/src/vaultRoutes.ts";
 import { IndexClient } from "../../../frontend/src/fusion/index/client.ts";
 import { vaultGross } from "../../../frontend/src/fusion/index/feePolicy.ts";
@@ -36,7 +37,12 @@ const legacy = legacyMarkets(BASE_USDC);
 const deployment = { schemaVersion: 1, chainId: 31337, settlementToken: BASE_USDC, deploymentBlock: 10,
   executionVersion: 5, issuanceModel: "clanker-vault", contracts } as const;
 
-function fixture() {
+const nativeRoute = { protocol: 0, tokens: [], fees: [], v4: [
+  nativeBridge,
+  { currency0: nativeCurrency, currency1: ax1, fee: 0, tickSpacing: 200, hooks: "0x5e320ea6278107968c119942e57d876c5f922acc" },
+] };
+
+function fixture(policy: 1 | 2 = 1) {
   let canonical = block.hash;
   const simulated: { token: string; amount: bigint }[] = [];
   const settings = { code: "0x01", failure: "", replace: false, cost: 1n, extra: 0n, wrongFactory: false };
@@ -52,7 +58,7 @@ function fixture() {
       // What the deployment check reads: the policy, the launch cap and the funded preview.
       const wiring = deployed.parseTransaction({ data });
       if (wiring) {
-        const values: Record<string, unknown> = { MAX_LAUNCH_USDC: 5_000_000n, routePolicyVersion: 1n, verifier: address(12),
+        const values: Record<string, unknown> = { MAX_LAUNCH_USDC: 5_000_000n, routePolicyVersion: BigInt(policy), verifier: address(12),
           factory: contracts.factory, funder: address(13), balanceOf: 10_000_000n, allowance: 10_000_000n };
         return deployed.encodeFunctionResult(wiring.name, [values[wiring.name]]);
       }
@@ -76,7 +82,7 @@ function fixture() {
       if (!call) assert.fail(data);
       const token = call.args.length ? call.args[0] : undefined;
       const stock = stockRegistry.pools.find(row => asAddress(row.address) === token);
-      const market = legacy.find(row => asAddress(row.asset) === token);
+      const market = policy === 2 && token === asAddress(ax1) ? { route: nativeRoute } : legacy.find(row => asAddress(row.asset) === token);
       const values: Record<string, unknown> = {
         issuanceModel: deployment.issuanceModel, executionVersion: 5n, settlementToken: BASE_USDC,
         implementation: settings.wrongFactory ? previous : contracts.implementation, executor: contracts.executor,
@@ -88,7 +94,7 @@ function fixture() {
       return abi.encodeFunctionResult(call.name, [values[call.name]]);
     },
   });
-  const client = new IndexClient({ ...deployment, routePolicyVersion: 1, preview,
+  const client = new IndexClient({ ...deployment, routePolicyVersion: policy, preview,
     previousVaultDeployments: [{ ...deployment, contracts: { ...contracts, factory: previous } }] }, provider);
   client.ratio = async () => ({ numerator: 1n, denominator: 1n });
   client.cost = async (_token, _route, amount, at) => {
@@ -148,6 +154,13 @@ test("missing code, deployment mismatch, dust, and non-WETH hops fail before sim
   client.route = async () => ({ route: { kind: "v3", tokens: [BASE_USDC, address(11), ax1], fees: [500, 3000] },
     ratio: { numerator: 1n, denominator: 1n } });
   assert.equal((await check(ax1)).status, "unavailable");
+  const native = fixture(2);
+  const resolved = await native.client.route(asAddress(ax1), block);
+  client.route = async () => resolved;
+  assert.equal((await check(ax1)).status, "unavailable");
+  native.client.route = async () => resolved;
+  assert.equal((await native.check(address(11))).status, "unavailable");
+  assert.deepEqual(native.simulated, []);
   assert.deepEqual(simulated, []);
 });
 
@@ -175,72 +188,10 @@ test("an over-limit simulated debit must pass another full round trip at the red
   assert.ok(gross(simulated[1].amount) * 10_100n <= 5_000_000n * 10_000n);
 });
 
-const candidate: Parameters<typeof selectBasketAsset>[1] = {
-  identity: { chainId: 8453, address: ax1 },
-  execution: { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "test",
-    forkBlock: { number: "10", hash: block.hash } },
-  provenance: ["clanker"], classification: "token",
-};
-const routeCheck = "/api/v1/assets/route-check";
-const routeRegister = "/api/v1/assets/route-register";
-
-test("repeated unregistered reads, other sources and a cancelled selection never register", async t => {
-  const { client, check, simulated } = fixture();
-  const sent: string[] = [];
-  const controller = new AbortController();
-  const input = { client, block, token: asAddress(ax1), count: 1, signal: controller.signal };
-  let cancel = false;
-  client.route = async () => { throw new UnregisteredVaultAsset(); };
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    sent.push(url);
-    assert.deepEqual(JSON.parse(String(init.body)), {
-      chainId: 31337, factory: contracts.factory, executor: contracts.executor, token: input.token, readOnly: true,
-    });
-    if (cancel) controller.abort();
-    return Response.json({ status: "registration_required" });
-  });
-  for (const status of await Promise.all([check(input.token), check(input.token)]))
-    assert.deepEqual(status, { status: "registration_required" });
-  const refused: Parameters<typeof selectBasketAsset>[1][] = [
-    { ...candidate, classification: "stock-token" },
-    { ...candidate, provenance: ["stocks", "clanker"] },
-    { ...candidate, identity: { ...candidate.identity, address: address(9) } },
-    { ...candidate, execution: { kind: "source-chain" } },
-  ];
-  for (const row of refused) assert.equal((await selectBasketAsset(input, row)).status, "unavailable");
-  cancel = true;
-  assert.notEqual((await selectBasketAsset(input, candidate)).status, "available");
-  assert.deepEqual(sent, Array(7).fill(routeCheck));
-  assert.deepEqual(simulated, []);
-});
-
-test("a single registration needs a canonical receipt block and a fresh funded round trip before review", async t => {
-  const { client, settings, simulated } = fixture();
-  const input = { client, block, token: asAddress(ax1), count: 1, signal: new AbortController().signal };
-  const route = client.route.bind(client);
-  const unregistered = async () => { throw new UnregisteredVaultAsset(); };
-  const sent: string[] = [];
-  let hash = "0x" + "00".repeat(32);
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    sent.push(url);
-    if (url === routeCheck) return Response.json({ status: "registration_required" });
-    assert.deepEqual(JSON.parse(String(init.body)), {
-      chainId: 31337, factory: contracts.factory, executor: contracts.executor, token: input.token,
-    });
-    client.route = route;
-    return Response.json({ status: "ready", block: block.number, hash });
-  });
-  client.route = unregistered;
-  assert.equal((await selectBasketAsset(input, candidate)).status, "error");
-  assert.deepEqual(sent, [routeCheck, routeRegister]);
-  assert.deepEqual(simulated, []);
-  hash = block.hash;
-  settings.failure = "SaleFailed";
-  client.route = unregistered;
-  assert.equal((await selectBasketAsset(input, candidate)).status, "unavailable");
-  assert.equal(simulated.length, 1);
-  settings.failure = "";
-  assert.equal((await selectBasketAsset(input, candidate)).status, "available");
-  assert.equal(simulated.length, 2);
-  assert.deepEqual(sent, [routeCheck, routeRegister, routeCheck, routeRegister]);
+test("an unregistered token never initiates discovery or registration",async t=>{
+ const {client,check}=fixture();
+ const requests=t.mock.method(globalThis,"fetch",async()=>Response.json({}));
+ client.route=async()=>{throw new UnregisteredVaultAsset();};
+ assert.notEqual((await check(asAddress(ax1))).status,"available");
+ assert.equal(requests.mock.callCount(),0);
 });

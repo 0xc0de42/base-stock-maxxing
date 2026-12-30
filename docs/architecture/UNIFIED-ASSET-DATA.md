@@ -39,7 +39,7 @@ portfolios. A full address matches exactly. Other searches use trimmed,
 case-insensitive literal substrings. Newest compares block, transaction and
 log positions with identity as a tie-breaker. Interleaved discovery rotates
 the requested queues and emits each identity once. Trending alternates
-newest eligible Clankers and stocks in ticker order. Disabled stocks follow
+[ranked Clankers](CLANKER-INDEX.md#trending-discovery) and stocks in ticker order. Disabled stocks follow
 all other rows.
 
 The unversioned load and Trending endpoints have separate cursor stores.

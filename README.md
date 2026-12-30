@@ -181,9 +181,12 @@ flowchart TD
 ```
 
 - **Discovery.** The [indexed backend](docs/architecture/INDEXER-RUNTIME.md) combines eligible Clanker launches,
-  listed cStocks and registered Fusion vaults. The browser checks route eligibility separately
-  from displayed prices.
+  listed cStocks and registered Fusion vaults. Trending alternates eligible Clankers
+  with stocks and uses the [Clanker ranking](docs/architecture/CLANKER-INDEX.md)
+  when available. Selecting an asset checks the current route before registration.
 - **Execution.** The vault buys exact asset quantities and refunds unused USDC.
+  On policy 2 forks, [native ETH pairs](docs/architecture/NATIVE-BRIDGE.md)
+  settle through the USDC/ETH pool without a separate wallet wrapping step.
   It settles child vault shares directly in USDC. If a required trade fails or
   exceeds the user's limits, the whole transaction reverts.
 - **Settlement.** The vault records collateral and retained cash separately
@@ -229,6 +232,11 @@ stocks and child vaults. No Clanker launches are required. Use
 `npm run demo:preset -- resume` for saved indexed projects. Keep the generated
 `.demo-local/<project>.env` private with the matching volumes. Follow the
 [fork guide](docs/architecture/FORK-RUNTIME.md) for older deployments.
+
+Open [the local builder](http://127.0.0.1:3000/launch) after population.
+Enter a name and symbol, then open **Basket → Trending** or **Clanker**.
+Look for the ETH pair label. Each new fork block triggers fresh eligibility
+checks, so the list can briefly shrink while the seed trades are running.
 
 Fast population checks the selected routes before the first portfolio mint.
 It groups independent transactions into local Anvil blocks. Keep other writers

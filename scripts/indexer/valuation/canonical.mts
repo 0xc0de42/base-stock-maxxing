@@ -115,7 +115,7 @@ export async function canonical(db: PoolClient, config: Handoff): Promise<Checke
   if (
     !active ||
     active.family !== "clanker-vault" ||
-    active.route_policy_version !== 1 ||
+    (active.route_policy_version !== 1 && active.route_policy_version !== 2) ||
     execution.instanceId !== active.source_id + ":" + active.anchor_hash ||
     deposit.length !== factories.length ||
     (first !== start && !earlyV2) ||

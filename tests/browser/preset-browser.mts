@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethers";
-import { routeCheckSchema, routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
+
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
 import { prunedRegistration, save } from "../helpers/preset-evidence.mts";
 import { addressValue } from "../helpers/assert-values.cts";
@@ -85,12 +85,7 @@ async function browse(page: Page) {
   await pick.waitFor();
   await capture(page, directory, "discovery");
   if (mode === "register") {
-    const [response] = await Promise.all([
-      page.waitForResponse(new URL("/api/v1/assets/route-register", origin).href), pick.click(),
-    ]);
-    const status = routeStatusSchema.parse(await response.json());
-    save(directory + "/route-response.json", status);
-    if (status.status !== "ready") assert.fail(status.status === "registration_required" ? "REGISTRATION_REQUIRED" : status.reason);
+    await pick.click();
     await expect(pick).toHaveAttribute("aria-selected", "true", { timeout: 90_000 });
     await expect(page.getByLabel("Selected asset funding routes")).toContainText(": Ready", { timeout: 90_000 });
     await capture(page, directory, "registered");
@@ -109,25 +104,16 @@ async function run(browser: Browser, fork: PresetFork) {
   }
   const { identity, factory } = fork;
   const { manifest, digest } = identity;
-  const { factory: registry, executor } = manifest.contracts;
-  if (mode === "register") assert.equal(digest, ZeroHash, "ALREADY_REGISTERED");
+  const { factory: registry } = manifest.contracts;
+
   if (tab === "Clanker" && ["trade", "review", "exit"].includes(mode)) assert(digest && digest !== ZeroHash, "REGISTER_FIRST");
   const creator = await wallet(browser, fork, directory, "creator", stage);
   const { page } = creator;
   monitor(page);
   let requests = 0;
-  await page.route("**/api/v1/assets/route-check", route => {
-    const parsed = routeCheckSchema.safeParse(route.request().postDataJSON());
-    return parsed.success ? route.continue() : route.abort("blockedbyclient");
-  });
-  await page.route("**/api/v1/assets/route-register", async route => {
-    const parsed = routeRequestSchema.safeParse(route.request().postDataJSON());
-    if (mode !== "register" || !parsed.success || getAddress(parsed.data.token) !== token ||
-      getAddress(parsed.data.factory) !== registry || getAddress(parsed.data.executor) !== executor || requests++ !== 0)
-      return route.abort("blockedbyclient");
-    await fork.head();
-    save(directory + "/route-request.json", parsed.data);
-    await route.continue();
+  await page.route("**/api/v1/assets/{route-check,route-register}",route=>{
+    requests++;
+    return route.abort("blockedbyclient");
   });
   stage("markets");
   page.setDefaultTimeout(90_000);
@@ -137,7 +123,7 @@ async function run(browser: Browser, fork: PresetFork) {
     stage("discovery");
     await browse(page);
     creator.healthy();
-    if (mode === "register") assert.equal(requests, 1);
+    assert.equal(requests,0);
     if (tab === "Clanker" && (mode === "register" || digest !== ZeroHash)) await registration(fork);
     return;
   }

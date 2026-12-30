@@ -79,8 +79,13 @@ contract ExecutionLiquidityHarness is IUnlockCallback {
     function _settle(Currency currency, address from, int128 delta) private {
         if (delta < 0) {
             manager.sync(currency);
-            IERC20(Currency.unwrap(currency)).safeTransferFrom(from, address(manager), uint256(-int256(delta)));
-            manager.settle();
+            uint256 owed = uint256(-int256(delta));
+            if (currency.isAddressZero()) {
+                manager.settle{value: owed}();
+            } else {
+                IERC20(Currency.unwrap(currency)).safeTransferFrom(from, address(manager), owed);
+                manager.settle();
+            }
         } else if (delta > 0) manager.take(currency, from, uint128(delta));
     }
 

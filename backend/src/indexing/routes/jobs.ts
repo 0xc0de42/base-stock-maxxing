@@ -72,6 +72,7 @@ export function claimResolution(store: Store): Promise<Outcome<Option<Lease>>> {
 const work = z.object({
   launch: registrationEvidence.shape.launch,
   facts: launchFacts,
+  policy_version: z.literal([1, 2]),
   reusable: z.boolean(),
   input: z.unknown(),
   discovery_number: uint,
@@ -82,7 +83,7 @@ export function finishResolution(store: Store, current: Lease): Promise<Outcome<
   return transaction(store, async (db) => {
     const params = [...scope(store), current.id, current.lease_token];
     const source = await db.query(
-      `SELECT w.launch,w.facts || jsonb_build_object('registration',w.registration) AS facts,
+      `SELECT w.launch,w.policy_version,w.facts || jsonb_build_object('registration',w.registration) AS facts,
         w.reusable,w.input,CASE WHEN w.reusable THEN w.block_number ELSE w.input_number END AS discovery_number,
         CASE WHEN w.reusable THEN w.block_hash ELSE w.input_hash END AS discovery_hash
        FROM fusion_app.route_job w JOIN fusion_app.resolve_route j USING (id)
@@ -106,7 +107,7 @@ export function finishResolution(store: Store, current: Lease): Promise<Outcome<
     if (row && !row.success) return err({ code: "INVALID_JOB" });
     const factsInput = row?.data ?? null;
     if (factsInput?.kind === "unknown") return err({ code: "INVALID_JOB" });
-    const path = buildRoute(facts, factsInput);
+    const path = buildRoute(facts, factsInput, parsed.data.policy_version);
     const updated = await db.query(
       `UPDATE fusion_app.resolve_route SET state=$5,failure_code=$6,lease_token=NULL,
        lease_expires_at=NULL,discovery_number=$7,discovery_hash=$8

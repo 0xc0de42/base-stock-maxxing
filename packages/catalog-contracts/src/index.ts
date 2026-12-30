@@ -17,3 +17,5 @@ export * from "./nestedCatalog.js";
 export * from "./nestedSimulation.js";
 export * from "./nestedResult.js";
 export * from "./clanker-deployments.js";
+export * from "./clanker-trending.js";
+export * from "./native-route.js";

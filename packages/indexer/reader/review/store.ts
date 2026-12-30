@@ -45,9 +45,10 @@ export function reviewStore(config: ReaderConfig, pool: Pool) {
     config.manifestHash,
     active.anchorHash,
     active.contracts.factory,
+    active.issuanceModel === "clanker-vault" ? active.routePolicyVersion : null,
   ];
   const bound = `q.scope_id=$1 AND q.generation_id=$2 AND q.runtime_generation=$3
-    AND q.manifest_hash=$4 AND q.deployment_hash=$5 AND q.factory=$6 AND q.policy_version=1`;
+    AND q.manifest_hash=$4 AND q.deployment_hash=$5 AND q.factory=$6 AND q.policy_version=$7`;
 
   function pending() {
     return database(async () => {
@@ -110,11 +111,11 @@ export function reviewStore(config: ReaderConfig, pool: Pool) {
            (scope_id,generation_id,request_id,runtime_generation,manifest_hash,deployment_hash,
             block_number,block_hash,policy_version,action_digest,sender,result,expires_at)
          SELECT scope_id,generation_id,request_id,runtime_generation,manifest_hash,deployment_hash,
-            block_number,block_hash,policy_version,action_digest,sender,$12,
+            block_number,block_hash,policy_version,action_digest,sender,$13,
             least(q.deadline,statement_timestamp()+interval '10 seconds')
          FROM chain_ops.pending_review q
-         WHERE ${bound} AND q.request_id=$7 AND q.action_digest=$8 AND q.block_number=$9 AND q.block_hash=$10
-           AND q.payload=$11::jsonb
+         WHERE ${bound} AND q.request_id=$8 AND q.action_digest=$9 AND q.block_number=$10 AND q.block_hash=$11
+           AND q.payload=$12::jsonb
          ON CONFLICT DO NOTHING RETURNING pg_notify('review_result','')`,
         [
           ...identity,

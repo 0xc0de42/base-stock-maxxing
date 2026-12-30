@@ -5,7 +5,7 @@ import { none, some, type RouteRequest } from "@fusion/catalog-contracts";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { toSnakeCase } from "drizzle-orm/casing";
 import { Pool, escapeIdentifier } from "pg";
-import { encodeAbiParameters, keccak256, parseAbiParameters, type Hex } from "viem";
+import { encodeAbiParameters, keccak256, parseAbiParameters, zeroAddress, type Hex } from "viem";
 import {
   localVerifier,
   type ForkProfile,
@@ -36,7 +36,7 @@ const token = hex(2, 20),
 const issuer = "0x9b84fce5dcd9a38d2d01d5d72373f6b6b067c3e1";
 const usdc = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const positionId = (2n ** 256n - 1n).toString();
-const quote = { liquidity: "900", buy: "1000000", sale: "995000" };
+const quote = { spotUsdc: "0.000000012345", liquidity: "900", buy: "1000000", sale: "995000" };
 const request: RouteRequest = { chainId: 31337, factory, executor, token };
 const lookup = { status: "retry", reason: "INDEXING" };
 const required = { status: "registration_required" };
@@ -177,7 +177,12 @@ test("route definitions, reader checks and explicit review stay scoped to canoni
   async function readiness() {
     const now = Date.now();
     const value: VerifierReadiness = {
-      binding: { fork, implementation: "LocalClankerVaultExecution", policy: 1, verifier: localVerifier },
+      binding: {
+        fork,
+        implementation: "LocalClankerVaultExecution",
+        policy: fork.policy ?? 1,
+        verifier: localVerifier,
+      },
       observedAtMs: now,
       expiresAtMs: now + 30_000,
     };
@@ -277,6 +282,9 @@ test("route definitions, reader checks and explicit review stay scoped to canoni
   const first = await due();
   assert.equal(first.attestationPositionId, positionId);
   await simulate(first);
+  assert.deepEqual((await fusion.pool.query("SELECT spot_usdc::text FROM fusion_app.tradable_clanker")).rows, [
+    { spot_usdc: quote.spotUsdc },
+  ]);
   await t.test("a read cannot register and an explicit fresh review binds the earliest receipt", async () => {
     assert.deepEqual(await visible(), [{ token, registration_required: true }]);
     assert.deepEqual(await status(), required);
@@ -423,5 +431,57 @@ test("route definitions, reader checks and explicit review stay scoped to canoni
     await worker.stop();
     assert.deepEqual(await worker.reconcile(), { kind: "error", error: { code: "STOPPED" } });
     assert.deepEqual(errors, []);
+  });
+  await t.test("a policy 1 ETH rejection cannot suppress fresh policy 2 discovery and verification", async () => {
+    const issuer = "0x572e88d3cd7f23e4241eb6cedd96667271bf09a0";
+    const hooks = "0x5e320ea6278107968c119942e57d876c5f922acc";
+    const key = { currency0: zeroAddress, currency1: token, fee: 0, tickSpacing: 200, hooks } as const;
+    const poolId = keccak256(
+      encodeAbiParameters(parseAbiParameters("address,address,uint24,int24,address"), [
+        zeroAddress,
+        token,
+        0,
+        200,
+        hooks,
+      ]),
+    );
+    await admin.query("DELETE FROM chain_v1.launch_fixture");
+    await admin.query(
+      `INSERT INTO chain_v1.launch_fixture
+      (scope_id,generation_id,stream_id,event_id,token,issuer,version,paired,pool_id,block_number,block_hash,
+        transaction_hash,transaction_index,log_index)
+      VALUES($1,$2,'base',$3,$4,$5,'v5',$6,$7,$8,$9,$10,1,7)`,
+      [...ids, event(hex(1010), hex(12), issuer), token, issuer, zeroAddress, poolId, pin - 4, hex(1010), hex(12)],
+    );
+    assert.equal(await resolve(), 0);
+    const prior = expectTask(requireOk(await claimRouteInput(reader)));
+    assert.equal(prior.fork.policy, undefined);
+    requireOk(await completeRouteInput(reader, prior, { kind: "rejected", reason: "UNSUPPORTED_CURRENCY" }));
+    assert.equal(await resolve(), 1);
+    assert.deepEqual(await status(), { status: "unavailable", reason: "UNSUPPORTED_CURRENCY" });
+
+    // Change only the binding to isolate the policy part of the evidence key.
+    await ponder.query("UPDATE ponder_g1.factory_binding SET route_policy_version=2");
+    fork.policy = 2;
+    await readiness();
+    await admin.query("UPDATE chain_v1.launch_fixture SET pool_id=NULL");
+    assert.equal(await resolve(), 0);
+    assert.deepEqual(await status(), lookup);
+    assert.deepEqual(requireOk(await claimRouteInput(reader)), none());
+    await admin.query("UPDATE chain_v1.launch_fixture SET pool_id=$1", [poolId]);
+    assert.equal(await resolve(), 0);
+    assert.deepEqual(await status(), lookup);
+    const fresh = expectTask(requireOk(await claimRouteInput(reader)));
+    assert.notEqual(fresh.id, prior.id);
+    assert.equal(fresh.fork.policy, 2);
+    requireOk(await completeRouteInput(reader, fresh, { kind: "v5", token, issuer, poolId, key }));
+    assert.equal(await resolve(), 1);
+    assert.deepEqual(await visible(), []);
+    const check = await due();
+    assert.equal(check.fork.policy, 2);
+    assert.equal(check.poolRefs[1], poolId);
+    await simulate(check);
+    assert.deepEqual(await status(), required);
+    assert.deepEqual(await visible(), [{ token, registration_required: true }]);
   });
 });

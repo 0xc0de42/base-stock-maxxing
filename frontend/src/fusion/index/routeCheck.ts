@@ -7,16 +7,7 @@ export function requestVaultRoute(request: RouteRequest, signal: AbortSignal): P
   return postRoute("route-check", { ...request, readOnly: true }, signal);
 }
 
-/** One submission per explicit selection. An uncertain outcome can only be reconciled with reads. */
-export function registerVaultRoute(request: RouteRequest, signal: AbortSignal): Promise<RouteStatus> {
-  return postRoute("route-register", request, signal);
-}
-
-async function postRoute(
-  operation: "route-check" | "route-register",
-  request: RouteCheck | RouteRequest,
-  signal: AbortSignal,
-): Promise<RouteStatus> {
+async function postRoute(operation: "route-check", request: RouteCheck, signal: AbortSignal): Promise<RouteStatus> {
   const status = await createHttpClient({ fetcher: fetch }).read(
     {
       url: "/api/v1/assets/" + operation,
@@ -38,7 +29,7 @@ async function postRoute(
 export const unavailableReasons = {
   INDEX_UNAVAILABLE: "The Clanker launch index is unavailable.",
   REGISTRATION_DISABLED: "Local route registration is disabled.",
-  UNSUPPORTED_CURRENCY: "The launch pool must pair with Base USDC or WETH.",
+  UNSUPPORTED_CURRENCY: "The launch token needs a supported USDC, WETH or native ETH pair on Base.",
   UNSUPPORTED_HOOK: "The launch pool uses an unsupported trading hook.",
   WRONG_DEPLOYMENT: "The active vault changed. Reload the portfolio builder.",
   NOT_ON_FORK: "This token is unavailable at the local Base fork block.",

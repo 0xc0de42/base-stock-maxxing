@@ -13,7 +13,7 @@ JOIN chain_v1.vault_asset a ON a.scope_id=p.scope_id AND a.generation_id=p.gener
   AND a.stream_id=p.stream_id AND a.vault=o.vault AND a.asset=o.asset AND a.child_vault IS NULL
 WHERE o.measured_at<=now() AND o.block_number<=h.block_number
   AND (o.block_number<h.block_number OR o.block_hash=h.block_hash)
-  AND (o.factory<>h.factory OR b.route_policy_version IS DISTINCT FROM 1 OR o.method='aerodrome'
+  AND (o.factory<>h.factory OR b.route_policy_version IS NULL OR o.method='aerodrome'
     OR EXISTS (SELECT 1 FROM fusion_app.route_registration r
       WHERE r.scope_id=o.scope_id AND r.generation_id=o.generation_id
         AND r.factory=o.factory AND r.executor=o.executor AND r.asset=o.asset

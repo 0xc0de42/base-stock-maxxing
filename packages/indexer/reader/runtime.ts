@@ -61,7 +61,7 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
   const structural = new Map<string, Hex>();
   const [primary] = config.manifest.sources;
   const indexed =
-    primary.issuanceModel === "clanker-vault" && primary.routePolicyVersion === 1
+    primary.issuanceModel === "clanker-vault" && primary.routePolicyVersion !== undefined
       ? some(primary.contracts.factory)
       : none<Address>();
   let pending: { key: string; task: Promise<PollResult> } | undefined;

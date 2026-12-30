@@ -263,7 +263,7 @@ async function main() {
       const manifest = config.manifest;
       const supportedIndex = manifest?.issuanceModel === "deposit" || (
         manifest?.issuanceModel === "clanker-vault" && manifest.executionVersion === 5 && manifest.chainId === 31337 &&
-          manifest.routePolicyVersion === 1 && manifest.preview
+          manifest.routePolicyVersion !== undefined && manifest.preview
       );
       if (
         !response.ok ||
