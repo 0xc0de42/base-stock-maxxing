@@ -190,7 +190,7 @@ try {
     await expect(rows.first()).toContainText('FIX');
     await expect.poll(() => rows.first().locator('img').evaluate(image => image instanceof HTMLImageElement && image.naturalWidth > 0)).toBe(true);
     // Controlled variable heights exercise measurement, not visual-design fidelity.
-    await page.addStyleTag({ content: 'tbody [data-row-key$="0"] td { padding-bottom: 43px !important; }' });
+    await page.addStyleTag({ content: 'html body tbody [data-row-key$="0"][data-row-key] td { padding-bottom: 43px; }' });
   }
   await scroller.evaluate(element => { element.scrollTop = 1800; });
   await page.waitForTimeout(1200);

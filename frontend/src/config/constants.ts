@@ -79,10 +79,14 @@ export const CLOCK_TICK_MS = 1_000;
 // Local forks
 
 // External services
+/** Base's public node. Only for a wallet that does not know Base yet: the app reads through its own server. */
+export const BASE_PUBLIC_RPC_URL = "https://mainnet.base.org";
 /** Base's block explorer. Callers add `/address/` or `/tx/` and the hash. */
 export const BLOCK_EXPLORER_URL = "https://basescan.org";
 /** A token's page at Clanker. Callers add the token's address. Only for links: the backend alone requests Clanker. */
 export const CLANKER_TOKEN_PAGE_URL = "https://www.clanker.world/clanker/";
+/** Opens a prepared post on X. Callers add the text and link. */
+export const X_POST_URL = "https://x.com/intent/post";
 /** The gateway that serves `ipfs://` files. Callers add the content path. */
 export const IPFS_GATEWAY_URL = "https://ipfs.io/ipfs/";
 

@@ -1,5 +1,4 @@
 "use client";
-import { type ReactNode } from "react";
 import { type CreateForm } from "../core";
 import { cx } from "../ui/classNames";
 import { Field } from "../ui/Field";
@@ -10,13 +9,12 @@ import { Section } from "./Section";
 import { OptionalFields } from "./VaultLaunchParts";
 
 import type { useCreateFlow } from "./useCreateFlow";
-export function LaunchIdentityStep({ flow, title }: { flow: ReturnType<typeof useCreateFlow>; title: ReactNode }) {
+export function LaunchIdentityStep({ flow }: { flow: ReturnType<typeof useCreateFlow> }) {
   const { ui, form, feeVault, set, image, pickImage, imageFailed, setImage, setName, symbolEdited, setSymbolEdited } =
     flow;
   return (
     <Section className="space-y-5">
       <div id="launch-identity" className="space-y-5">
-        {title}
         <LaunchImageField
           ui={ui}
           inputId="launch-image"
@@ -43,7 +41,7 @@ export function LaunchIdentityStep({ flow, title }: { flow: ReturnType<typeof us
           <Field
             id="fusion-create-symbol"
             label={`${ui.t("launch.tokenSymbol")} *`}
-            hint={symbolEdited ? ui.t("launch.symbolRule") : ui.t("launch.symbolSuggested")}
+            hint={symbolEdited ? ui.t("launch.symbolRule") : undefined}
             value={form.symbol}
             onChange={(symbol) => {
               setSymbolEdited(symbol !== "");
@@ -55,7 +53,7 @@ export function LaunchIdentityStep({ flow, title }: { flow: ReturnType<typeof us
           />
         </div>
         <div>
-          <label htmlFor="fusion-create-description" className="text-xs text-[#9BA19A]">
+          <label htmlFor="fusion-create-description" className="text-xs text-muted">
             {ui.t("launch.tokenDescription")}
           </label>
           <textarea
@@ -65,7 +63,7 @@ export function LaunchIdentityStep({ flow, title }: { flow: ReturnType<typeof us
             value={form.description}
             onChange={(event: { target: { value: string } }) => set({ description: event.target.value })}
             className={cx(
-              "mt-1 w-full resize-y border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-[var(--fusion-accent,#D0FF00)]",
+              "mt-1 w-full resize-y border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-accent",
               R_CTRL,
             )}
           />
@@ -89,7 +87,7 @@ export function LaunchIdentityStep({ flow, title }: { flow: ReturnType<typeof us
             </OptionalFields>
           ) : (
             <div>
-              <p className="text-xs text-[#9BA19A]">{ui.t("launch.links")}</p>
+              <p className="text-xs text-muted">{ui.t("launch.links")}</p>
               {links}
             </div>
           );

@@ -7,7 +7,6 @@ import { suggestTicker } from "../create/suggestTicker";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
 import { Field } from "../ui/Field";
-import { SecNo } from "../ui/SectionTitle";
 import { R_CTRL } from "../ui/tokens";
 import type { CombinedDraft, CombinedPolicy, CombinedPort, DraftIssue } from "./types";
 import { issuesFor } from "./view";
@@ -19,7 +18,7 @@ export function IssueText({ issues }: { issues: readonly DraftIssue[] }) {
   return issues.length ? (
     <>
       {issues.map((issue) => (
-        <p key={issue.code} className="mt-1 text-xs text-[#FF9AA6]">
+        <p key={issue.code} className="mt-1 text-xs text-danger">
           {issue.message}
         </p>
       ))}
@@ -42,17 +41,17 @@ function IdentityPair({
     <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-2.5">
       <span className="min-w-0">
         <span className="block text-sm font-semibold">{title}</span>
-        <span className="block text-xs leading-5 text-[#7C827C]">{note}</span>
+        <span className="block text-xs leading-5 text-dim">{note}</span>
       </span>
       <span className="flex items-center gap-2 font-mono text-sm font-bold">
-        <span className="border border-white/15 px-1.5 text-[10px] text-[#9BA19A]">{tag}</span>
+        <span className="border border-white/15 px-1.5 text-micro text-muted">{tag}</span>
         {value ?? "—"}
       </span>
     </li>
   );
   return (
     <div>
-      <p className="text-xs text-[#9BA19A]">{ui.t("combined.identity.pair")}</p>
+      <p className="text-xs text-muted">{ui.t("combined.identity.pair")}</p>
       <ul aria-live="polite" className={cx("mt-2 divide-y divide-white/[0.06] border border-white/10 px-3", R_CTRL)}>
         {row(
           "C",
@@ -68,9 +67,9 @@ function IdentityPair({
         )}
       </ul>
       {!symbol.trim() ? (
-        <p className="mt-1 text-xs text-[#7C827C]">{ui.t("combined.identity.symbolPending")}</p>
+        <p className="mt-1 text-xs text-dim">{ui.t("combined.identity.symbolPending")}</p>
       ) : derived?.kind === "error" ? (
-        <p className="mt-1 text-xs text-[#FF9AA6]">{derived.error}</p>
+        <p className="mt-1 text-xs text-danger">{derived.error}</p>
       ) : null}
     </div>
   );
@@ -124,10 +123,6 @@ export function IdentityStep({
 
   return (
     <div id="launch-identity" className="space-y-5">
-      <h3 className="text-base font-bold leading-snug">
-        <SecNo n={1} />
-        {ui.t("launch.sec.identity")}
-      </h3>
       <div>
         <LaunchImageField
           ui={ui}
@@ -179,7 +174,7 @@ export function IdentityStep({
       </div>
       <IdentityPair ui={ui} symbol={draft.symbol} portfolio={portfolioSymbol} />
       <div>
-        <label htmlFor="fusion-create-description" className="text-xs text-[#9BA19A]">
+        <label htmlFor="fusion-create-description" className="text-xs text-muted">
           {ui.t("launch.tokenDescription")}
         </label>
         <textarea
@@ -188,14 +183,14 @@ export function IdentityStep({
           value={draft.description}
           onChange={(event: { target: { value: string } }) => patch({ description: event.target.value })}
           className={cx(
-            "mt-1 w-full resize-y border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-[var(--fusion-accent,#D0FF00)]",
+            "mt-1 w-full resize-y border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-accent",
             R_CTRL,
           )}
         />
         <IssueText issues={issuesFor(issues, "description")} />
       </div>
       <details open={hasLinks}>
-        <summary className="cursor-pointer text-xs text-[#9BA19A]">{ui.t("combined.identity.optionalLinks")}</summary>
+        <summary className="cursor-pointer text-xs text-muted">{ui.t("combined.identity.optionalLinks")}</summary>
         <LaunchLinkFields
           ui={ui}
           values={draft.links}

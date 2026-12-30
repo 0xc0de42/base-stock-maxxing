@@ -20,10 +20,10 @@ export function StateNotice({
 }) {
   const Icon = tone === "success" ? Check : tone === "info" ? Clock : X;
   const tones = {
-    info: "border-white/20 text-[#D4D4D4]",
-    success: "border-[var(--fusion-accent,#D0FF00)]/60 text-[var(--fusion-accent,#D0FF00)]",
-    warning: cx("border-[#F0B90B]/60", TEXT_WARNING),
-    danger: cx("border-[#F6465D]/60", TEXT_DANGER),
+    info: "border-white/20 text-soft",
+    success: "border-accent/60 text-accent",
+    warning: cx("border-warning/60", TEXT_WARNING),
+    danger: cx("border-down/60", TEXT_DANGER),
   };
   return (
     <div
@@ -31,7 +31,7 @@ export function StateNotice({
       data-fusion-notice={tone}
       className={cx(
         R_PANEL,
-        "flex flex-col gap-3 border-2 bg-[#0A0C0B] p-4 sm:flex-row sm:items-center sm:justify-between",
+        "flex flex-col gap-3 border-2 bg-panel p-4 sm:flex-row sm:items-center sm:justify-between",
         tones[tone],
       )}
     >

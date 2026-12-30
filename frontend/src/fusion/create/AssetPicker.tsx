@@ -14,8 +14,7 @@ import type { Ui } from "../shell/context";
 import { ChipRow } from "../ui/ChipRow";
 import { cx } from "../ui/classNames";
 import { FilterRow } from "../ui/FilterRow";
-import { SecNo } from "../ui/SectionTitle";
-import { ACCENT_TEXT, TOOL_BTN } from "../ui/tokens";
+import { TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import { AssetPickerTable, type PickerTableRow } from "./AssetPickerTable";
 
@@ -98,22 +97,9 @@ export function AssetPicker({
   return (
     <>
       {!showingSelected && <AssetDataStatus ui={ui} data={data} subject="assets" className="mb-3" />}
-      {pickScope === "stocks" && <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.stocksNote")}</p>}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex items-start gap-2">
-          <h3 className="text-base font-bold leading-snug" title={ui.t("create.pickHint", { max })}>
-            <SecNo n={2} />
-            {title ?? ui.t("launch.sec.assets")}
-            {attention ? (
-              <span aria-hidden="true" className="ml-2 inline-block h-2 w-2 translate-y-[-2px] bg-[#F0B90B]" />
-            ) : null}
-          </h3>
-        </div>
-        <span className={cx("font-mono text-xs font-bold", full ? ACCENT_TEXT : "text-[#9BA19A]")}>
-          {ui.t("launch.picked", counter ?? { n: picks, max })}
-        </span>
-      </div>
-      <div className="mt-3 flex items-center gap-2">
+      {/* The step bar above already shows this title. */}
+      <h3 className="sr-only">{title ?? ui.t("launch.sec.assets")}</h3>
+      <div className="flex items-start justify-between gap-3">
         <div role="group" aria-label={title ?? ui.t("launch.sec.assets")} className="flex min-w-0 flex-wrap gap-1">
           {scopes.map((id) => (
             <button
@@ -129,6 +115,14 @@ export function AssetPicker({
             </button>
           ))}
         </div>
+        {/* The bright count means the basket is full. */}
+        <span
+          title={ui.t("create.pickHint", { max })}
+          className={cx("shrink-0 py-3 font-mono text-xs font-bold lg:py-2", !full && "text-muted")}
+        >
+          {attention ? <span aria-hidden="true" className="mr-2 inline-block h-2 w-2 bg-warning" /> : null}
+          {ui.t("launch.picked", counter ?? { n: picks, max })}
+        </span>
       </div>
       <div ref={toolbarRef} className="relative mt-2 flex flex-wrap items-center gap-2">
         <Input
@@ -138,7 +132,8 @@ export function AssetPicker({
           value={query}
           placeholder={ui.t(showingSelected ? "table.search.selected" : "table.search.assets")}
           onChange={(event: { target: { value: string } }) => setQuery(event.target.value)}
-          className="h-9 min-w-[180px] flex-1"
+          data-fusion-search=""
+          className="h-11 min-w-[180px] flex-1"
         />
         <button
           type="button"
@@ -158,7 +153,7 @@ export function AssetPicker({
           <div
             role="dialog"
             aria-label={ui.t("table.sort.label")}
-            className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-white/80 bg-[#0A0C0B] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
+            className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-white/80 bg-panel sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
           >
             <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
               <span className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">
@@ -169,7 +164,7 @@ export function AssetPicker({
                 type="button"
                 aria-label={ui.t("common.close")}
                 onClick={closeMenu}
-                className="grid h-8 w-8 place-items-center text-[#9BA19A] hover:text-white"
+                className="grid h-8 w-8 place-items-center text-muted hover:text-white"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
@@ -220,7 +215,7 @@ export function AssetPicker({
           emptyLabel={emptyLabel}
         />
       )}
-      {trending && <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("table.picker.trendingOrder")}</p>}
+      {trending && <p className="mt-2 text-xs leading-5 text-dim">{ui.t("table.picker.trendingOrder")}</p>}
     </>
   );
 }
@@ -268,12 +263,12 @@ function SelectedTable({
   return (
     <>
       {lookup.status === "loading" && draft.length ? (
-        <p role="status" className="mt-2 text-xs text-[#9BA19A]">
+        <p role="status" className="mt-2 text-xs text-muted">
           {ui.t("table.picker.lookupLoading")}
         </p>
       ) : null}
       {lookup.status === "failed" || lookup.status === "partial" ? (
-        <p role="alert" className="mt-2 text-xs text-[#F0B90B]">
+        <p role="alert" className="mt-2 text-xs text-warning">
           {ui.t("table.picker.lookupFailed", {
             error:
               lookup.status === "failed"

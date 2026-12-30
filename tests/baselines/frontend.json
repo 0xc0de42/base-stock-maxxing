@@ -6,6 +6,7 @@
     "approval-proof-request.test",
     "asset-copy.test",
     "asset-data.test",
+    "basket-weights.test",
     "chain-provider.test",
     "clanker-requests.test",
     "combined-capability.test",
@@ -44,6 +45,7 @@
     "live-valuation.test",
     "local-approval-repair.test",
     "logger.test",
+    "mainnet-build.test",
     "navigation.test",
     "nested-interface.test",
     "page-requests.test",
@@ -165,13 +167,6 @@
     {
       "file": "asset-copy.test",
       "name": "list, loading and market copy never describes the implementation, in either language",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "asset-copy.test",
-      "name": "one line dates the listed prices by their oldest stale measurement",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -417,6 +412,34 @@
     {
       "file": "asset-data.test",
       "name": "with no readers a verified launch warms only default Markets and preserves a cached search",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-weights.test",
+      "name": "an even split always adds up to the whole and leaves locked rows alone",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-weights.test",
+      "name": "lowering a weight changes no other row, and locked rows are never taken from",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-weights.test",
+      "name": "no change makes a basket exceed the whole or a weight go below zero",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-weights.test",
+      "name": "raising a weight takes the unassigned part first, then from the other rows in proportion",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2160,6 +2183,34 @@
     {
       "file": "logger.test",
       "name": "the frontend logger writes one JSON line per event at its own level",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "mainnet-build.test",
+      "name": "a wallet without Base can add it, and a fork is offered only with its own address",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "mainnet-build.test",
+      "name": "no style in the app needs !important",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "mainnet-build.test",
+      "name": "other builds keep working on the fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "mainnet-build.test",
+      "name": "the live build opens a deployment on Base and refuses the fork",
       "nesting": 0,
       "skip": false,
       "todo": false

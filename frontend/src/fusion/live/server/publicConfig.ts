@@ -1,4 +1,5 @@
 import { ANVIL_CHAIN_ID } from "../../../config/constants";
+import { LIVE_CHAIN_ONLY, servesChain } from "../../../config/liveChain";
 import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { loadApplicationConfiguration, serverSettings, type ConfigurationFailure } from "./config";
 import { failureText } from "./failure";
@@ -16,6 +17,7 @@ export function createPublicConfig(settings: FrontendEnvSource = frontendEnv): (
     const deployment = await loadApplicationConfiguration(config);
     if (deployment.kind === "error") return notConfigured(deployment.error);
     const manifest = deployment.value;
+    if (!servesChain(manifest.chainId)) return jsonResponse({ configured: false, message: LIVE_CHAIN_ONLY });
     if (config.APP_ENV !== undefined) {
       return jsonResponse({
         configured: true,

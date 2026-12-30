@@ -2,7 +2,7 @@
 import { ok } from "@fusion/catalog-contracts";
 import { BrowserProvider, getAddress, type Signer } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
+import { BASE_CHAIN_ID, BASE_PUBLIC_RPC_URL, BLOCK_EXPLORER_URL } from "../../config/constants";
 import { logger } from "../../config/logger";
 import {
   announcedAccounts,
@@ -38,6 +38,13 @@ export interface WalletPort {
   /** Asks the wallet for its network and accounts again, right before something is signed. */
   signer(): Promise<WalletAnswer<Signer>>;
 }
+/** What a wallet needs to add the app's chain. A fork has no public node, so without its RPC there is nothing to add. */
+export function walletNetwork(chainId: number, localWalletRpc?: string) {
+  if (chainId === BASE_CHAIN_ID)
+    return { chainName: "Base", rpcUrls: [BASE_PUBLIC_RPC_URL], blockExplorerUrls: [BLOCK_EXPLORER_URL] };
+  return localWalletRpc ? { chainName: "Local Base fork", rpcUrls: [localWalletRpc] } : undefined;
+}
+
 export function useWallet(chainId = BASE_CHAIN_ID, localWalletRpc?: string): WalletPort {
   const [accounts, setAccounts] = useState<Address[]>([]);
   const [account, setAccount] = useState<Address>();
@@ -191,11 +198,10 @@ export function useWallet(chainId = BASE_CHAIN_ID, localWalletRpc?: string): Wal
     async (addFirst = false): Promise<WalletAnswer<void>> => {
       const ethereum = injected.current;
       if (!ethereum) return refuseWallet("NO_WALLET", "Connect an Ethereum wallet first.");
-      if (chainId !== ANVIL_CHAIN_ID) return refuseWallet("NOT_LOCAL", "Expected the local Base fork.");
       const id = `0x${chainId.toString(16)}`;
       const switchNetwork = () => askWallet(ethereum, "wallet_switchEthereumChain", [{ chainId: id }]);
       const addNetwork = async (): Promise<WalletAnswer<unknown>> => {
-        const network = localWalletRpc ? { chainName: "Local Base fork", rpcUrls: [localWalletRpc] } : undefined;
+        const network = walletNetwork(chainId, localWalletRpc);
         if (!network)
           return refuseWallet(
             "NETWORK_UNKNOWN",

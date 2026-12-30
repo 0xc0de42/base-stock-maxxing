@@ -7,7 +7,7 @@ import type { Ui } from "../shell/context";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
 import { StateNotice } from "../ui/StateNotice";
-import { TEXT_DIM, TEXT_WARNING } from "../ui/tokens";
+import { TEXT_WARNING } from "../ui/tokens";
 
 /** Message key for an expected load failure; every client error code is named. */
 export function assetErrorKey(error: AssetClientError): string {
@@ -26,20 +26,18 @@ export function assetErrorKey(error: AssetClientError): string {
   }
 }
 
-/** Read state of a table: a failure with retry, an offered update, or a plain refresh control.
- * Rows qualify their own metrics; a source outage is one line because it affects what the list can show. */
+/** Read state of a table: a failure with retry or an offered update. Lists check for updates by themselves, so there is
+ * nothing to show while all is well. Rows mark their own outdated prices; a source outage is one line because it affects
+ * what the list can show. */
 export function AssetDataStatus({
   ui,
   data,
   subject,
-  notice,
   className,
 }: {
   ui: Ui;
   data: AssetDataValue;
   subject: "markets" | "assets";
-  /** One line about the rows themselves, such as how old their prices are. */
-  notice?: string;
   className?: string;
 }) {
   const { state, snapshot } = data;
@@ -55,8 +53,12 @@ export function AssetDataStatus({
     </button>
   );
   const degraded = snapshot.kind === "some" && snapshot.value.sources.some((source) => source.status !== "healthy");
+  const progress =
+    state.status === "refreshing" ? "table.refreshing" : state.status === "navigating" ? "table.navigating" : undefined;
+  const quiet = state.status !== "failed" && state.status !== "retained-error" && !data.refreshAvailable && !degraded;
   return (
-    <div className={cx("space-y-1 text-xs", className)}>
+    <div className={quiet ? "sr-only" : cx("space-y-1 text-xs", className)}>
+      <span role="status">{progress ? ui.t(progress) : null}</span>
       {state.status === "failed" ? (
         <StateNotice
           tone="danger"
@@ -76,22 +78,9 @@ export function AssetDataStatus({
         </p>
       ) : null}
       {data.refreshAvailable ? (
-        <p role="status" className="flex flex-wrap items-center gap-x-2 text-[#D4D4D4]">
+        <p role="status" className="flex flex-wrap items-center gap-x-2 text-soft">
           {ui.t("table.refreshOffer")} {refresh(ui.t("table.refreshOffer.action"))}
         </p>
-      ) : null}
-      {snapshot.kind === "some" ? (
-        <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-1", TEXT_DIM)}>
-          {notice ? <span>{notice}</span> : null}
-          <span role="status" aria-live="polite" className="empty:hidden">
-            {state.status === "refreshing"
-              ? ui.t("table.refreshing")
-              : state.status === "navigating"
-                ? ui.t("table.navigating")
-                : null}
-          </span>
-          {state.status !== "retained-error" ? refresh(ui.t("table.refresh")) : null}
-        </div>
       ) : null}
       {degraded ? <p className={TEXT_WARNING}>{ui.t("table.degraded")}</p> : null}
     </div>

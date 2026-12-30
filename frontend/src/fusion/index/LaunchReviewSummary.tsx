@@ -5,10 +5,13 @@ import { pctToBps, shortAddress, type CreatePick } from "../core";
 import { Amount } from "../ui/Amount";
 import { cx } from "../ui/classNames";
 import { R_CTRL, SHADES, TEXT_MUTED } from "../ui/tokens";
+import type { Ui } from "../shell/context";
 import type { IndexQuote } from "./types";
 
 /** Identity, spend ceiling and composition of a launch. Amounts come only from the prepared quote. */
 export function LaunchReviewSummary({
+  ui,
+  onEditBasket,
   name,
   symbol,
   image,
@@ -17,6 +20,8 @@ export function LaunchReviewSummary({
   symbols,
   rows,
 }: {
+  ui: Ui;
+  onEditBasket: () => void;
   name: string;
   symbol: string;
   image: string;
@@ -69,8 +74,7 @@ export function LaunchReviewSummary({
           )}
         </span>
         <div className="min-w-0">
-          <p className={cx("font-mono text-[11px] font-bold uppercase tracking-wider", TEXT_MUTED)}>Launch preview</p>
-          <p className="mt-1 break-words text-xl font-black leading-tight">
+          <p className="break-words text-2xl font-black leading-tight">
             {name || "—"}{" "}
             <span className={cx("break-all font-mono text-sm", TEXT_MUTED)}>{symbol.toUpperCase() || "—"}</span>
           </p>
@@ -78,15 +82,23 @@ export function LaunchReviewSummary({
       </div>
 
       <dl className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <dt className="font-bold">First purchase</dt>
-        <dd className="break-all font-mono text-lg font-bold tabular-nums">{total} USDC</dd>
-        <dd className={cx("w-full text-xs leading-5", TEXT_MUTED)}>
-          Maximum spend, including the buy fee and slippage. Unused USDC is refunded.
-        </dd>
+        <dt className="font-bold">{ui.t("review.purchase")}</dt>
+        <dd className="break-all font-mono text-2xl font-black tabular-nums">{total} USDC</dd>
+        <dd className={cx("w-full text-xs leading-5", TEXT_MUTED)}>{ui.t("review.purchaseNote")}</dd>
       </dl>
 
       {composition.length ? (
         <div className="min-w-0">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <h4 className="font-bold">{ui.t("vaultLaunch.composition")}</h4>
+            <button
+              type="button"
+              onClick={onEditBasket}
+              className={cx("text-xs font-semibold underline underline-offset-4 hover:text-white", TEXT_MUTED)}
+            >
+              {ui.t("vaultLaunch.editBasket")}
+            </button>
+          </div>
           <div aria-hidden="true" data-fusion-bar="" className="flex h-1.5 w-full gap-px overflow-hidden bg-white/10">
             {composition.map((item) =>
               item.bps && item.bps > 0 ? (
@@ -94,7 +106,7 @@ export function LaunchReviewSummary({
               ) : null,
             )}
           </div>
-          <ul aria-label="Basket composition" className="divide-y divide-white/[0.06] text-sm">
+          <ul aria-label={ui.t("review.composition")} className="divide-y divide-white/[0.06] text-sm">
             {composition.map((item) => (
               <li
                 key={item.address}
@@ -122,7 +134,7 @@ export function LaunchReviewSummary({
             {unassigned > 0 && (
               <li className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 py-2">
                 <span aria-hidden="true" className="h-6 w-6 bg-white/10" />
-                <span className={cx("truncate", TEXT_MUTED)}>Unassigned</span>
+                <span className={cx("truncate", TEXT_MUTED)}>{ui.t("launch.weights.unassigned")}</span>
                 <span className={cx("text-right font-mono text-xs tabular-nums", TEXT_MUTED)}>
                   {bpsText(unassigned)}%
                 </span>

@@ -60,8 +60,10 @@ export function QuickBuyReviewDialog({
 
   const row = (label: string, value: ReactNode, strong = false) => (
     <div className="flex items-baseline justify-between gap-3">
-      <dt className="text-[#9BA19A]">{label}</dt>
-      <dd className={`min-w-0 text-right font-mono tabular-nums [overflow-wrap:anywhere] ${strong ? "font-bold" : ""}`}>
+      <dt className="text-muted">{label}</dt>
+      <dd
+        className={`min-w-0 text-right font-mono tabular-nums [overflow-wrap:anywhere] ${strong ? "text-sm font-bold" : ""}`}
+      >
         {value}
       </dd>
     </div>
@@ -76,58 +78,61 @@ export function QuickBuyReviewDialog({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Quick Buy review"
+        aria-label={ui.t("qb.review")}
         tabIndex={-1}
         data-fusion-pop=""
         onKeyDown={onKeyDown}
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[85dvh] w-full flex-col border-t-2 border-white/80 bg-[#0A0C0B] outline-none sm:max-w-[420px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
+        className="flex max-h-[85dvh] w-full flex-col border-t-2 border-white/80 bg-panel outline-none sm:max-w-[420px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
       >
         <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <h2 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">
             <Zap aria-hidden="true" className={`h-4 w-4 ${ACCENT_TEXT}`} />
-            Quick Buy review
+            {ui.t("qb.review")}
           </h2>
           <button
             type="button"
             aria-label={ui.t("common.close")}
             onClick={onCancel}
-            className="grid h-8 w-8 place-items-center text-[#9BA19A] hover:text-white"
+            className="grid h-8 w-8 place-items-center text-muted hover:text-white"
           >
             <X aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
         <div className="space-y-3 overflow-y-auto overscroll-contain p-4 text-xs">
           <dl className="space-y-2">
-            {row("Portfolio", intent.symbol, true)}
+            {row(ui.t("qb.portfolio"), intent.symbol, true)}
             <div className="flex items-center justify-between gap-3">
-              <dt className="text-[#9BA19A]">Vault</dt>
+              <dt className="text-muted">{ui.t("qb.vault")}</dt>
               <dd className="min-w-0">
                 <AddressText address={quote.to} />
               </dd>
             </div>
-            {row("Maximum USDC", <Amount raw={quote.maxUsdc} token={USDC} up />, true)}
+            {row(ui.t("qb.max"), <Amount raw={quote.maxUsdc} token={USDC} up />, true)}
             {row(
-              "Expected shares",
+              ui.t("qb.shares"),
               <Amount raw={quote.shares} token={{ symbol: intent.symbol, decimals: SHARE_DECIMALS }} />,
+              true,
             )}
-            {row("Slippage protection", `${intent.slippage}%`)}
+            {row(ui.t("qb.protection"), `${intent.slippage}%`)}
           </dl>
-          {feesMissing ? null : <VaultFeeBreakdown kind="deposit" fees={fees} />}
-          <NestedVaultFeeNote quote={quote} />
+          {feesMissing ? null : <VaultFeeBreakdown t={ui.t} kind="deposit" fees={fees} />}
+          <NestedVaultFeeNote t={ui.t} quote={quote} />
           {feesMissing ? (
-            <p role="alert" className="text-xs text-[#F0B90B]">
+            <p role="alert" className="text-xs text-warning">
               {ui.t("vaultFee.tradeMismatch")}
             </p>
           ) : null}
-          <p className="leading-5 text-[#7C827C]">{ui.t("qb.note")} Gas is additional.</p>
+          <p className="leading-5 text-dim">
+            {ui.t("qb.note")} {ui.t("market.gas")}
+          </p>
         </div>
         <div className="flex items-center gap-2 border-t border-white/10 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
           <Button data-fusion-btn="secondary" variant="outline" onClick={onCancel}>
-            Cancel
+            {ui.t("common.cancel")}
           </Button>
           <Button data-fusion-btn="primary" className="flex-1" disabled={feesMissing} onClick={onConfirm}>
-            Confirm buy
+            {ui.t("market.buy.confirm")}
           </Button>
         </div>
       </div>

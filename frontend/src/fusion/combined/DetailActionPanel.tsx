@@ -21,11 +21,11 @@ import type {
 } from "./types";
 import { flowCta } from "./view";
 
-export const DETAIL_PANEL = "border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5";
+export const DETAIL_PANEL = "border border-white/[0.08] bg-panel p-4 sm:p-5";
 const TAB = "h-10 border border-white/15 px-4 text-sm hover:border-white/30 disabled:opacity-40";
-const TAB_ON = "border-[var(--fusion-accent,#D0FF00)]/60 text-[var(--fusion-accent,#D0FF00)]";
+const TAB_ON = "border-accent/60 text-accent";
 const PRIMARY =
-  "flex h-11 items-center gap-2 border border-[var(--fusion-accent,#D0FF00)]/40 bg-[var(--fusion-accent,#D0FF00)] px-5 text-sm font-bold text-[#0A0C0B] disabled:cursor-not-allowed disabled:opacity-40";
+  "flex h-11 items-center gap-2 border border-accent/40 bg-accent px-5 text-sm font-bold text-ink disabled:cursor-not-allowed disabled:opacity-40";
 const ICONS = { wallet: Wallet, rocket: Rocket, refresh: RefreshCw, check: Check, open: ExternalLink };
 
 type Mode = "deposit" | "redeem";
@@ -39,15 +39,15 @@ function QuoteRows({ ui, prepared }: { ui: Ui; prepared: PreparedDetailAction })
   return (
     <dl className="mt-5 space-y-3 border-t border-white/[0.08] pt-4 text-xs">
       <div className="flex justify-between gap-3">
-        <dt className="text-[#9BA19A]">{ui.t("combined.detail.pay")}</dt>
+        <dt className="text-muted">{ui.t("combined.detail.pay")}</dt>
         <dd className="break-all text-right font-mono">{tokenText(prepared.pay)}</dd>
       </div>
       {prepared.receive.map((row) => (
         <div key={row.token.address} className="flex justify-between gap-3">
-          <dt className="text-[#9BA19A]">{row.token.symbol}</dt>
+          <dt className="text-muted">{row.token.symbol}</dt>
           <dd className="break-all text-right font-mono">
             {tokenText(row.estimated)}
-            <span className="block text-[#7C827C]">
+            <span className="block text-dim">
               {ui.t("combined.review.min", { amount: amountText({ raw: row.minimum.amount, token: row.minimum }) })}
             </span>
           </dd>
@@ -56,18 +56,18 @@ function QuoteRows({ ui, prepared }: { ui: Ui; prepared: PreparedDetailAction })
       {prepared.costs.kind === "some"
         ? prepared.costs.value.map((cost) => (
             <div key={cost.label} className="flex justify-between gap-3">
-              <dt className="text-[#9BA19A]">{cost.label}</dt>
+              <dt className="text-muted">{cost.label}</dt>
               <dd className="break-all text-right font-mono">{tokenText(cost.amount)}</dd>
             </div>
           ))
         : null}
       <div className="flex justify-between gap-3">
-        <dt className="text-[#9BA19A]">{ui.t("combined.review.gas")}</dt>
+        <dt className="text-muted">{ui.t("combined.review.gas")}</dt>
         <dd className="text-right font-mono">
           {prepared.gas.kind === "some" ? tokenText(prepared.gas.value) : ui.t("combined.review.gasWallet")}
         </dd>
       </div>
-      <p className="text-[#7C827C]">
+      <p className="text-dim">
         {ui.t("combined.review.expires", { time: new Date(prepared.expiresAtMs).toLocaleTimeString() })}
       </p>
     </dl>
@@ -93,7 +93,7 @@ function StateNote({ ui, model }: { ui: Ui; model: DetailActionModel }) {
     case "confirming":
     case "verifying":
       return (
-        <p role="status" className="break-all text-xs text-[#9BA19A]">
+        <p role="status" className="break-all text-xs text-muted">
           {state.hash}
         </p>
       );
@@ -175,7 +175,7 @@ export function DetailActionPanel({
   if (detail.state === "closed")
     return (
       <section className={DETAIL_PANEL}>
-        <p className="text-sm text-[#9BA19A]">{ui.t("combined.detail.closed")}</p>
+        <p className="text-sm text-muted">{ui.t("combined.detail.closed")}</p>
       </section>
     );
   return (
@@ -199,7 +199,7 @@ export function DetailActionPanel({
       </div>
       {mode === "redeem" ? (
         <fieldset className="mt-4">
-          <legend className="text-xs text-[#9BA19A]">{ui.t("combined.detail.receive")}</legend>
+          <legend className="text-xs text-muted">{ui.t("combined.detail.receive")}</legend>
           <div className="mt-2 grid grid-cols-2 gap-2">
             {(["in-kind", "usdc"] as const).map((option) => {
               const reason = option === "in-kind" ? inKindBlocked : usdcBlocked;
@@ -219,7 +219,7 @@ export function DetailActionPanel({
             })}
           </div>
           {receive === "in-kind" ? (
-            <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("combined.detail.inKindNote")}</p>
+            <p className="mt-2 text-xs leading-5 text-dim">{ui.t("combined.detail.inKindNote")}</p>
           ) : null}
           {(
             [
@@ -228,7 +228,7 @@ export function DetailActionPanel({
             ] as const
           ).map(([option, reason]) =>
             reason && receive !== option ? (
-              <p key={option} className="mt-2 text-xs leading-5 text-[#F0B90B]">
+              <p key={option} className="mt-2 text-xs leading-5 text-warning">
                 {ui.t("combined.detail.actionUnavailable", {
                   action: ui.t(option === "in-kind" ? "combined.detail.inKind" : "combined.detail.usdc"),
                   reason,
@@ -271,7 +271,7 @@ export function DetailActionPanel({
         )}
       </div>
       {blocked ? (
-        <p className="mt-3 text-xs text-[#F0B90B]">
+        <p className="mt-3 text-xs text-warning">
           {ui.t("combined.detail.actionUnavailable", { action: ui.t(`combined.detail.${mode}`), reason: blocked })}
         </p>
       ) : null}
@@ -291,7 +291,7 @@ export function DetailActionPanel({
           {ui.t(cta.label)}
         </button>
       </div>
-      <p className="mt-3 text-xs leading-5 text-[#9BA19A]">
+      <p className="mt-3 text-xs leading-5 text-muted">
         {ui.t(mode === "deposit" ? "combined.detail.depositNote" : "combined.detail.redeemNote")}
       </p>
     </section>

@@ -181,10 +181,7 @@ try {
     await picker.getByRole("row").filter({ hasText: "NOICE" }).click();
     await search.fill(assets[1].symbol);
     await picker.getByRole("row").filter({ hasText: assets[1].symbol }).click();
-    await page
-      .locator("#launch-weights")
-      .getByRole("button", { name: "Spread 100%", exact: true })
-      .click();
+    await expect(page.locator("#launch-weights")).toContainText("All assigned");
     await expect(page.getByRole("button", { name: /^03 / })).toBeEnabled();
     await page.getByRole("button", { name: /^03 / }).click();
     await page

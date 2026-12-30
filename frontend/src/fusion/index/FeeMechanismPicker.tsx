@@ -36,9 +36,7 @@ export function FeeMechanismPicker({
               className={cx(
                 "flex h-full w-full min-w-0 items-start gap-3 border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                 R_CTRL,
-                on
-                  ? "border-[var(--fusion-accent,#D0FF00)] bg-[var(--fusion-accent,#D0FF00)] text-[#070808]"
-                  : "border-white/15 hover:border-white/30",
+                on ? "border-accent bg-accent text-ink" : "border-white/15 hover:border-white/30",
               )}
             >
               <span

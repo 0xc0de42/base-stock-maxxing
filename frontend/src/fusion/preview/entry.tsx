@@ -59,7 +59,7 @@ function PreviewApp() {
   };
   return (
     <div onClickCapture={keepInside}>
-      <p className="bg-[#050606] px-3 py-2 text-center text-xs text-[#9BA19A]">
+      <p className="bg-page px-3 py-2 text-center text-xs text-muted">
         Preview with sample tokens and a sample wallet. Nothing here uses real money. Reloading starts again.
       </p>
       <FusionView walletScope={scope} runtime={runtime} marketScope={marketScope} />

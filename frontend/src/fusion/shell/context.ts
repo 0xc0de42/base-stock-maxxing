@@ -66,6 +66,8 @@ export interface Ctx {
   switchNetwork: () => void;
   /** Opens a market detail. Unified rows pass their identity; other callers use the shell's chain. */
   open: (token: Address, identity?: TokenSnapshotIdentity) => void;
+  /** Marks a market as just launched by this visitor, so its page greets them. */
+  onLaunched: (token: Address) => void;
   quickBuy?: FusionRuntime["quickBuy"];
   navStyle: DesignConfig["navStyle"];
 }

@@ -104,7 +104,11 @@ export function useInfiniteRows({
     const element = scroller();
     const top = element ? element.getBoundingClientRect().top : 0;
     const height = element ? element.clientHeight : window.innerHeight;
-    const sticky = stickyRef?.current?.getBoundingClientRect().height ?? 0;
+    // A header may stick below another one: its `top` is the height of that one.
+    const header = stickyRef?.current;
+    const sticky = header
+      ? header.getBoundingClientRect().height + (Number.parseFloat(getComputedStyle(header).top) || 0)
+      : 0;
     return { top: top + sticky, bottom: top + height };
   }, [scroller, stickyRef]);
   const scrollBy = useCallback(
@@ -307,6 +311,9 @@ export function useInfiniteRows({
         pending.current = null;
         leading.current = null;
       }
+    } else if (leading.current && !scroller() && window.scrollY <= 1) {
+      // A page that was never scrolled has no position to hold: content growing above the list must not move it.
+      leading.current = null;
     } else if (leading.current) {
       const element = rowElement(leading.current.key);
       if (element) {

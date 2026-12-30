@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { none, some } from "@fusion/catalog-contracts";
+import { none, some, type Option } from "@fusion/catalog-contracts";
 import { RefreshCw, X } from "lucide-react";
 import { CLOCK_TICK_MS } from "../../config/constants";
 import { logger } from "../../config/logger";
@@ -46,7 +46,10 @@ import { useTransactionRecovery } from "./useTransactionRecovery";
 
 /** Fusion's community channels for the side menu. A channel without an account yet has no button. */
 import { ShellLoader } from "./ShellLoader";
+import { LaunchCelebration } from "./LaunchCelebration";
 import { ShellNavigation } from "./ShellNavigation";
+import { ShortcutHelp } from "./ShortcutHelp";
+import { useShortcuts } from "./useShortcuts";
 import { useWalletActions } from "./useWalletActions";
 import { shellUi } from "./shellUi";
 function useNow() {
@@ -171,6 +174,15 @@ export function FusionView({
   const goTab = (next: Tab) => {
     navigate(next === "launch" ? "/launch" : "/");
   };
+  const scopeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showScope = (scope: Scope) => {
+    // A list that is about to open starts with this tab. One that is already open hears the event.
+    if (marketScope) marketScope.current = scope;
+    goTab("discover");
+    // Only the latest choice counts, however fast they follow each other.
+    clearTimeout(scopeTimer.current);
+    scopeTimer.current = setTimeout(() => window.dispatchEvent(new CustomEvent("fusion:scope", { detail: scope })), 0);
+  };
   const closeDetail = () => goTab("discover");
   const openDetail = (token: Address, identity?: TokenSnapshotIdentity) => {
     if (
@@ -182,6 +194,7 @@ export function FusionView({
     }
     navigate(portfolioPath(token));
   };
+  const [launched, setLaunched] = useState<Option<Address>>(none);
   const [design, setDesign] = useDesign();
   const ctx: Ctx | null = snap
     ? {
@@ -199,6 +212,7 @@ export function FusionView({
         connect,
         switchNetwork,
         open: openDetail,
+        onLaunched: (token) => setLaunched(some(token)),
         quickBuy: runtime.quickBuy,
         navStyle: design.navStyle,
       }
@@ -258,6 +272,7 @@ export function FusionView({
     runtime.indexSigner &&
     runtime.indexSession ? (
       <OriginalIndexDetail
+        t={t}
         key={[detailLive.chainId, liveMarket.factory ?? detailLive.factory, liveMarket.vault, account].join(":")}
         client={detailIndexClient}
         snapshot={detailLive}
@@ -324,9 +339,19 @@ export function FusionView({
     <DetailReadState ui={ui} state={tokenDetail.detail} row={marketRow} onBack={closeDetail} onRetry={retryDetail} />
   );
   const portfolio = (
-    <SectionBoundary t={t} section="portfolio" resetKey={pageKey}>
-      {detailView}
-    </SectionBoundary>
+    <div className="space-y-4">
+      {detail && !invalidLink && launched.kind === "some" && same(launched.value, detail.token) ? (
+        <LaunchCelebration
+          t={t}
+          ticker={detailSymbol ?? shortAddress(detail.token)}
+          path={portfolioPath(detail.token, owner)}
+          onClose={() => setLaunched(none())}
+        />
+      ) : null}
+      <SectionBoundary t={t} section="portfolio" resetKey={pageKey}>
+        {detailView}
+      </SectionBoundary>
+    </div>
   );
 
   const [moreOpen, setMoreOpen] = useState(false);
@@ -337,6 +362,14 @@ export function FusionView({
     goTab("discover");
     setTimeout(() => marketsRef.current?.scrollIntoView({ block: "start" }), 0);
   };
+  const shortcuts = useShortcuts({
+    launch: () => {
+      if (chainReady) goTab("launch");
+    },
+    markets: goMarkets,
+    showScope,
+    back: hasDetail ? closeDetail : undefined,
+  });
   const sheetOpen = hasDetail && design.navStyle === "sheet";
   const onRootKeyDown = (event: { key: string }) => {
     if (event.key !== "Escape") return;
@@ -365,7 +398,7 @@ export function FusionView({
       data-fusion-progress={design.progressStyle}
       data-fusion-index={design.indexStyle}
       style={skinOn ? designVars(design) : undefined}
-      className="min-h-screen w-full bg-[#050606] text-white"
+      className="min-h-screen w-full bg-page text-white"
     >
       <style>{BASE_CSS + "\n" + BUTTON_CSS + "\n" + FUSION_MOTION_CSS}</style>
       {skinOn ? <style>{FUSION_CSS + "\n" + SWATCH_CSS}</style> : null}
@@ -379,7 +412,25 @@ export function FusionView({
           />
         ) : null}
       </SectionBoundary>
-      <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-6 lg:pr-20 min-[1360px]:pr-5">
+      <ShellNavigation
+        t={t}
+        homeStyle={design.navStyle === "home"}
+        goTab={goTab}
+        showScope={showScope}
+        goMarkets={goMarkets}
+        onHome={onHome}
+        chainReady={chainReady}
+        tab={tab}
+        hasDetail={hasDetail}
+        walletView={walletView}
+        connect={connect}
+        connecting={connecting}
+        moreOpen={moreOpen}
+        setMoreOpen={setMoreOpen}
+        shortcutsOn={shortcuts.enabled}
+        onShortcutHelp={() => shortcuts.setHelpOpen(true)}
+      />
+      <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-10 lg:pl-20 min-[1360px]:pl-5">
         {snap?.live?.warnings.length ? (
           <div className="text-xs text-neutral-400">
             {snap.live.warnings.map((warning) => (
@@ -397,7 +448,7 @@ export function FusionView({
         ) : null}
         {discoverCtx && tab === "discover" && !(hasDetail && design.navStyle !== "sheet") ? (
           <div className="space-y-4 lg:space-y-6">
-            <div className={cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]")}>
+            <div className={cx(R_PANEL, "border border-white/[0.08] bg-panel")}>
               <SectionBoundary t={t} section="hero" inset>
                 <Hero
                   ui={ui}
@@ -442,21 +493,14 @@ export function FusionView({
           </SectionBoundary>
         )}
       </div>
-      <ShellNavigation
-        t={t}
-        homeStyle={design.navStyle === "home"}
-        goTab={goTab}
-        goMarkets={goMarkets}
-        onHome={onHome}
-        chainReady={chainReady}
-        tab={tab}
-        hasDetail={hasDetail}
-        walletView={walletView}
-        connect={connect}
-        connecting={connecting}
-        moreOpen={moreOpen}
-        setMoreOpen={setMoreOpen}
-      />
+      {shortcuts.helpOpen ? (
+        <ShortcutHelp
+          t={t}
+          enabled={shortcuts.enabled}
+          onEnabled={shortcuts.setEnabled}
+          onClose={() => shortcuts.setHelpOpen(false)}
+        />
+      ) : null}
       {ctx && hasDetail && design.navStyle === "sheet" ? (
         <div className="fixed inset-0 z-[55] flex justify-end bg-black/60" onClick={closeDetail}>
           <div
@@ -464,7 +508,7 @@ export function FusionView({
             aria-modal="true"
             aria-label={detailSymbol}
             onClick={(event: { stopPropagation: () => void }) => event.stopPropagation()}
-            className="h-full w-full max-w-[920px] overflow-y-auto border-l-2 border-white/80 bg-[#050606] p-3 sm:p-5"
+            className="h-full w-full max-w-[920px] overflow-y-auto border-l-2 border-white/80 bg-page p-3 sm:p-5"
             style={{
               animation: "h-sheet-in .28s cubic-bezier(.2,.8,.2,1) both",
             }}
@@ -472,10 +516,8 @@ export function FusionView({
             <style>
               {"@keyframes h-sheet-in{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}"}
             </style>
-            <div className="sticky top-0 z-10 -mx-3 mb-3 flex items-center justify-between border-b border-white/10 bg-[#050606] px-3 py-2 sm:-mx-5 sm:px-5">
-              <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#9BA19A]">
-                {detailSymbol}
-              </span>
+            <div className="sticky top-0 z-10 -mx-3 mb-3 flex items-center justify-between border-b border-white/10 bg-page px-3 py-2 sm:-mx-5 sm:px-5">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-muted">{detailSymbol}</span>
               <button
                 type="button"
                 autoFocus

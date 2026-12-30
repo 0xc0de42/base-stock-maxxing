@@ -124,7 +124,6 @@ try {
   await picker.locator("tbody tr").last().scrollIntoViewIfNeeded();
   await expect.poll(() => picker.locator("tbody tr").count()).toBeGreaterThan(firstPageCount);
   await picker.getByRole("row").filter({ hasText: "CATALOG" }).click();
-  await page.getByRole("button", { name: "Spread 100%" }).click();
   const drafts = () =>
     page.evaluate(
       () =>

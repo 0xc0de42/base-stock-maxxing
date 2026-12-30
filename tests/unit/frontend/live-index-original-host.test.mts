@@ -1,5 +1,6 @@
 import type { TokenMeta } from "../../../frontend/src/fusion/live/types.ts";
 import type { IndexMarket } from "../../../frontend/src/fusion/index/types.ts";
+import messages from "../../../frontend/src/fusion/i18n.json" with { type: "json" };
 import type { OriginalIndexDetailProps } from "../../../frontend/src/fusion/index/OriginalIndexDetail.tsx";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -94,11 +95,13 @@ test("unpriced and closed portfolios never synthesize a NAV or executable pool p
 test("index detail renders the verified block's totals, retaining quantities without prices and isolating wallet shares", () => {
   const { createElement } = frontendRequire("react");
   const { renderToStaticMarkup } = frontendRequire("react-dom/server");
+  const copy: Record<string, string> = messages.en;
   const unavailable = async (): Promise<never> => { throw new Error("Read-only render"); };
   function render(source: IndexMarket, account: OriginalIndexDetailProps["account"] = market.creator, executionVersion: 2 | 5 = 2,
     options: Partial<OriginalIndexDetailProps> = {}): string {
     const live = indexLiveMarket(source, 100);
     const props: OriginalIndexDetailProps = {
+      t: (key) => copy[key] ?? key,
       client: testDouble({ manifest: { executionVersion } }), account, market: live, wrongNetwork: false,
       snapshot: {
         chainId: 31337, factory: "0x5555555555555555555555555555555555555555", venue: "clanker",

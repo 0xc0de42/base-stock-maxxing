@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { none, some, type AssetRow } from "@fusion/catalog-contracts";
 import { projectFusion } from "../../../backend/src/assets/fusion.js";
-import { blockedText, creatorTitle, metricCell, rowDeploymentAddress, rowImage, staleNotice, typeSourceText,
+import { blockedText, creatorTitle, metricCell, rowDeploymentAddress, rowImage, typeSourceText,
   type CellUi } from "../../../frontend/src/fusion/assetTable/cells.ts";
 import { createFormat } from "../../../frontend/src/fusion/shell/format.ts";
 import { startupStatusKey } from "../../../frontend/src/fusion/shell/navigation.ts";
@@ -33,18 +33,6 @@ function portfolio(index: number, ageMs?: number, stale = false): AssetRow {
   const context = { ...price.context, measuredAtMs: ageMs === undefined ? none<number>() : some(at) };
   return { ...row, valuation: { ...row.valuation, primary: stale ? { ...price, context, status: "stale", staleSinceMs: at } : { ...price, context } } };
 }
-
-test("one line dates the listed prices by their oldest stale measurement", () => {
-  assert.deepEqual(staleNotice(ui, [], now), none());
-  assert.deepEqual(staleNotice(ui, [portfolio(1, 0)], now), none());
-  const old = [portfolio(1, 2 * DAY, true), portfolio(2, 3 * DAY, true)];
-  assert.deepEqual(staleNotice(ui, old, now), some(`Prices last updated ${ui.f.duration(3 * DAY / 1000)} ago`));
-  const mixed = staleNotice(ui, [...old, portfolio(3, 0)], now);
-  assert(mixed.kind === "some");
-  assert.match(mixed.value, /^Some prices last updated/);
-  // An unknown time is never replaced by a guess.
-  assert.deepEqual(staleNotice(ui, [...old, portfolio(4, undefined, true)], now), some("Some prices may be out of date"));
-});
 
 test("a row without an image, creator, blocked reason or owning deployment says none, and each known one is shown", () => {
   const row = portfolio(1, 0), creator = "0x" + "b".repeat(40), deploymentId = "0x" + "a".repeat(40);

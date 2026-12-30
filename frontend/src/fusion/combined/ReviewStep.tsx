@@ -17,7 +17,7 @@ function Rows({ rows }: { rows: Array<[string, ReactNode]> }) {
     <dl className="divide-y divide-white/[0.06] text-sm">
       {rows.map(([label, value]) => (
         <div key={label} className="flex justify-between gap-4 py-2">
-          <dt className="text-[#9BA19A]">{label}</dt>
+          <dt className="text-muted">{label}</dt>
           <dd className="max-w-[65%] break-words text-right font-mono">{value}</dd>
         </div>
       ))}
@@ -66,19 +66,19 @@ function PreparedRows({
     <>
       <Rows rows={rows} />
       <div>
-        <p className="text-xs text-[#9BA19A]">{ui.t("combined.review.purchases")}</p>
+        <p className="text-xs text-muted">{ui.t("combined.review.purchases")}</p>
         <ul className="mt-1 divide-y divide-white/[0.06] text-sm">
           {prepared.assets.map((asset) => (
             <li key={asset.token.address} className="flex flex-wrap justify-between gap-x-3 py-2">
               <span>
                 {asset.token.symbol}
                 {asset.role === "stock" ? null : (
-                  <span className="ml-2 text-xs text-[#7C827C]">
+                  <span className="ml-2 text-xs text-dim">
                     · {ui.t(asset.role === "community" ? "combined.review.community" : "combined.composition.quote")}
                   </span>
                 )}
               </span>
-              <span className="text-right font-mono text-xs text-[#9BA19A]">
+              <span className="text-right font-mono text-xs text-muted">
                 {tokenText(asset.estimated)}
                 <span className="block">
                   {ui.t("combined.review.min", {
@@ -90,11 +90,11 @@ function PreparedRows({
           ))}
         </ul>
       </div>
-      <p className="text-xs text-[#7C827C]">
+      <p className="text-xs text-dim">
         {ui.t("combined.review.expires", { time: new Date(prepared.expiresAtMs).toLocaleTimeString() })}
       </p>
       {prepared.diagnostics.kind === "some" ? (
-        <details className="text-xs text-[#9BA19A]">
+        <details className="text-xs text-muted">
           <summary className="cursor-pointer">{ui.t("combined.review.diagnostics")}</summary>
           <dl className="mt-2 space-y-1">
             {prepared.diagnostics.value.map((item) => (
@@ -155,16 +155,16 @@ export function ReviewStep({
           {preview ? (
             <img src={preview} alt="" className="h-full w-full object-cover" />
           ) : (
-            <ImagePlus aria-hidden="true" className="h-5 w-5 text-[#9BA19A]" />
+            <ImagePlus aria-hidden="true" className="h-5 w-5 text-muted" />
           )}
         </span>
         <div className="min-w-0">
-          <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]">
+          <p className="font-mono text-micro font-bold uppercase tracking-wider text-muted">
             {ui.t("combined.review.summary")}
           </p>
           <p className="truncate text-xl font-black">
             {draft.name || "—"}{" "}
-            <span className="font-mono text-sm text-[#9BA19A]">
+            <span className="font-mono text-sm text-muted">
               {symbols.community} · {symbols.portfolio}
             </span>
           </p>
@@ -172,7 +172,7 @@ export function ReviewStep({
       </div>
       <Rows rows={inputs} />
       {prepared.kind === "some" ? <PreparedRows ui={ui} prepared={prepared.value} symbols={symbols} /> : null}
-      <div className="space-y-1 text-xs leading-5 text-[#7C827C]">
+      <div className="space-y-1 text-xs leading-5 text-dim">
         <p>{ui.t("combined.review.weights")}</p>
         <p>
           {ui.t("combined.review.closure")}
@@ -181,7 +181,7 @@ export function ReviewStep({
         <p>{ui.t("combined.review.noGuarantee")}</p>
       </div>
       <details open={draft.slippage.kind === "custom"} className="text-sm">
-        <summary className="cursor-pointer text-xs text-[#9BA19A]">{ui.t("combined.review.advanced")}</summary>
+        <summary className="cursor-pointer text-xs text-muted">{ui.t("combined.review.advanced")}</summary>
         <div className="mt-2 max-w-xs">
           <Field
             id="combined-slippage"
@@ -192,7 +192,7 @@ export function ReviewStep({
             onChange={(text) => patch({ slippage: { kind: "custom", text } })}
           />
           {derived.slippageBps.kind === "error" && !issuesFor(issues, "slippage").length ? (
-            <p className="mt-1 text-xs text-[#FF9AA6]">{derived.slippageBps.error}</p>
+            <p className="mt-1 text-xs text-danger">{derived.slippageBps.error}</p>
           ) : null}
           <IssueText issues={issuesFor(issues, "slippage")} />
         </div>
@@ -209,7 +209,7 @@ function ReviewNotice({ ui, flow, portfolio }: { ui: Ui; flow: ReviewFlow; portf
     case "blocked":
       return <Alert tone="warning">{ui.t("combined.review.blocked", { reason: flow.reason })}</Alert>;
     case "ready":
-      return <p className="text-sm text-[#9BA19A]">{ui.t("combined.review.prepareHint")}</p>;
+      return <p className="text-sm text-muted">{ui.t("combined.review.prepareHint")}</p>;
     case "prepared":
       return flow.approval === "required" ? (
         <Alert tone="info">{ui.t("combined.review.approval")}</Alert>
@@ -230,7 +230,7 @@ function ReviewNotice({ ui, flow, portfolio }: { ui: Ui; flow: ReviewFlow; portf
     case "confirming":
     case "verifying":
       return (
-        <p role="status" className="break-all text-sm text-[#9BA19A]">
+        <p role="status" className="break-all text-sm text-muted">
           {flow.hash}
         </p>
       );

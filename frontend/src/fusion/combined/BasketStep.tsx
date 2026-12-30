@@ -85,12 +85,10 @@ const labelAsset = (label: StockLabel): AssetInfo => ({
 
 function EligibilityText({ ui, result }: { ui: Ui; result: StockEligibility | undefined }) {
   if (!result || result.status === "checking")
-    return <span className="text-[#9BA19A]">{ui.t("combined.eligibility.checking")}</span>;
+    return <span className="text-muted">{ui.t("combined.eligibility.checking")}</span>;
   if (result.status === "supported")
-    return <span className="text-[#9BA19A]">{ui.t("combined.eligibility.supported")}</span>;
-  return (
-    <span className="text-[#F0B90B]">{result.retryable ? ui.t("combined.eligibility.retry") : result.reason}</span>
-  );
+    return <span className="text-muted">{ui.t("combined.eligibility.supported")}</span>;
+  return <span className="text-warning">{result.retryable ? ui.t("combined.eligibility.retry") : result.reason}</span>;
 }
 
 function QuoteControl({
@@ -107,17 +105,15 @@ function QuoteControl({
   onChoose: (address: Address) => void;
 }) {
   const note = (key: string, tone: "muted" | "warn" = "muted", params?: Record<string, string>) => (
-    <p className={cx("mt-1 text-xs leading-5", tone === "warn" ? "text-[#F0B90B]" : "text-[#7C827C]")}>
-      {ui.t(key, params)}
-    </p>
+    <p className={cx("mt-1 text-xs leading-5", tone === "warn" ? "text-warning" : "text-dim")}>{ui.t(key, params)}</p>
   );
   return (
     <div id="launch-quote">
-      <p className="text-xs text-[#9BA19A]">{ui.t("combined.quote.label")}</p>
+      <p className="text-xs text-muted">{ui.t("combined.quote.label")}</p>
       {view.kind === "empty" ? (
         note("combined.quote.empty")
       ) : view.kind === "checking" ? (
-        <p role="status" className="mt-1 text-xs text-[#9BA19A]">
+        <p role="status" className="mt-1 text-xs text-muted">
           {ui.t("combined.quote.checking")}
         </p>
       ) : view.kind === "none" ? (
@@ -220,7 +216,7 @@ export function BasketStep({
   return (
     <>
       <div id="launch-assets">
-        <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("combined.basket.note", { max })}</p>
+        <p className="mb-3 text-xs text-muted">{ui.t("combined.basket.note", { max })}</p>
         <AssetPicker
           ui={ui}
           data={picker.data}
@@ -254,10 +250,9 @@ export function BasketStep({
       </div>
       <div id="launch-weights" className="mt-5 border-t border-white/[0.08] pt-4">
         <h3 className="text-base font-bold leading-snug">{ui.t("combined.composition")}</h3>
-        <p className="mt-1 text-xs leading-5 text-[#9BA19A]">{ui.t("combined.composition.hint")}</p>
+        <p className="mt-1 text-xs leading-5 text-muted">{ui.t("combined.composition.hint")}</p>
         <FillSplit
           ui={ui}
-          mustFill
           pinned={{
             id: "community",
             label: community,
@@ -276,7 +271,7 @@ export function BasketStep({
                 <span className="block">
                   <span>{symbol}</span>
                   <span className="block text-xs font-normal">
-                    {isQuote ? <span className="text-[#D4D4D4]">{ui.t("combined.composition.quote")} · </span> : null}
+                    {isQuote ? <span className="text-soft">{ui.t("combined.composition.quote")} · </span> : null}
                     <EligibilityText ui={ui} result={eligibility[low(stock.address)]} />
                   </span>
                 </span>
@@ -322,7 +317,7 @@ export function BasketStep({
             onChange={(text) => patch({ funding: { kind: "custom", text } })}
           />
           {derived.funding.kind === "error" && !issuesFor(issues, "funding").length ? (
-            <p className="mt-1 text-xs text-[#FF9AA6]">{derived.funding.error}</p>
+            <p className="mt-1 text-xs text-danger">{derived.funding.error}</p>
           ) : null}
           <IssueText issues={issuesFor(issues, "funding")} />
         </div>

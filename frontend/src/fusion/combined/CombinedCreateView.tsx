@@ -6,7 +6,7 @@ import { logger } from "../../config/logger";
 import type { AssetDeploymentScope } from "../assets/views";
 import { assetDeployment } from "../assetTable/deployment";
 import { type Address, type AssetInfo, low } from "../core";
-import { LAUNCH_STEP_CSS, LaunchFooter, LaunchStepBar, MEGA_BUTTON, stepAnimation } from "../create/LaunchFrame";
+import { LAUNCH_STEP_CSS, LaunchFooter, LaunchStepBar, MEGA_BUTTON, stepDirection } from "../create/LaunchFrame";
 import { Section } from "../create/Section";
 import { pickerMetadata } from "../create/picker";
 import type { Ctx } from "../shell/context";
@@ -125,6 +125,7 @@ function CombinedFlow({
     if (ready?.review.step !== "verified") return;
     const { launch } = ready.review;
     removeSaved(draftKey);
+    ctx.onLaunched(launch.portfolio);
     ctx.open(launch.portfolio, { chainId: launch.chainId, address: launch.portfolio });
     void ctx.refresh().catch((error) => logger.warn("launch.refresh.deferred", { error }));
   };
@@ -220,7 +221,7 @@ function CombinedFlow({
   const policy = ready ? some(ready.policy) : none();
   const issues = ready ? shownIssues(ready.issues, touched) : [];
   return (
-    <div ref={formRef} className={cx(R_PANEL, "min-w-0 overflow-hidden border border-white/[0.08] bg-[#0A0C0B]")}>
+    <div ref={formRef} className={cx(R_PANEL, "min-w-0 overflow-hidden border border-white/[0.08] bg-panel")}>
       <style>{LAUNCH_STEP_CSS}</style>
       <Section first>
         <div className="flex items-center gap-2.5">
@@ -236,13 +237,14 @@ function CombinedFlow({
           flagged={(n) => issues.some((issue) => issueStep(issue) === n)}
         />
       </Section>
-      <div key={`step-${stage}`} data-fusion-step="" style={stepAnimation(dir)}>
+      <div key={`step-${stage}`} data-fusion-step={stepDirection(dir)}>
+        <h3 className="sr-only">{steps[stage]}</h3>
         {stage === 0 ? (
           <Section className="space-y-5">
             {model.status === "unavailable" ? (
               <StateNotice tone="warning" title={ui.t("combined.unavailable.title")} body={model.reason} />
             ) : model.status === "loading" ? (
-              <p role="status" className="text-sm text-[#9BA19A]">
+              <p role="status" className="text-sm text-muted">
                 {ui.t("combined.loading")}
               </p>
             ) : null}
@@ -261,7 +263,7 @@ function CombinedFlow({
             {model.status === "unavailable" ? (
               <StateNotice tone="warning" title={ui.t("combined.unavailable.title")} body={model.reason} />
             ) : (
-              <p role="status" className="text-sm text-[#9BA19A]">
+              <p role="status" className="text-sm text-muted">
                 {ui.t("combined.loading")}
               </p>
             )}

@@ -125,7 +125,7 @@ export async function reviewLaunch(page: Page, directory: string, identity: Pick
     await expect(pick).toHaveAttribute("aria-selected", "true");
   }
   stage(kind + "-routes");
-  await page.locator("#launch-weights").getByRole("button", { name: "Spread 100%", exact: true }).click();
+  await expect(page.locator("#launch-weights")).toContainText("All assigned");
   await expect(page.getByLabel("Selected asset funding routes").getByRole("listitem")
     .filter({ hasText: ": Ready" })).toHaveCount(assets.length);
   await capture(page, directory, kind + "-L2");

@@ -99,7 +99,7 @@ export function AssetPickerTable({
       ) : null}
       {/* Phones stack the figures under the asset; from `sm` up every column has room. */}
       <table className="w-full text-left text-xs sm:min-w-[720px]">
-        <thead ref={headRef} className="sticky top-0 z-10 bg-[#0A0C0B] text-[#9BA19A]">
+        <thead ref={headRef} className="sticky top-0 z-10 bg-panel text-muted">
           <tr>
             <th scope="col" className="whitespace-nowrap px-3 py-3 font-medium">
               #
@@ -152,7 +152,7 @@ export function AssetPickerTable({
                   picked && "bg-lime-300/[0.08] shadow-[inset_3px_0_0_#bef264]",
                 )}
               >
-                <td className={cx("px-3 py-3 font-mono", picked ? "font-bold text-lime-300" : "text-[#9BA19A]")}>
+                <td className={cx("px-3 py-3 font-mono", picked ? "font-bold text-lime-300" : "text-muted")}>
                   {firstRank + geometry.start + offset}
                 </td>
                 {item.kind === "row" ? (
@@ -166,7 +166,7 @@ export function AssetPickerTable({
           {spacer(geometry.padBottom)}
         </tbody>
       </table>
-      {!rows.length && !loading && <p className="p-4 text-sm text-[#9BA19A]">{emptyLabel}</p>}
+      {!rows.length && !loading && <p className="p-4 text-sm text-muted">{emptyLabel}</p>}
       {loading && (
         <div role="status" className="divide-y divide-white/10">
           <span className="sr-only">{ui.t("table.status.loadingAssets")}</span>
@@ -221,20 +221,20 @@ function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
               <span className="font-bold text-white">{row.metadata.symbol}</span>
-              <span className="max-w-40 truncate text-[#9BA19A]" title={row.metadata.name}>
+              <span className="max-w-40 truncate text-muted" title={row.metadata.name}>
                 {row.metadata.name}
               </span>
             </div>
-            <div className="text-[10px] text-[#7C827C]">
+            <div className="text-micro text-dim">
               {type} · <span title={row.identity.address}>{shortAddress(row.identity.address)}</span>
             </div>
-            {blockedReason.kind === "some" && <div className="text-[10px] text-[#F0B90B]">{blockedReason.value}</div>}
+            {blockedReason.kind === "some" && <div className="text-micro text-warning">{blockedReason.value}</div>}
           </div>
         </div>
         <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 sm:hidden">
           {METRIC_COLUMNS.map((column) => (
             <div key={column} className="flex items-baseline gap-1.5">
-              <dt className="text-[10px] text-[#7C827C]">{ui.t(columnLabelKey(column))}</dt>
+              <dt className="text-micro text-dim">{ui.t(columnLabelKey(column))}</dt>
               <dd>
                 <MetricValue ui={ui} cell={metricCell(ui, row, column)} layout="inline" />
               </dd>
@@ -259,16 +259,16 @@ function RetainedCells({ ui, asset }: { ui: Ui; asset: AssetInfo }) {
         <div className="flex items-baseline gap-2">
           <span className="font-bold text-white">{asset.symbol}</span>
           {asset.name && (
-            <span className="max-w-40 truncate text-[#9BA19A]" title={asset.name}>
+            <span className="max-w-40 truncate text-muted" title={asset.name}>
               {asset.name}
             </span>
           )}
         </div>
-        <div className="text-[10px] text-[#7C827C]">
+        <div className="text-micro text-dim">
           {ui.t("table.picker.retainedType")} · <span title={asset.address}>{shortAddress(asset.address)}</span>
         </div>
       </td>
-      <td colSpan={METRIC_COLUMNS.length} className="px-3 py-3 text-[#9BA19A]">
+      <td colSpan={METRIC_COLUMNS.length} className="px-3 py-3 text-muted">
         {ui.t("table.picker.retainedMetrics")}
       </td>
     </>

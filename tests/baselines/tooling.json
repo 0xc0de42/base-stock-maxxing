@@ -3,6 +3,7 @@
   "files": [
     "bootstrap.test",
     "chain-state.test",
+    "check-live.test",
     "ci-fork.test",
     "fork-lifecycle.test",
     "fork-stocks.test",
@@ -61,6 +62,34 @@
     {
       "file": "chain-state.test",
       "name": "only recorded call traces are dropped, wherever the reads split the file",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "check-live.test",
+      "name": "a build for another mode, or one with test material, fails",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "check-live.test",
+      "name": "a deployment or a node on a test chain fails",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "check-live.test",
+      "name": "a mainnet deployment with its own fee recipient passes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "check-live.test",
+      "name": "local contracts, missing code and publicly known accounts fail",
       "nesting": 0,
       "skip": false,
       "todo": false

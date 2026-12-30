@@ -240,7 +240,7 @@ const reader = {
   await renderActivity(account);
   const actions = document.querySelectorAll("button");
   check(actions.length === 1 && actions[0].textContent === "Open market"
-    && actions[0].parentElement.textContent.includes(id("created")), "only the recovered launch may be opened");
+    && actions[0].parentElement.querySelector('[title="' + id("created") + '"]'), "only the recovered launch may be opened");
   check(!opened.length, "Activity opened the launch automatically");
   actions[0].click();
   check(opened.length === 1 && opened[0].token === share && opened[0].address === share

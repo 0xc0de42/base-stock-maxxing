@@ -13,6 +13,7 @@ import { PendingLaunch } from "../live/stepFailure";
 import { startTransactionAction } from "../live/transactionAction";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
 import type { WalletAnswer, WalletSession } from "../live/walletFailure";
+import type { Ui } from "../shell/context";
 import { startWalletAction } from "../shell/walletAction";
 import { Amount } from "../ui/Amount";
 import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
@@ -23,8 +24,6 @@ import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 import { resolveIndexIdentity } from "./identity";
 import { LaunchReviewSummary } from "./LaunchReviewSummary";
 import { NestedVaultFeeNote, VaultFeeBreakdown } from "./VaultFeeBreakdown";
-import messages from "../i18n.json";
-
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
 
 /** The step the wizard's last button runs. */
@@ -35,6 +34,8 @@ export interface LaunchAction {
   statusOnly: boolean;
 }
 interface Props {
+  ui: Ui;
+  onEditBasket(): void;
   client: IndexClient;
   form: CreateForm;
   total: string;
@@ -60,6 +61,8 @@ export function OriginalIndexLaunchReview(props: Props) {
   return <Review key={key} {...props} />;
 }
 function Review({
+  ui,
+  onEditBasket,
   client,
   form,
   total,
@@ -73,6 +76,7 @@ function Review({
   localWalletRpc,
   assetSymbols,
 }: Props) {
+  const { t } = ui;
   const [quote, setQuote] = useState<IndexQuote>(),
     [error, setError] = useState("");
   const [forkError, setForkError] = useState<WalletForkError>();
@@ -228,93 +232,93 @@ function Review({
   }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
-  const mixText = form.feeMix
-    ?.filter((entry) => entry.bps > 0)
-    .map((entry) => `${bpsText(entry.bps)}% ${messages.en[`vaultFee.mech.${entry.id}.name`]}`)
-    .join(" · ");
   const feeRows: Array<[string, string]> =
     fees?.kind !== "ok"
       ? []
       : [
-          ["Buy fee", `${fees.value.depositPercent}%`],
-          ["Sell fee", `${fees.value.withdrawalPercent}%`],
-          ...(mixText ? [["Net fee mix", mixText] as [string, string]] : []),
+          [t("fees.buyFee"), `${fees.value.depositPercent}%`],
+          [t("fees.sellFee"), `${fees.value.withdrawalPercent}%`],
           [
-            "Recorded by the vault",
-            `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`,
+            t("review.split"),
+            t("review.splitValue", {
+              acc: fees.value.accumulationPercent,
+              creator: bpsText(10_000 - pctToBps(fees.value.accumulationPercent)),
+            }),
           ],
         ];
-  // The version 5 summary shows identity and spend above the composition, and fee terms are grouped below.
+  // The fee vault summary shows identity and spend beside the terms.
   const identityRows: Array<[string, string]> = feeVault
     ? []
     : [
         ["Name", form.name],
         ["Symbol", form.symbol.toUpperCase()],
         ["Maximum USDC spend", `${total} USDC`],
+        ["Initial ownership", "100% to your wallet"],
       ];
-  const rows: Array<[string, ReactNode]> = [
-    ...identityRows,
-    ["Initial ownership", "100% to your wallet"],
-    ["Slippage", `${input.slippagePercent}%`],
-    ["Network gas", "Additional ETH · shown by your wallet"],
-  ];
+  const rows: Array<[string, ReactNode]> = [...identityRows];
   if (quote && !feeVault) rows.push(["Estimated basket purchase", money(quote.estimatedUsdc)]);
   if (quote)
     rows.push([
-      "Estimated shares to your wallet",
-      <Amount raw={quote.shares} token={{ symbol: form.symbol.toUpperCase(), decimals: 18 }} />,
+      t("review.shares"),
+      <Amount key="shares" raw={quote.shares} token={{ symbol: form.symbol.toUpperCase(), decimals: 18 }} />,
     ]);
+  rows.push([t("review.slippage"), `${input.slippagePercent}%`], [t("review.gas"), t("review.gasNote")]);
   const detail = ([label, value]: [string, ReactNode]) => (
     <div key={label} className="flex justify-between gap-4 py-2">
-      <dt className="text-[#9BA19A]">{label}</dt>
+      <dt className="text-muted">{label}</dt>
       <dd className="max-w-[65%] break-words text-right font-mono">{value}</dd>
     </div>
   );
   return (
-    <div className="space-y-3">
-      {feeVault && (
-        <LaunchReviewSummary
-          name={form.name}
-          symbol={form.symbol}
-          image={form.imagePreview}
-          total={input.budgetUsdc}
-          picks={form.picks}
-          symbols={assetSymbols}
-          rows={quote?.rows ?? []}
-        />
-      )}
-      <dl className="divide-y divide-white/[0.06] text-sm">{rows.map(detail)}</dl>
-      {feeRows.length > 0 && (
-        <dl
-          aria-label="Vault fee terms"
-          className="divide-y divide-white/[0.06] border border-white/15 px-3 py-1 text-sm"
-        >
-          {feeRows.map(detail)}
-        </dl>
-      )}
-
-      {reviewedFees && <VaultFeeBreakdown kind="create" fees={reviewedFees} />}
-      {quote && <NestedVaultFeeNote quote={quote} />}
-      {feesMissing && <Alert tone="warning">{messages.en["vaultFee.launchMismatch"]}</Alert>}
+    <div className="space-y-4">
+      <div className={feeVault ? "grid items-start gap-x-10 gap-y-4 lg:grid-cols-2" : "space-y-3"}>
+        {feeVault && (
+          <LaunchReviewSummary
+            ui={ui}
+            onEditBasket={onEditBasket}
+            name={form.name}
+            symbol={form.symbol}
+            image={form.imagePreview}
+            total={input.budgetUsdc}
+            picks={form.picks}
+            symbols={assetSymbols}
+            rows={quote?.rows ?? []}
+          />
+        )}
+        <div className="min-w-0 space-y-3">
+          <dl className="divide-y divide-white/[0.06] text-sm">{rows.map(detail)}</dl>
+          {feeRows.length > 0 && (
+            <dl
+              aria-label={t("review.terms")}
+              className="divide-y divide-white/[0.06] border border-white/15 px-3 py-1 text-sm"
+            >
+              {feeRows.map(detail)}
+            </dl>
+          )}
+          {reviewedFees && <VaultFeeBreakdown t={t} kind="create" fees={reviewedFees} />}
+          {quote && <NestedVaultFeeNote t={t} quote={quote} />}
+          {feesMissing && <Alert tone="warning">{t("vaultFee.launchMismatch")}</Alert>}
+        </div>
+      </div>
       {quote && !feeVault && (
         <ul className="divide-y divide-white/[0.06] text-sm">
           {quote.rows.map((row) => (
             <li key={row.token.address} className="flex justify-between gap-3 py-2">
               <span>{row.token.symbol}</span>
-              <span className="break-all text-right font-mono text-xs text-[#9BA19A]">
+              <span className="break-all text-right font-mono text-xs text-muted">
                 <Amount raw={row.amount} token={row.token} />
               </span>
             </li>
           ))}
         </ul>
       )}
-      <p className="text-xs leading-5 text-[#7C827C]">
+      <p className="text-xs leading-5 text-dim">
         {feeVault
-          ? "The buy fee comes out of your USDC. The rest buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. The vault charges the buy and sell fees on later USDC trades. Share transfers have no vault fee."
+          ? t("review.note")
           : "Your deposit buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. Later deposits mint proportional shares; redemptions burn them."}
       </p>
       {progress && (
-        <p role="status" className="break-all text-sm text-[#9BA19A]">
+        <p role="status" className="break-all text-sm text-muted">
           {progress}
         </p>
       )}
@@ -322,7 +326,7 @@ function Review({
       {error && <Alert tone="danger">{error}</Alert>}
       {/* Chain internals help testers on a fork. On Base itself the message above is enough. */}
       {forkError && client.manifest.chainId !== BASE_CHAIN_ID && (
-        <details className="break-all text-xs text-[#9BA19A]">
+        <details className="break-all text-xs text-muted">
           <summary>Connection details</summary>
           <p>
             Chain {client.manifest.chainId}, block {forkError.blockNumber}
@@ -341,14 +345,14 @@ function Review({
         </button>
       )}
       {forkError && client.manifest.chainId === ANVIL_CHAIN_ID && (
-        <p className="text-xs text-[#9BA19A]">
+        <p className="text-xs text-muted">
           If your wallet already has chain 31337, edit its RPC URL to match the app’s local network
           {localWalletRpc ? ` (${localWalletRpc})` : ""}. Then refresh the launch quote.
         </p>
       )}
       {!busy && !pending && account && !wrongNetwork && (
-        <button type="button" onClick={() => setRetry((n) => n + 1)} className="text-xs text-[#9BA19A] underline">
-          Refresh launch quote
+        <button type="button" onClick={() => setRetry((n) => n + 1)} className="text-xs text-muted underline">
+          {t("review.refresh")}
         </button>
       )}
     </div>

@@ -38,7 +38,7 @@ export function AssetListEdge({
       aria-label={ui.t("table.list.label")}
       className={cx("flex flex-wrap items-center justify-between gap-2", className)}
     >
-      <p className="font-mono text-xs text-[#7C827C]">
+      <p className="font-mono text-xs text-dim">
         {ui.t("table.pager.rows", { from: ui.f.int(from), to: ui.f.int(to) })} · {extent}
       </p>
       {state.status === "retained-error" ? (
@@ -47,7 +47,7 @@ export function AssetListEdge({
           {ui.t("table.retry")}
         </button>
       ) : state.status === "navigating" ? (
-        <p role="status" className="font-mono text-xs text-[#9BA19A]">
+        <p role="status" className="font-mono text-xs text-muted">
           {ui.t("table.list.loadingMore")}
         </p>
       ) : null}

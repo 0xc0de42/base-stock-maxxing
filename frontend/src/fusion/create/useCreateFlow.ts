@@ -22,7 +22,7 @@ import { isFeeVault, VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } f
 import type { LaunchEvidence } from "../live/launchReceipt";
 import type { Ctx } from "../shell/context";
 import { removeSaved } from "../shell/storage";
-import { bpsText } from "./bps";
+import { bpsText, evenBps } from "./bps";
 import { LAUNCH_DRAFT, type LaunchDraft, persistLaunchDraft, readLaunchDraft } from "./launchDraft";
 import { readImagePreview } from "./launchImage";
 import { openVerifiedLaunch } from "./openVerifiedLaunch";
@@ -159,9 +159,14 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
       else if (snap.assets[low(asset)]) next[low(asset)] = pickerMetadata(snap.assets[low(asset)]);
       return next;
     });
-    set({
-      picks: has ? form.picks.filter((item) => !same(item.asset, asset)) : [...form.picks, { asset, weight: "0" }],
-    });
+    const picks = has ? form.picks.filter((item) => !same(item.asset, asset)) : [...form.picks, { asset, weight: "0" }];
+    // Until a weight is set by hand the basket stays an even split, so most launches need no weighting at all.
+    const untouched = locked.size === 0 && pickValues.every((v, i) => v === evenBps(pickValues, 10_000)[i]);
+    const split = evenBps(
+      picks.map(() => 0),
+      10_000,
+    );
+    set({ picks: untouched ? picks.map((item, i) => ({ ...item, weight: bpsText(split[i]) })) : picks });
     if (has)
       setLocked((prev) => {
         const next = new Set(prev);
@@ -197,6 +202,7 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   currentHost.current = ctx;
   const onConfirmed = (evidence: LaunchEvidence) => {
     if (!openVerifiedLaunch(currentHost.current, evidence)) return;
+    currentHost.current.onLaunched(evidence.share);
     setCreated(evidence.share);
     removeSaved(draftKey);
   };

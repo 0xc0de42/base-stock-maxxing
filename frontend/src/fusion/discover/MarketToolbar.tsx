@@ -24,7 +24,7 @@ export function ViewToggle({ ui, view, onChange }: { ui: Ui; view: ViewMode; onC
       onClick={() => onChange(id)}
       className={cx(
         "-my-px grid h-11 w-11 place-items-center lg:h-9 lg:w-9",
-        view === id ? ACCENT_TEXT : "text-[#9BA19A] hover:text-white",
+        view === id ? ACCENT_TEXT : "text-muted hover:text-white",
       )}
     >
       <Icon aria-hidden="true" className="h-4 w-4" />
@@ -66,11 +66,11 @@ export function QuickBuyMenu({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={onToggle}
-        className={cx(TOOL_BTN, "border-[var(--fusion-accent,#D0FF00)]")}
+        className={cx(TOOL_BTN, "border-accent max-sm:flex-1 max-sm:justify-center")}
       >
         <Zap aria-hidden="true" className={cx("h-3.5 w-3.5", ACCENT_TEXT)} />
-        {ui.t("qb.label")}
-        <span className={ACCENT_TEXT}>
+        <span className="max-sm:sr-only">{ui.t("qb.label")}</span>
+        <span className={cx("whitespace-nowrap", ACCENT_TEXT)}>
           {qb.amount} {QUOTE_SYMBOL}
         </span>
         <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
@@ -79,7 +79,7 @@ export function QuickBuyMenu({
         <div
           role="dialog"
           aria-label={ui.t("qb.label")}
-          className="absolute right-4 top-full z-30 mt-2 w-[300px] space-y-4 border-2 border-white/80 bg-[#0A0C0B] p-4 shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
+          className="absolute right-4 top-full z-30 mt-2 w-[300px] space-y-4 border-2 border-white/80 bg-panel p-4 shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
         >
           <FilterRow icon={Zap} label={ui.t("qb.amount")}>
             <ChipRow
@@ -89,7 +89,7 @@ export function QuickBuyMenu({
               onChange={(amount) => setQb({ ...qb, amount })}
             />
             <label className="mt-2 flex items-center gap-2">
-              <span className="text-xs text-[#9BA19A]">{ui.t("qb.custom")}</span>
+              <span className="text-xs text-muted">{ui.t("qb.custom")}</span>
               <Input
                 inputMode="decimal"
                 autoComplete="off"
@@ -111,7 +111,7 @@ export function QuickBuyMenu({
               format={(s) => `${s}%`}
             />
           </FilterRow>
-          <p className="text-xs leading-5 text-[#7C827C]">{ui.t("qb.note")}</p>
+          <p className="text-xs leading-5 text-dim">{ui.t("qb.note")}</p>
         </div>
       ) : null}
     </>

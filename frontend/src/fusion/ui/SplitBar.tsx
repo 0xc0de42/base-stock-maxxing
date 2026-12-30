@@ -17,9 +17,9 @@ export function SplitBar({ parts }: { parts: Array<{ bps: number; className: str
 }
 
 export const SPLIT_COLORS = {
-  dividends: "bg-[#F0B90B]",
-  lp: "bg-[#9C85FF]",
-  acc: "bg-[var(--fusion-accent,#D0FF00)]",
-  ret: "bg-[#2EBD85]",
-  creator: "bg-[#C9CEC8]",
+  dividends: "bg-warning",
+  lp: "bg-violet",
+  acc: "bg-accent",
+  ret: "bg-up",
+  creator: "bg-sand",
 };

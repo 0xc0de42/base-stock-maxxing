@@ -27,9 +27,11 @@ export function AssetDiscoverStats({
       ? ui.f.int(count.value)
       : count || data.state.status === "failed"
         ? missing(count ? "table.stats.totalUnknown" : "load.error")
-        : loading("h-7 w-10");
+        : loading("h-6 w-10 sm:h-[39px]");
   if (read.status === "loading")
-    return <VaultTotals ui={ui} total={loading("h-[30px] w-56 sm:h-12 sm:w-80")} markets={markets} shares="loading" />;
+    return (
+      <VaultTotals ui={ui} total={loading("h-[26px] w-56 sm:h-[40px] sm:w-80")} markets={markets} shares="loading" />
+    );
   const totals = read.status === "ready" ? read.totals : undefined;
   if (totals?.backing.kind !== "some")
     return <VaultTotals ui={ui} total={missing("discover.vaultTotalUnknown")} markets={markets} shares={[]} />;
@@ -62,7 +64,6 @@ export function AssetDiscoverStats({
           </span>
         )
       }
-      rest={totals.more > 0 ? Math.max(0, 1 - shares.reduce((part, market) => part + market.share, 0)) : 0}
       note={complete ? undefined : ui.t("discover.vaultTotalPartial")}
     />
   );

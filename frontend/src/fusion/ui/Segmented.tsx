@@ -11,7 +11,8 @@ export function Segmented<T extends string>({
   disabled,
 }: {
   value: T;
-  options: Array<{ id: T; label: string }>;
+  /** `trade` marks the option that the Buy shortcut selects. */
+  options: Array<{ id: T; label: string; trade?: "buy" }>;
   onChange: (next: T) => void;
   label: string;
   small?: boolean;
@@ -28,12 +29,13 @@ export function Segmented<T extends string>({
           key={option.id}
           type="button"
           disabled={disabled}
+          data-fusion-trade={option.trade}
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
           className={cx(
             "disabled:opacity-40 flex-1 rounded-[calc(var(--fusion-radius-sm,9px)-2px)] font-semibold transition-colors",
             small ? "min-h-[32px] px-2 text-xs" : "min-h-[38px] px-3 text-sm",
-            value === option.id ? ACCENT_FILL : "text-[#D4D4D4] hover:text-white",
+            value === option.id ? ACCENT_FILL : "text-soft hover:text-white",
           )}
         >
           {option.label}

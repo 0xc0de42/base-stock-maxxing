@@ -15,14 +15,14 @@ function ValuationText({ ui, value, className }: { ui: Ui; value: Valuation; cla
   if (value.kind === "unavailable")
     return (
       <span className={className} title={value.reason}>
-        —<span className="block text-xs font-normal text-[#7C827C]">{value.reason}</span>
+        —<span className="block text-xs font-normal text-dim">{value.reason}</span>
       </span>
     );
   return (
     <span className={className}>
       {ui.f.usd(value.usd)}
       {value.kind === "partial" ? (
-        <span className="block text-xs font-normal text-[#F0B90B]">
+        <span className="block text-xs font-normal text-warning">
           {ui.t("combined.detail.partial", { missing: value.missing.join(", ") })}
         </span>
       ) : null}
@@ -38,14 +38,14 @@ function HoldingRow({ ui, holding }: { ui: Ui; holding: CombinedHolding }) {
       <div className="min-w-0">
         {holding.token.symbol}
         {holding.role === "stock" ? null : (
-          <span className="ml-2 text-xs text-[#7C827C]">· {ui.t(`combined.detail.role.${holding.role}`)}</span>
+          <span className="ml-2 text-xs text-dim">· {ui.t(`combined.detail.role.${holding.role}`)}</span>
         )}
-        <p className="font-mono text-xs text-[#9BA19A]">{tokenText(holding.units)}</p>
+        <p className="font-mono text-xs text-muted">{tokenText(holding.units)}</p>
       </div>
       <span className="text-right font-mono">
         {holding.value.kind === "some" ? ui.f.usd(holding.value.value) : "—"}
         {holding.weightBps.kind === "some" ? (
-          <span className="block text-xs text-[#9BA19A]">{bpsText(holding.weightBps.value)}%</span>
+          <span className="block text-xs text-muted">{bpsText(holding.weightBps.value)}%</span>
         ) : null}
       </span>
     </li>
@@ -67,13 +67,13 @@ function MarketCard({ ui, detail }: { ui: Ui; detail: CombinedDetail }) {
       <h3 id="combined-market-title" className="font-bold">
         {ui.t("combined.detail.market", { community: community.symbol })}
       </h3>
-      <p className="mt-1 text-xs leading-5 text-[#9BA19A]">
+      <p className="mt-1 text-xs leading-5 text-muted">
         {ui.t("combined.detail.marketNote", { community: community.symbol, quote: quote.symbol })}
       </p>
       <dl className="mt-3 divide-y divide-white/[0.06] text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="flex justify-between gap-4 py-2">
-            <dt className="text-[#9BA19A]">{label}</dt>
+            <dt className="text-muted">{label}</dt>
             <dd className="font-mono">{value}</dd>
           </div>
         ))}
@@ -101,25 +101,25 @@ function RewardsCard({ ui, detail }: { ui: Ui; detail: CombinedDetail }) {
       <h3 id="combined-rewards-title" className="font-bold">
         {ui.t("combined.detail.rewards")}
       </h3>
-      <p className="mt-1 text-xs leading-5 text-[#9BA19A]">
+      <p className="mt-1 text-xs leading-5 text-muted">
         {ui.t("combined.detail.rewardsNote", { quote: detail.quote.symbol, portfolio: detail.portfolio.symbol })}
       </p>
       {rewards.kind === "some" ? (
         <>
           <dl className="mt-3 divide-y divide-white/[0.06] text-sm">
             <div className="flex justify-between gap-4 py-2">
-              <dt className="text-[#9BA19A]">{ui.t("combined.detail.rewardsPending")}</dt>
+              <dt className="text-muted">{ui.t("combined.detail.rewardsPending")}</dt>
               <dd className="font-mono">{amount(rewards.value.pending)}</dd>
             </div>
             <div className="flex justify-between gap-4 py-2">
-              <dt className="text-[#9BA19A]">{ui.t("combined.detail.rewardsCollected")}</dt>
+              <dt className="text-muted">{ui.t("combined.detail.rewardsCollected")}</dt>
               <dd className="font-mono">{amount(rewards.value.collected)}</dd>
             </div>
           </dl>
-          <p className="mt-2 text-xs text-[#7C827C]">{observed(ui, rewards.value.observedAtMs)}</p>
+          <p className="mt-2 text-xs text-dim">{observed(ui, rewards.value.observedAtMs)}</p>
         </>
       ) : (
-        <p className="mt-3 text-sm text-[#9BA19A]">{ui.t("combined.detail.rewardsUnavailable")}</p>
+        <p className="mt-3 text-sm text-muted">{ui.t("combined.detail.rewardsUnavailable")}</p>
       )}
     </section>
   );
@@ -134,7 +134,7 @@ function Overview({ ui, detail }: { ui: Ui; detail: CombinedDetail }) {
       detail.userShares.kind === "some" ? (
         tokenText(detail.userShares.value)
       ) : (
-        <span className="font-sans font-normal text-[#9BA19A]">{ui.t("combined.detail.connectToSee")}</span>
+        <span className="font-sans font-normal text-muted">{ui.t("combined.detail.connectToSee")}</span>
       ),
     ],
   ];
@@ -142,10 +142,10 @@ function Overview({ ui, detail }: { ui: Ui; detail: CombinedDetail }) {
     <section className={DETAIL_PANEL}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]">
+          <p className="font-mono text-micro font-bold uppercase tracking-wider text-muted">
             {ui.t("combined.detail.kind")}
             {detail.state === "closed" ? (
-              <span className="ml-2 border border-white/20 px-1.5 text-[#F0B90B]">
+              <span className="ml-2 border border-white/20 px-1.5 text-warning">
                 {ui.t("combined.detail.closedBadge")}
               </span>
             ) : null}
@@ -155,17 +155,17 @@ function Overview({ ui, detail }: { ui: Ui; detail: CombinedDetail }) {
             {detail.portfolio.symbol}
           </h2>
           <p>{detail.portfolio.name}</p>
-          <p className="break-all font-mono text-xs text-[#9BA19A]">{detail.portfolio.address}</p>
+          <p className="break-all font-mono text-xs text-muted">{detail.portfolio.address}</p>
         </div>
         <div className="w-full sm:w-auto sm:text-right">
-          <p className="text-xs text-[#9BA19A]">{ui.t("combined.detail.nav")}</p>
+          <p className="text-xs text-muted">{ui.t("combined.detail.nav")}</p>
           <ValuationText ui={ui} value={detail.navPerShare} className="font-mono text-xl font-bold" />
         </div>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06] sm:grid-cols-3">
         {stats.map(([label, value]) => (
-          <div key={label} className="min-w-0 bg-[#0A0C0B] p-3 last:col-span-2 sm:last:col-span-1">
-            <dt className="text-xs text-[#9BA19A]">{label}</dt>
+          <div key={label} className="min-w-0 bg-panel p-3 last:col-span-2 sm:last:col-span-1">
+            <dt className="text-xs text-muted">{label}</dt>
             <dd className="mt-1 break-words font-mono text-sm font-bold">{value}</dd>
           </div>
         ))}
@@ -199,7 +199,7 @@ export function CombinedDetailView({
     return (
       <div className="space-y-4">
         {back}
-        <p role="status" className="text-sm text-[#9BA19A]">
+        <p role="status" className="text-sm text-muted">
           {ui.t("combined.detail.loading")}
         </p>
       </div>
@@ -237,8 +237,8 @@ export function CombinedDetailView({
                 <HoldingRow key={holding.token.address} ui={ui} holding={holding} />
               ))}
             </ul>
-            <p className="mt-3 text-xs leading-5 text-[#9BA19A]">{ui.t("combined.detail.holdingsNote")}</p>
-            <p className="mt-2 text-xs text-[#7C827C]">{observed(ui, detail.observedAtMs)}</p>
+            <p className="mt-3 text-xs leading-5 text-muted">{ui.t("combined.detail.holdingsNote")}</p>
+            <p className="mt-2 text-xs text-dim">{observed(ui, detail.observedAtMs)}</p>
           </section>
           <MarketCard ui={ui} detail={detail} />
           <RewardsCard ui={ui} detail={detail} />

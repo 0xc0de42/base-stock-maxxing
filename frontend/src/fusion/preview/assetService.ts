@@ -22,6 +22,7 @@ import {
   type DiscoverTotals,
   type ExecutionContext,
 } from "@fusion/catalog-contracts";
+import { formatUnits } from "../core";
 import { formatTokenAmount } from "../live/units";
 import { WAD, type PreviewMarket, type PreviewToken, type PreviewVault } from "./market";
 
@@ -181,6 +182,25 @@ export function createPreviewAssetService(market: PreviewMarket) {
       capabilities: { status: "unverified", deploymentId: scope.deploymentId },
       extension: {
         kind: "fusion",
+        basket: {
+          block,
+          supply: some(String(vault.supply)),
+          composition: vault.holdings.some(({ asset }) => market.vault(asset)) ? "nested" : "standard",
+          executionLegs: vault.holdings.length,
+          holdings: vault.holdings.map(({ asset, amount }) => {
+            const value = market.value(asset, amount);
+            return {
+              address: asset,
+              kind: market.vault(asset) ? ("child" as const) : ("token" as const),
+              quantity: some(String(amount)),
+              valueUsdc: some(usdc(value)),
+              currentPercent: backing ? some(formatUnits((value * WAD) / backing, 16)) : none(),
+              targetBps: none(),
+            };
+          }),
+          exposure: [],
+          parents: [],
+        },
         backingChange7d: missing,
         backing: available({
           amount: usdc(backing),
