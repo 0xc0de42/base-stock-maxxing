@@ -10,7 +10,7 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | Feature branch push without an open PR | No Actions CI run. |
 | PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)). Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
 | Add the `preview` label to a same-repository PR targeting `master` | Run [PR frontend preview](#frontend-fixture-preview) once for that merge revision. |
-| Push to `master` | Run every validation job and vendor access for the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
+| Push to `master` | Run all validation. Check vendor access and release the validated image when the staging decision calls for deployment and the gate succeeds. Base fork acceptance does not run until staging is stable. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Every validation job and Base fork acceptance, without vendor access; opens a weekly report issue. It cannot deploy staging. |
 | Manual `Restart staging Anvil` dispatch on `master` | Handles the [first cutover](INDEXER-CUTOVER.md), `upstream`, `config`, `version` and `recover` ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
 | Manual `Validate` dispatch on `master` | Every validation job without Base fork acceptance or vendor access; it cannot deploy staging. With `weekly_report`, it runs Base fork acceptance and opens a weekly report issue (for a missed or repeated weekly run). |
@@ -25,7 +25,7 @@ The `Release checks` job compares every job with the run's selection: a
 selected job must succeed and an unselected job must be skipped. It fails when
 job selection fails, or when a selected job fails, is cancelled or is skipped
 (for example after a failed prerequisite). Vendor access is selected only for
-master pushes and Base fork acceptance only for weekly runs. Preview publication
+master pushes selected for deployment and Base fork acceptance only for weekly runs. Preview publication
 has its own workflow and cannot block this gate.
 Branch protection is not configured by this change. A successful check is
 evidence for its exact tested revision; it is not permission to deploy a
@@ -177,7 +177,7 @@ projection and redacted diagnostics, never the raw archive-bearing logs.
 The Docker job builds the combined Linux amd64 deployment image.
 It also checks private indexer, reader and migrator targets on full runs,
 package, deployment and Docker changes and edits to the two copied JSON
-inputs. Frontend-only edits skip these private targets. On master,
+inputs. Frontend-only edits skip these private targets. For master releases,
 it uploads the deployment image
 as `release-image-${{ github.run_attempt }}`; the publication job consumes the
 artifact from that same attempt rather than rebuilding source after validation.
@@ -209,11 +209,37 @@ The job installs dependencies before it receives the token, and holds only
 `issues: write` and `pull-requests: write`. Commit subjects and author names
 are escaped and their `@` mentions disabled.
 
+## Staging release decision
+
+Every master push still validates the full revision. The selection summary
+shows the target, the last verified rollout SHA when known, and the reason
+for deploying or skipping. One decision controls vendor preflight, the
+release image upload, the gate and the reusable staging workflow. Immediately
+before activation the rollout checks that the target is still the tip of
+`master`. A newer push supersedes the old release.
+
+By default the workflow only observes possible skips. Enable
+`CI_SKIP_DOCS_DEPLOY=true` as a repository variable after verifying the
+recorded SHA against staging and confirming that this workflow is the
+only writer. Clear it before any out-of-band release or rollback. The
+workflow reads GitHub job history and cannot observe manual host changes.
+
+A successful rollout records its SHA in the final `Record verified staging revision`
+step. Selection examines the current and up to nine preceding master push
+runs. Only successful, matching, single-attempt rollouts count. It can
+traverse successful runs with an explicit documentation skip. A failed,
+retried or overlapping release, incomplete history, missing marker, or
+unavailable GitHub API keeps deployment enabled.
+
+Skipping requires a verified ancestor and a nonempty, documentation-only
+diff from that ancestor to the target, including both paths of renames.
+CI edits still deploy. Manual and scheduled validation cannot deploy.
+
 ## Vendor access and configuration
 
 The separate `Deployment access` job checks the existing Fusion Vercel project
 through its API and checks historical Base RPC reads. It does not check out the
-application or install its dependencies. It runs only for pushes to `master`,
+application or install its dependencies. It runs only for pushes to `master` selected for deployment,
 so a vendor outage cannot block PR validation; it still blocks the staging release. Its inline workflow is still reviewed code; this
 is not a permission boundary for arbitrary untrusted workflow edits.
 

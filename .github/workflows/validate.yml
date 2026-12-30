@@ -26,9 +26,13 @@ jobs:
   # other event selects every job. The release gate checks each job against that selection.
   changes:
     name: Select validation jobs
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      deploy: ${{ steps.staging.outputs.deploy }}
       backend: ${{ steps.select.outputs.backend }}
       frontend: ${{ steps.select.outputs.frontend }}
       contracts: ${{ steps.select.outputs.contracts }}
@@ -43,7 +47,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -57,6 +61,16 @@ jobs:
         env:
           CI_FILTER_GROUPS: ${{ vars.CI_FILTER_GROUPS }}
         run: node --import ./scripts/register.mjs scripts/ci/changes.mts
+      - name: Compare with the last verified staging rollout
+        id: staging
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_SKIP_DOCS_DEPLOY: ${{ vars.CI_SKIP_DOCS_DEPLOY }}
+        run: node --import ./scripts/register.mjs scripts/ci/staging-selection.mts
+      - name: Record documentation-only staging skip
+        if: steps.staging.outputs.deploy == 'false'
+        run: echo "All changes since the last verified staging release are documentation."
       - name: Check source layout and documentation links
         if: steps.select.outputs.tooling == 'false'
         run: npm run repo:check -- --source-only
@@ -519,7 +533,7 @@ jobs:
           docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -x /app/node_modules/.bin/ponder
           docker run --rm --network none --user 10002:10002 -e HOME=/tmp -w /app/contracts "fusion-release:$GITHUB_SHA" npm run compile
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true'
         with:
           name: release-image-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-image.tar
@@ -528,8 +542,8 @@ jobs:
           if-no-files-found: error
   deployment-access:
     name: Deployment access
-    # Vendor bindings are verified only for a master merge, which is the run that deploys staging.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -699,11 +713,17 @@ jobs:
           VERIFIED: ${{ needs.integration.outputs.verified }}
           IMAGE: ${{ needs.image.result }}:${{ needs.changes.outputs.image }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}:${{ needs.changes.outputs.infrastructure }}
-          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          MASTER_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          DEPLOY: ${{ needs.changes.outputs.deploy }}
+          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true' }}
           # Base fork acceptance runs only in the weekly run.
           BASE_FORK: ${{ needs.base-fork.result }}:${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report) }}
         run: |
           test "$CHANGES" = success || { echo "::error::Validation job selection did not succeed: $CHANGES"; exit 1; }
+          if [[ "$MASTER_PUSH" == true && "$DEPLOY" != true && "$DEPLOY" != false ]]; then
+            echo "::error::Missing staging decision"
+            exit 1
+          fi
           if [[ "$INTEGRATION" == *:true && "$VERIFIED" != success ]]; then
             echo "::error::Missing integration evidence"
             exit 1
@@ -790,8 +810,8 @@ jobs:
         run: node --import ./scripts/register.mjs scripts/ci/report.mts
   deploy:
     name: Deploy staging
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    needs: [changes, gate]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.changes.outputs.deploy == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     uses: ./.github/workflows/deploy-lightsail.yml
     secrets: inherit
     permissions:
