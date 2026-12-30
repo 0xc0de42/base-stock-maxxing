@@ -259,6 +259,22 @@ test("the private queue provisions a pruned fork before API or wallet readiness"
   const proof = requireOk(parseReaderConfig(reader.env));
   const indexer = requireOk(parseIndexerSettings(ponder.env));
   assert.equal(indexer.mode, "local");
+  await t.test("disabled launch indexing omits the shared window and archive credential", async () => {
+    const stockOnly = requireOk(
+      await prepareService("ponder", {
+        ...env,
+        DATABASE_URL: ponder.env.DATABASE_URL,
+        CLANKER_INDEX_ENABLED: "0",
+        CLANKER_BACKFILL_HOURS: "2",
+        PONDER_BASE_RPC_URL: "https://archive.invalid/secret",
+      }, directory),
+    );
+    assert.equal(stockOnly.env.PONDER_BASE_RPC_URL, undefined);
+    assert.equal(stockOnly.env.CLANKER_BACKFILL_HOURS, undefined);
+    const local = requireOk(parseIndexerSettings(stockOnly.env));
+    assert.equal(local.mode, "local");
+    assert.equal(local.base.kind, "none");
+  });
   assert.deepEqual(indexer.sources, proof.manifest.sources);
   assert.deepEqual(
     indexer.sources.map((s) => s.issuanceModel),

@@ -102,13 +102,10 @@ export async function prepareService(
         args: ["start", "--hostname", host.value],
         cwd: join(root, "packages/indexer"),
         env: {
-          ...pick(
-            "DATABASE_URL",
-            "DATABASE_SCHEMA",
-            "CLANKER_INDEX_ENABLED",
-            "CLANKER_BACKFILL_HOURS",
-            "PONDER_BASE_RPC_URL",
-          ),
+          ...pick("DATABASE_URL", "DATABASE_SCHEMA", "CLANKER_INDEX_ENABLED"),
+          // The shared Compose window also configures the fork verifier.
+          // A stock-only worker must receive neither it nor an archive key.
+          ...(source.CLANKER_INDEX_ENABLED === "0" ? {} : pick("CLANKER_BACKFILL_HOURS", "PONDER_BASE_RPC_URL")),
           ...ids,
           PORT: "42069",
           PONDER_LOCAL_RPC_URL: privateQueue,

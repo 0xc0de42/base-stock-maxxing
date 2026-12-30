@@ -87,7 +87,9 @@ services:
     <<: *app
     user: "10002:10002"
     group_add: ["11001", "11002"]
-    environment: *index
+    environment:
+      <<: *index
+      CLANKER_BACKFILL_HOURS: ${CLANKER_BACKFILL_HOURS:-1}
     env_file: ./env/${APP_ENV:?}/anvil.env
     command: ["node", "/app/scripts/demo/runtime.cts", "anvil", "--indexed-fork"]
     networks:
@@ -159,6 +161,7 @@ services:
       <<: *index
       DATABASE_SCHEMA: ${DATABASE_SCHEMA:?select a generation schema}
       PONDER_HOST: ponder
+      CLANKER_BACKFILL_HOURS: ${CLANKER_BACKFILL_HOURS:-1}
     command: ["node", "/app/scripts/indexer/service.mts", "ponder"]
     volumes:
       - binding:/run/fusion/index:ro

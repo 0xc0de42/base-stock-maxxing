@@ -50,7 +50,11 @@ const stack = z.object({
 for (const profile of ["dev", "stage"] as const) {
   test(profile + " exposes only the intended ingress and keeps API networks isolated", () => {
     const settings = parseEnv(readFileSync("deploy/env/" + profile + "/compose.env.example", "utf8"));
-    const rendered = renderCompose(profile, { ...settings, SPLIT_IMAGE: "fusion-release:test" }, archive);
+    const rendered = renderCompose(
+      profile,
+      { ...settings, CLANKER_BACKFILL_HOURS: "2", SPLIT_IMAGE: "fusion-release:test" },
+      archive,
+    );
     assert.equal(rendered.status, 0, rendered.stderr);
     const { services, networks } = stack.parse(JSON.parse(rendered.stdout));
     const { anvil, backend, caddy, frontend, postgres, reader, ponder, publish } = services;
@@ -108,6 +112,8 @@ for (const profile of ["dev", "stage"] as const) {
     ]);
     assert.equal(publish.environment.DATABASE_SCHEMA, ponder.environment.DATABASE_SCHEMA);
     for (const [name, config] of Object.entries(services)) {
+      const hours = ["anvil", "ponder"].includes(name) ? "2" : undefined;
+      assert.equal(config.environment.CLANKER_BACKFILL_HOURS, hours, name);
       assert.equal(JSON.stringify(config).includes(archive), name === "anvil", name);
       assert.equal(JSON.stringify(config).includes("ponder.invalid/read-only"), name === "ponder", name);
       if (name !== "postgres" && name !== "caddy") assert.equal(config.image, "fusion-release:test");
