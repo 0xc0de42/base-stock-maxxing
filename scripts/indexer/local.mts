@@ -74,19 +74,22 @@ export function startAnvil(stateFile?: string) {
   return launchAnvil(["--chain-id", "31337", ...state]);
 }
 
-// Only this helper selects a fork source. It always starts its own empty
-// upstream on loopback and pins block 1 before starting the execution node.
-export async function startLoopbackFork() {
-  const upstream = await launchAnvil(["--chain-id", "8453"]);
+// Only this helper selects a fork source. Tests may seed this disposable
+// upstream before the pin, but cannot point the fork at an external node.
+export async function startLoopbackFork(
+  options: { genesisNumber?: number; prepare?: (upstream: string) => Promise<void>; stateFile?: string } = {},
+) {
+  const upstream = await launchAnvil(["--chain-id", "8453", "--number", String(options.genesisNumber ?? 0)]);
   try {
     const source = createTestClient({ mode: "anvil", transport: http(upstream.rpc, { retryCount: 0 }) }).extend(
       publicActions,
     );
     assert.equal(await source.getChainId(), 8453);
+    await options.prepare?.(upstream.rpc);
     await source.mine({ blocks: 1 });
-    const block = await source.getBlock({ blockNumber: 1n });
-    const pin = { chainId: 8453, blockNumber: 1, blockHash: block.hash } as const;
-    const local = await launchAnvil([
+    const block = await source.getBlock({ blockTag: "latest" });
+    const pin = { chainId: 8453, blockNumber: Number(block.number), blockHash: block.hash } as const;
+    const args = [
       "--chain-id",
       "31337",
       "--accounts",
@@ -94,12 +97,26 @@ export async function startLoopbackFork() {
       "--fork-url",
       upstream.rpc,
       "--fork-block-number",
-      "1",
+      String(pin.blockNumber),
       "--no-storage-caching",
       "--prune-history",
       "32",
-    ]);
-    return { rpc: local.rpc, pin, stop: () => local.stop().finally(upstream.stop) };
+      ...(options.stateFile ? ["--state", options.stateFile] : []),
+    ];
+    let local = await launchAnvil(args);
+    return {
+      get rpc() {
+        return local.rpc;
+      },
+      pin,
+      async restart(beforeStart?: () => void) {
+        assert.ok(options.stateFile);
+        await local.stop();
+        beforeStart?.();
+        local = await launchAnvil(args);
+      },
+      stop: () => local.stop().finally(upstream.stop),
+    };
   } catch (error) {
     await upstream.stop();
     throw error;
