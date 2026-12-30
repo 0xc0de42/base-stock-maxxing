@@ -15,11 +15,14 @@ import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
 import { integer } from "../settings.cts";
 import { validateAccounts } from "../funding.cts";
 import { activity, asset, collection, identity, nested, resolvePicks } from "./collection";
-import { recipes, creators, clanker, type Recipe } from "./recipes";
+import { recipes, creators, type Recipe } from "./recipes";
 import { artwork, verifyImage } from "./artwork";
 import { CollectionProvider, readRun, save, type Run } from "./journal";
 import { confirm, processRecipe, type Runtime } from "./trades";
-import { localOrigin, routes, simulationTransport } from "./routes";
+import { localOrigin, simulationTransport } from "./routes";
+import { previousCollection, verifyPreviousCollection } from "./previous";
+import { previousShowcase } from "../showcase-journal";
+import { recovery, showcase } from "../showcase";
 import { releaseNaming, type Naming } from "../batch/naming";
 import { batchPaths } from "../batch/journal";
 import { batchEndpoint } from "../batch/endpoints";
@@ -30,12 +33,12 @@ import { describeRunLockError, holdRunLock, type RunLock } from "../run-lock";
 const root = "/demo";
 /** Fresh presets keep `/demo/curated/v1`; a release batch writes under `/demo/batches/<sha>/curated/`. */
 interface Scope {
-  dir: string; preparation: string; required?: string; lock: string; naming: Naming; wallet: string;
+  dir: string; required?: string; lock: string; naming: Naming; wallet: string;
 }
-const freshScope = (wallet: string): Scope => ({ dir: join(root, "curated/v1"), preparation: join(root, "curated/preflight"),
+const freshScope = (wallet: string): Scope => ({ dir: join(root, "curated/v1"),
   required: join(root, "curated-required.json"), lock: join(root, "population/runner.lock"), naming: { kind: "fresh" }, wallet });
 const config = z.object({ configured: z.literal(true), localWalletRpc: z.string(), manifest: z.unknown() });
-const actions = z.enum(["plan", "add", "verify", "optional", "init", "preflight", "seed"]);
+const actions = z.enum(["plan", "add", "verify", "optional", "init", "seed"]);
 const json = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 
 async function inventory(client: SeedClient, tip: number, width: number) {
@@ -81,12 +84,11 @@ async function budget(ctx: Runtime, wallets: Address[], rows: Recipe[], write: b
   });
 }
 
-async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", origin: URL, rpc: CollectionProvider, app: JsonRpcProvider,
+async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rpc: CollectionProvider, app: JsonRpcProvider,
   scope: Scope) {
   const { dir, required, naming } = scope;
   const file = join(dir, "run.json");
-  const preflight = mode === "preflight";
-  const write = mode === "add" || mode === "seed" || preflight;
+  const write = mode === "add" || mode === "seed";
   const width = integer(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16);
   const pin = baseFork();
   const response = await fetch(new URL("/api/config", origin), { redirect: "error", signal: AbortSignal.timeout(12_000) });
@@ -105,52 +107,56 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   assert.equal((await app.getBlock(head.number))?.hash, head.hash);
   await client.validate(head);
   const result = collection(recipes);
-  assert(result.kind === "ok" && result.value.length === 36, "Invalid curated collection");
+  assert(result.kind === "ok" && result.value.length === 17, "Invalid curated collection");
   const rows = result.value;
   const roster = await inventory(client, head.number, width);
   const deployment = await rpc.getBlock(manifest.deploymentBlock);
   assert(deployment?.hash);
-  const definition = { pin, manifest, deployment: deployment.hash, wallets, creators, clanker, stocks: originalStocks,
-    recipes, artwork: rows.map(row => artwork(row, naming)), activity: rows.map(row => activity(row.id)), fees: VAULT_FEE_DEFAULTS,
+  const saved = readRun(dir);
+  const context = join(dir, "context.json");
+  const priorContext = existsSync(context) ? json(context) : undefined;
+  const bootstrap = z.object({ scenario: z.string().optional(), factory: z.string() }).parse(json(join(root, "bootstrap.json")));
+  const legacy = naming.kind === "fresh" && bootstrap.scenario === previousShowcase;
+  if (legacy) assert(!write && saved && priorContext, recovery);
+  if (naming.kind === "fresh" && !legacy && bootstrap.factory === manifest.contracts.factory)
+    assert.equal(bootstrap.scenario, showcase.version, recovery);
+  if (mode === "seed") assert(!saved, recovery);
+  const previous = legacy ? previousCollection(priorContext) : undefined;
+  assert(previous?.kind !== "error", recovery);
+  const definition = { pin, manifest, deployment: deployment.hash, wallets, stocks: originalStocks, fees: VAULT_FEE_DEFAULTS,
+    ...(previous ? previous.value : { creators, recipes, artwork: rows.map(row => artwork(row, naming)),
+      activity: rows.map(row => activity(row.id)) }),
     ...(naming.kind === "release" && { batch: naming.tag.sha, originals: naming.originals }) };
   const digest = hashValue(definition);
   console.log("Reviewed fee defaults", VAULT_FEE_DEFAULTS);
-  const preparation = scope.preparation;
-  const prior = readRun(preparation);
-  const saved = readRun(dir);
-  if (preflight && saved) return;
-  if (mode === "seed") {
-    assert(!saved && prior && prior.instance === info.instanceId &&
-      Object.keys(clanker).every(key => prior.routes[key]?.liquidity === "bidirectional_probe_passed"),
-      "Missing verified route preflight for this fork");
-  }
-  if (!saved && prior) {
-    assert(prior.identity === digest && Object.keys(prior.operations).length === 0 &&
-      (await rpc.getBlock(prior.start.number))?.hash === prior.start.hash, "Preflight fork changed");
-  }
   if (!saved && required && existsSync(required)) {
     const marker = z.object({ status: z.enum(["planned", "started"]) }).parse(json(required));
     assert(marker.status === "planned", "Missing curated journal. Restore matching evidence.");
   }
   const run: Run = saved ?? { version: 1, identity: digest, start: head, instance: info.instanceId,
-    baseline: roster.addresses, operations: {}, registrations: prior?.registrations ?? {}, routes: prior?.routes ?? {}, exits: {} };
-  assert.equal(run.identity, digest, "Collection definition or deployment changed");
+    baseline: roster.addresses, operations: {}, registrations: {}, routes: {}, exits: {} };
+  assert.equal(run.identity, digest, recovery);
+  if (!legacy) assert(!Object.keys(run.registrations).length && !Object.keys(run.routes).length, recovery);
   const start = await rpc.getBlock(run.start.number);
   assert(start && start.hash === run.start.hash, "Collection fork changed");
   assert.deepEqual(roster.addresses.slice(0, run.baseline.length), run.baseline, "Original vaults changed");
-  const context = join(dir, "context.json");
   const snapshot = { ...definition, owners: roster.owners.slice(0, run.baseline.length) };
-  if (existsSync(context)) assert.equal(hashValue(json(context)), hashValue(snapshot), "Saved collection changed");
+  if (priorContext !== undefined || saved) assert.equal(hashValue(priorContext ?? null), hashValue(snapshot), recovery);
   if (run.instance !== info.instanceId) console.log("Anvil restarted. Rechecking canonical receipts.");
   if (head.timestamp < start.timestamp) console.warn("History unavailable. Fork timestamps decreased.");
   const ctx: Runtime = { rpc, client, run, instance: info.instanceId, naming,
-    save() { assert(write); save(preflight ? join(preparation, "run.json") : file, run); } };
+    save() { assert(write); save(file, run); } };
   const confirmed = Object.keys(run.operations).filter(key => run.operations[key].state === "confirmed");
   await parallel(confirmed, width, key => confirm(ctx, key, false));
   for (const [key, op] of Object.entries(run.operations))
     if (op.state !== "confirmed") await confirm(ctx, key, write);
   const hashes = Object.values(run.operations).map(op => op.state === "confirmed" ? op.hash : undefined);
   assert.equal(new Set(hashes).size, hashes.length, "Duplicate transaction evidence");
+  if (previous) {
+    await verifyPreviousCollection(ctx, previous.value, wallets, width);
+    assert.equal((await app.getBlock(head.number))?.hash, head.hash);
+    return;
+  }
   const issues = new Map<string, string>();
   const images = new Map<string, string>();
   await parallel(rows, width, async row => {
@@ -174,23 +180,15 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   await budget(ctx, wallets, rows, write, width);
   if (write) {
     assert(supported && images.size === rows.length, "Deployment is missing simulation or curated artwork");
-    if (!saved && issues.size) throw new Error("Unjournaled curated identity. Check the original volume.");
-    mkdirSync(preflight ? preparation : dir, { recursive: true });
-    if (!preflight && !existsSync(context)) save(context, snapshot);
-    ctx.save();
-    if (!preflight && required) save(required, { status: "started", identity: digest });
-  }
-  const routeIssues = await routes(ctx, origin, width, mode === "seed" ? "verify" : mode === "preflight" ? "add" : mode);
-  if (write) {
-    assert(!issues.size && !routeIssues.size, "Seed preflight failed. Blocked dependencies " +
-      [...issues, ...routeIssues].map(([key, reason]) => key + " " + reason).join(", "));
+    assert(!issues.size, "Seed preflight failed. Blocked dependencies " +
+      [...issues].map(([key, reason]) => key + " " + reason).join(", "));
     await client.warmStocks(await client.block(), width);
-    if (preflight) {
-      console.log("Verified curated routes, funding, artwork and identities before population.");
-      return;
-    }
+    mkdirSync(dir, { recursive: true });
+    if (!existsSync(context)) save(context, snapshot);
+    ctx.save();
+    if (required) save(required, { status: "started", identity: digest });
+    await stageCurated(ctx, rows, wallets, images, width);
   }
-  if (write) await stageCurated(ctx, rows, wallets, images, width);
   const children = new Map<string, Address>();
   const report = new Map<string, unknown>();
   const failures: unknown[] = [];
@@ -200,7 +198,6 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
     const uri = images.get(row.key);
     let reason = issues.get(row.key);
     for (const pick of row.picks) {
-      if (pick.kind === "clanker") reason ??= routeIssues.get(pick.key);
       if (pick.kind === "child" && !children.has(pick.key)) reason ??= "AWAITING_" + pick.key;
     }
     const picks = resolvePicks(row, children);
@@ -208,7 +205,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
     let pending: string | undefined;
     if (!reason && uri && picks.kind === "ok" && (mode !== "plan" || run.operations[row.key + "-create"])) {
       try {
-        const address = await processRecipe(ctx, row, picks.value, uri, wallets, write);
+        const address = await processRecipe(ctx, { ...row, name, symbol }, picks.value, uri, wallets, write);
         children.set(row.key, address);
         status = "verified";
       } catch (error) {
@@ -255,15 +252,16 @@ function failureCode(error: unknown) {
 /** `runner <mode>` or, for a release batch, `runner <mode> --batch <sha> --originals <count>`. */
 function selectScope(args: string[]): { scope: Scope; origin: URL } | undefined {
   if (args.length === 0) {
-    const origin = localOrigin(process.env.FRONTEND_URL);
-    return origin && process.env.RPC_URL ? { scope: freshScope(process.env.RPC_URL), origin } : undefined;
+    const selected = batchEndpoint(process.env);
+    if (selected.kind === "error" || selected.value.kind !== "local") return undefined;
+    return { scope: freshScope(selected.value.wallet), origin: selected.value.origin };
   }
   if (args.length !== 4 || args[0] !== "--batch" || args[2] !== "--originals" || !/^\d{1,4}$/.test(args[3])) return undefined;
   const naming = releaseNaming(args[1], Number(args[3]));
   const endpoint = batchEndpoint(process.env);
   if (naming.kind === "error" || naming.value.kind !== "release" || endpoint.kind === "error") return undefined;
   const paths = batchPaths(root, naming.value.tag.sha);
-  return { origin: endpoint.value.origin, scope: { dir: paths.curatedRun, preparation: paths.curatedPreflight,
+  return { origin: endpoint.value.origin, scope: { dir: paths.curatedRun,
     lock: join(paths.dir, "runner.lock"), naming: naming.value, wallet: endpoint.value.wallet } };
 }
 
@@ -271,7 +269,7 @@ async function main() {
   const mode = actions.parse(process.argv[2]);
   assert(process.env.DEMO_INDEXED_PRESET === "1" && process.env.FUSION_BASE_FORK_FILE === "/demo/fork.json");
   const selected = selectScope(process.argv.slice(3));
-  assert(selected, "Expected loopback demo ports or a valid release batch");
+  assert(selected, "Expected a local demo or a valid release batch");
   const { scope } = selected;
   const required = scope.required;
   const file = join(scope.dir, "run.json");
@@ -281,12 +279,11 @@ async function main() {
     return;
   }
   if (mode === "optional" && (!required || !existsSync(required)) && !existsSync(file)) return;
-  if (mode === "preflight" && required && !existsSync(required)) return;
   const origin = selected.origin, url = localOrigin(process.env.RPC_URL);
   assert(url, "Expected loopback demo ports");
   const batchStallTime = integer(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000);
   let lock: RunLock | undefined;
-  if (mode === "add" || mode === "preflight" || mode === "seed") {
+  if (mode === "add" || mode === "seed") {
     mkdirSync(dirname(scope.lock), { recursive: true });
     const held = await holdRunLock(scope.lock);
     if (held.kind === "error") throw new Error(describeRunLockError(scope.lock, held.error));

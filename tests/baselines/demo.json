@@ -71,6 +71,13 @@
     },
     {
       "file": "batch-manifest.test",
+      "name": "a retired batch remains listable and its recorded evidence cannot be regenerated from a changed plan",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-manifest.test",
       "name": "an RPC failure while reading receipts writes no manifest",
       "nesting": 0,
       "skip": false,
@@ -93,6 +100,13 @@
     {
       "file": "batch-startup.test",
       "name": "direct population refuses live launches before it contacts anything",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot accepts the arguments the dev batch driver starts it with",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -246,13 +260,6 @@
     },
     {
       "file": "curated.test",
-      "name": "failed route lookups release a verifier claim only with evidence of no submission",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "curated.test",
       "name": "only numeric IPv4 loopback origins are accepted by the local runner",
       "nesting": 0,
       "skip": false,
@@ -365,7 +372,7 @@
     },
     {
       "file": "graph.test",
-      "name": "the 132 launches fit in 44 blocks at 8 per block",
+      "name": "the 113 launches fit in 36 blocks at 8 per block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -379,7 +386,7 @@
     },
     {
       "file": "graph.test",
-      "name": "the schedule holds every transaction of the 132 portfolios exactly once",
+      "name": "the schedule holds every transaction of the 113 portfolios exactly once",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -435,7 +442,7 @@
     },
     {
       "file": "original-stocks.test",
-      "name": "a longer stock catalog changes neither the 132 portfolios nor the stocks in a journal's identity",
+      "name": "a longer stock catalog changes neither the 113 portfolios nor the stocks in a journal's identity",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -505,13 +512,6 @@
     },
     {
       "file": "release-batch.test",
-      "name": "a failed Clanker token check stops the batch after the top-up, before the bot starts",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "release-batch.test",
       "name": "a second batch is refused while one runs, and an unproven lock has its own code",
       "nesting": 0,
       "skip": false,
@@ -527,6 +527,13 @@
     {
       "file": "release-batch.test",
       "name": "an interrupted step continues from its journal, at most three attempts, and never on a changed fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "an unfinished legacy batch or changed recipe set pauses before funding or launching",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -659,6 +666,34 @@
     },
     {
       "file": "showcase.test",
+      "name": "a sealed v2 checkpoint restores only against its own preset fingerprint without changing its evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "a vanished child receipt blocks an interrupted seed before any approval or parent submission",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "Big Tech preflight at an empty launch window only reads the two stock markets at the pin",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "current and restored runs bind the exact scenario, accounts, fees, artwork and deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
       "name": "parent requires both confirmed children even when resuming after a partial launch",
       "nesting": 0,
       "skip": false,
@@ -674,6 +709,13 @@
     {
       "file": "showcase.test",
       "name": "showcase keeps 96 distinct symbols and reserves only three stock slots",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "v2 verifies original weights and confirmed children read-only and refuses partial or replaced history",
       "nesting": 0,
       "skip": false,
       "todo": false

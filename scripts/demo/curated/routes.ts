@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { Contract, Interface, ZeroHash, getAddress, type JsonRpcProvider } from "ethers";
-import { addressSchema, hashSchema, routeStatusSchema } from "@fusion/catalog-contracts";
+import { Contract, Interface, ZeroHash } from "ethers";
+import { addressSchema, hashSchema } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import { requestSimulation } from "../../../frontend/src/fusion/index/requestSimulation";
-import { clanker } from "./recipes";
 import { parallel } from "../seed/batches";
 import type { Runtime } from "./trades";
 
@@ -26,92 +25,32 @@ export const registration = z.object({
   receipt: z.object({ hash: hashSchema, blockHash: hashSchema, digest: hashSchema }).optional(),
 });
 
-async function registered(rpc: JsonRpcProvider, executor: string, verifier: string,
-  record: z.infer<typeof registration>, digest: string) {
-  const iface = new Interface(abi);
-  const logs = await rpc.getLogs({ address: executor, fromBlock: record.start + 1, toBlock: "latest",
-    topics: iface.encodeFilterTopics("RouteRegistered", [record.asset, null, digest]) });
-  assert.equal(logs.length, 1, "Ambiguous registration");
-  const { transactionHash: hash, blockHash, blockNumber } = logs[0];
-  const [tx, receipt, block] = await Promise.all([
-    rpc.getTransaction(hash), rpc.getTransactionReceipt(hash), rpc.getBlock(blockNumber),
-  ]);
-  assert(tx?.from === verifier && tx.to === executor && tx.nonce === record.nonce &&
-    receipt?.status === 1 && receipt.blockHash === blockHash && block?.hash === blockHash, "Registration changed");
-  const evidence = { hash, blockHash, digest };
-  if (record.receipt) assert.deepEqual(record.receipt, evidence);
-  return evidence;
-}
-
-export function safeToRelease(status: z.infer<typeof routeStatusSchema>) {
-  return status.status === "unavailable" || (status.status === "retry" &&
-    (status.submission === "not_attempted" || status.reason === "BUSY" || status.reason === "INDEXING"));
-}
-
-export async function routes(ctx: Runtime, origin: URL, width: number, mode: "plan" | "add" | "verify") {
+/** A restored collection only consumes evidence from its own journal. */
+export async function verifyHistoricalRoutes(ctx: Runtime, tokens: Readonly<Record<string, string>>, width: number) {
   const { rpc, run, client } = ctx;
-  const { executor, factory } = client.manifest.contracts;
+  const { executor } = client.manifest.contracts;
   const contract = new Contract(executor, abi, rpc);
-  const verifier = getAddress(await contract.verifier());
-  assert.equal(verifier, (await rpc.getSigner(16)).address);
-  const issues = new Map<string, string>();
-  // Reconcile every outstanding verifier claim before allowing new writes.
-  for (const [key, record] of Object.entries(run.registrations)) {
-    assert(Object.entries(clanker).some(([id, token]) => id === key && record.asset === token));
-    if (record.receipt) continue;
-    const digest = hashSchema.parse(await contract.routeDigest(record.asset));
-    assert(digest !== ZeroHash, "Unresolved route registration for " + key);
-    const receipt = await registered(rpc, executor, verifier, record, digest);
-    assert(mode === "add", "Resume confirmed registration with curated-add");
-    record.receipt = receipt;
-    ctx.save();
-  }
-  const entries = Object.entries(clanker);
-  const digests = new Map<string, string>();
-  await parallel(entries, width, async ([key, token]) => {
-    const digest = hashSchema.parse(await contract.routeDigest(token));
-    const previous = run.registrations[key];
-    if (previous) {
-      assert(previous.asset === token && digest !== ZeroHash, "Unresolved route registration for " + key);
-      await registered(rpc, executor, verifier, previous, digest);
-    }
+  const iface = new Interface(abi);
+  assert(Object.keys(run.registrations).every(key => tokens[key]), "Unknown registration");
+  await parallel(Object.entries(tokens), width, async ([key, token]) => {
     const saved = run.routes[key];
-    if (saved) {
-      assert(saved.token === token && saved.digest === digest && (await rpc.getBlock(saved.block))?.hash === saved.hash,
-        "Route evidence changed for " + key);
-    } else if (mode === "verify") {
-      issues.set(key, "MISSING_ROUTE_REVIEW");
-    }
-    digests.set(key, digest);
+    assert(saved && saved.token === token && saved.digest !== ZeroHash &&
+      (await rpc.getBlock(saved.block))?.hash === saved.hash &&
+      await contract.routeDigest(token) === saved.digest, "Route evidence changed for " + key);
+    const record = run.registrations[key];
+    if (!record) return;
+    const proof = record.receipt;
+    assert(proof && record.asset === token && proof.digest === saved.digest, "Incomplete registration");
+    const [tx, receipt] = await Promise.all([
+      rpc.getTransaction(proof.hash), rpc.getTransactionReceipt(proof.hash),
+    ]);
+    assert(tx?.from === await contract.verifier() && tx?.to === executor && tx.nonce === record.nonce &&
+      receipt?.status === 1 && receipt.blockNumber > record.start && receipt.blockHash === proof.blockHash &&
+      (await rpc.getBlock(receipt.blockNumber))?.hash === proof.blockHash, "Registration changed");
+    const matching = receipt.logs.filter(log => log.address === executor &&
+      log.topics[0] === iface.getEvent("RouteRegistered")?.topicHash);
+    assert.equal(matching.length, 1, "Ambiguous registration");
+    const event = iface.decodeEventLog("RouteRegistered", matching[0].data, matching[0].topics);
+    assert(event.asset === token && event.digest === saved.digest, "Registration changed");
   });
-  // Reconcile earlier registrations, but do not request new ones from a preset.
-  for (const [key, token] of entries) {
-    rpc.stop?.throwIfAborted();
-    let digest = mode === "add" ? hashSchema.parse(await contract.routeDigest(token)) : digests.get(key);
-    assert(digest && digest === digests.get(key), "Route changed during preflight");
-    if (mode !== "add") {
-      if (digest === ZeroHash) issues.set(key, "REGISTRATION_REQUIRED");
-      console.log(key, token, digest === ZeroHash ? "registration required" : "registered", digest);
-      continue;
-    }
-    const response = await fetch(new URL("/api/v1/assets/route-check", origin), {
-      method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chainId: 31337, factory, executor, token, readOnly: true }), signal: AbortSignal.timeout(50_000),
-    });
-    const result = routeStatusSchema.parse(await response.json());
-    if (result.status !== "ready") {
-      const reason = result.status === "registration_required" ? "REGISTRATION_REQUIRED" : result.reason;
-      issues.set(key, reason);
-      console.warn(key, reason);
-      continue;
-    }
-    assert.equal((await rpc.getBlock(result.block))?.hash, result.hash);
-    digest = hashSchema.parse(await contract.routeDigest(token));
-    assert.notEqual(digest, ZeroHash);
-    const { route } = await client.route(token, await client.block());
-    run.routes[key] = { token, digest, block: result.block, hash: result.hash, route, liquidity: "bidirectional_probe_passed" };
-    ctx.save();
-    console.log(key, "verified", digest);
-  }
-  return issues;
 }

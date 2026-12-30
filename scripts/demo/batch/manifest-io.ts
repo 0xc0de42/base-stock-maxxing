@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from
 import { join } from "node:path";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { parallel } from "../seed/batches";
-import { batchJournalSchema, batchPaths } from "./journal";
+import { batchJournalSchema, batchPaths, matchesPlan } from "./journal";
 import { buildManifest, parseBatchManifest, summarizeManifest, manifestHashes, type BatchManifest, type ReceiptFacts } from "./manifest";
 import { releaseNaming } from "./naming";
 import { curatedSources, originalSources, originalSymbol } from "./sources";
@@ -17,7 +17,7 @@ export interface ReceiptReader {
 }
 
 export type ManifestError =
-  | "BATCH_NOT_RESERVED" | "BATCH_JOURNAL_INVALID" | "BATCH_EVIDENCE_UNREADABLE" | "BATCH_EVIDENCE_INVALID"
+  | "BATCH_JOURNAL_MISMATCH" | "BATCH_NOT_RESERVED" | "BATCH_JOURNAL_INVALID" | "BATCH_EVIDENCE_UNREADABLE" | "BATCH_EVIDENCE_INVALID"
   | "INVALID_BATCH_SERIAL" | "INVALID_RELEASE_SHA" | "BATCH_RECEIPTS_UNAVAILABLE" | "BATCH_MANIFEST_WRITE_FAILED";
 
 export const manifestFile = (root: string, sha: string) => join(batchPaths(root, sha).dir, "manifest.json");
@@ -56,10 +56,11 @@ export async function collectManifest(reader: ReceiptReader, root: string, sha: 
   if (saved.value.kind === "none") return err("BATCH_NOT_RESERVED");
   const journal = batchJournalSchema.safeParse(saved.value.value);
   if (!journal.success || journal.data.sha !== sha) return err("BATCH_JOURNAL_INVALID");
-  const naming = releaseNaming(sha, journal.data.originals, journal.data.curated);
+  const naming = releaseNaming(sha, journal.data.originals);
   if (naming.kind === "error") return err(naming.error === "BATCH_SYMBOL_COLLISION" ? "BATCH_JOURNAL_INVALID" : naming.error);
   if (naming.value.kind !== "release") return err("INVALID_RELEASE_SHA");
   const release = naming.value;
+  if (!matchesPlan(journal.data, release)) return err("BATCH_JOURNAL_MISMATCH");
   const records = new Map<string, unknown>();
   for (let i = 0; i < release.originals; i++) {
     const symbol = originalSymbol(release, i);

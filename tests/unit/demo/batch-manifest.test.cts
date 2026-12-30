@@ -29,7 +29,7 @@ function release(value = sha): Extract<Naming, { kind: "release" }> {
 }
 function journals(value = sha) {
   const { tag } = release(value);
-  const reserved = reserveBatch({ tag, originals: 96, curated: 36 }, { number: 100, hash: hash(100) }, new Date("2026-12-22T10:00:00.000Z"));
+  const reserved = reserveBatch({ tag, originals: 96 }, { number: 100, hash: hash(100) }, new Date("2026-12-22T10:00:00.000Z"));
   const originals = recordOriginals(recordTopUp(reserved, evidence), { number: 400, hash: hash(400) });
   const complete = recordComplete(originals, { number: 900, hash: hash(900) }, new Date("2026-12-22T10:40:00.000Z"));
   return { reserved, originals, complete };
@@ -73,7 +73,7 @@ test("a partial manifest marks unlaunched slots missing and leaves unknown value
   assert.equal(manifest.phase, "originals");
   assert.deepEqual(manifest.stop, some("BATCH_CURATED_FAILED"));
   assert.deepEqual(manifest.end, some({ number: 400, hash: hash(400) }));
-  assert.equal(manifest.tokens.length, 132);
+  assert.equal(manifest.tokens.length, 113);
 
   const verified = manifest.tokens[5];
   assert.equal(verified.symbol, "DA1B206");
@@ -92,9 +92,9 @@ test("a partial manifest marks unlaunched slots missing and leaves unknown value
 
   const summary = summarizeManifest(manifest);
   assert.equal(summary.status, "partial");
-  assert.deepEqual(summary.byStatus, { verified: 1, failed: 0, pending: 1, blocked: 0, planned: 0, unverified: 0, invalid: 1, missing: 129 });
-  assert.deepEqual(summary.gasUsed, { value: "0", missing: 132 });
-  assert.deepEqual(summary.spentUsdc, { value: "7000000", missing: 131 });
+  assert.deepEqual(summary.byStatus, { verified: 1, failed: 0, pending: 1, blocked: 0, planned: 0, unverified: 0, invalid: 1, missing: 110 });
+  assert.deepEqual(summary.gasUsed, { value: "0", missing: 113 });
+  assert.deepEqual(summary.spentUsdc, { value: "7000000", missing: 112 });
   assert.deepEqual(summary.blocks, { first: 101, last: some(400) });
 });
 
@@ -158,12 +158,14 @@ test("a complete batch manifest is built from the journal, launch records and re
     const report = await recordManifest(reader(50_000), root, sha, none(), new Date("2026-12-22T10:41:00.000Z"));
     assert(report.status === "written");
     assert.equal(report.summary.status, "complete");
-    assert.equal(report.summary.byStatus.verified, 132);
+    assert.equal(report.summary.byStatus.verified, 113);
     assert.deepEqual(report.summary.blocks, { first: 101, last: some(900) });
     assert.equal(statSync(manifestFile(root, sha)).mode & 0o777, 0o600);
     const saved = parseBatchManifest(JSON.parse(readFileSync(manifestFile(root, sha), "utf8")));
     assert(saved.kind === "ok" && saved.value.status === "complete");
     assert.equal(saved.value.completedAt, "2026-12-22T10:40:00.000Z");
+    assert.deepEqual(saved.value.tokens.slice(96).map(token => token.serial),
+      [97, 98, 99, 100, 101, 103, 104, 107, 108, 109, 110, 111, 112, 115, 119, 120, 122]);
     const first = saved.value.tokens[96];
     const schedule = activity(1);
     const purchases = schedule.purchases.length;
@@ -229,7 +231,7 @@ test("batches are listed and compared slot by slot", async () => {
     assert.deepEqual(comparison.changes, [{ serial: 97, before: some("verified"), after: some("failed") }]);
     assert.deepEqual(comparison.after.summary.gasUsed.missing, 1, "the launch with a missing receipt has unknown gas");
     const text = formatComparison(comparison);
-    assert.match(text, /^launches\s+132\s+132\s+\+?0$/m);
+    assert.match(text, /^launches\s+113\s+113\s+\+?0$/m);
     assert.match(text, /^failed\s+0\s+1\s+\+1$/m);
     assert.match(text, /^gas used .* n\/a \(unknown values\)$/m);
     assert.match(text, /97: verified -> failed/);
@@ -255,4 +257,22 @@ test("a manifest from another directory is not accepted for this batch", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test("a retired batch remains listable and its recorded evidence cannot be regenerated from a changed plan", async t => {
+  const root = mkdtempSync(join(tmpdir(), "fusion-legacy-manifest-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { complete } = journals();
+  const paths = batchPaths(root, sha);
+  mkdirSync(paths.dir, { recursive: true });
+  const historical = { ...complete, version: 1, curated: 36, fingerprint: undefined };
+  writeFileSync(paths.journal, JSON.stringify(historical));
+  const file = manifestFile(root, sha);
+  writeFileSync(file, "existing evidence");
+  assert.deepEqual(listBatches(root)[0].phase, some("complete"));
+  const noReads: ReceiptReader = { getTransactionReceipt: async () => assert.fail("unexpected RPC") };
+  assert.deepEqual(await recordManifest(noReads, root, sha, none(), new Date()),
+    { status: "unavailable", code: "BATCH_JOURNAL_MISMATCH" });
+  assert.equal(readFileSync(file, "utf8"), "existing evidence");
 });

@@ -22,7 +22,6 @@ function original(index: number, count: number): Basket {
   const earlier = new Set(Array.from({ length: index }, (_, slot) => symbolOf(slot)));
   const picks = planned.map(({ symbol, weight }): Pick => {
     const bps = Number(weight) * 100;
-    if (symbol === "AX1") return { kind: "clanker", key: symbol, bps };
     if (originalStocks.some(pool => pool.symbol === symbol)) return { kind: "stock", key: symbol, bps };
     assert(earlier.has(symbol), "Unknown asset " + symbol + " in original slot " + index);
     return { kind: "child", key: symbol, bps };

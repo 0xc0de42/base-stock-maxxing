@@ -33,7 +33,7 @@ const portfolios = [
   }),
   ...recipes.map(row => {
     const { purchases, exit } = activity(row.id);
-    return { key: row.key, creator: row.creator, assets: row.picks.map(pick => pick.kind === "clanker" ? "clanker" : pick.key),
+    return { key: row.key, creator: row.creator, assets: row.picks.map(pick => pick.key),
       purchases: purchases.map(order => order.key), sales: exit ? ["half", "exit"] : [] };
   }),
 ];
@@ -44,13 +44,18 @@ function pools(key: string): string[] {
   return row.assets.flatMap(asset => byKey.has(asset) ? pools(asset) : [asset]);
 }
 
-test("the schedule holds every transaction of the 132 portfolios exactly once", () => {
+test("the schedule holds every transaction of the 113 portfolios exactly once", () => {
   const expected = [...new Set(portfolios.map(row => row.creator))].flatMap(id => ["creator-" + id, "revoke-" + id]);
   for (const { key, purchases, sales } of portfolios)
     expected.push(key + "-create", ...purchases.flatMap(name => [key + "-" + name + "-approve", key + "-" + name]),
       ...sales.map(name => key + "-" + name));
-  assert.equal(portfolios.length, 132);
-  assert.equal(expected.length, 472);
+  assert.equal(portfolios.length, 113);
+  assert(!portfolios.some(row => row.assets.includes("clanker")));
+  const all = batchPortfolios(originals, recipes);
+  assert(!all.some(row => row.locks.includes("clanker")));
+  assert.deepEqual(all[2].children, ["D0001", "D0002"]);
+  assert.deepEqual(all[2].locks, ["D0001", "NVDAc", "AMDc", "D0002", "AAPLc", "MSFTc"]);
+  assert.equal(expected.length, 375);
   assert.deepEqual(blocks.flat().map(step => step.key).sort(), expected.sort());
   assert(blocks.every(block => block.length <= width));
 });
@@ -86,11 +91,11 @@ test("no two transactions in a block trade through the same pool", () => {
   }
 });
 
-test("the 132 launches fit in 44 blocks at 8 per block", t => {
+test("the 113 launches fit in 36 blocks at 8 per block", t => {
   const launches = blocks.filter(block => block.some(step => step.kind === "launch"));
-  assert.equal(launches.flat().filter(step => step.kind === "launch").length, 132);
+  assert.equal(launches.flat().filter(step => step.kind === "launch").length, 113);
   t.diagnostic(`${blocks.length} blocks, ${launches.length} with launches`);
-  assert(launches.length <= 44, launches.length + " blocks hold launches");
+  assert(launches.length <= 36, launches.length + " blocks hold launches");
 });
 
 test("a stopped batch continues with only what is left", () => {

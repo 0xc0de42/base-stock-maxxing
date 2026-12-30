@@ -73,7 +73,7 @@ function journals(digit: string, end: number, endHash = hash(end)) {
   const tag = releaseTag(digit.repeat(40));
   assert(tag.kind === "ok");
   const now = new Date("2026-12-24T00:00:00.000Z"), start = { number: end - 10, hash: hash(end - 10) };
-  const funded = recordTopUp(reserveBatch({ tag: tag.value, originals: 96, curated: 36 }, start, now), { block: start, wallets: [], receipts: [] });
+  const funded = recordTopUp(reserveBatch({ tag: tag.value, originals: 96 }, start, now), { block: start, wallets: [], receipts: [] });
   const interrupted = recordOriginals(funded, start);
   return { interrupted, complete: recordComplete(interrupted, { number: end, hash: endHash }, now) };
 }

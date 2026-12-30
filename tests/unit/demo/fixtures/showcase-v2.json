@@ -1,0 +1,50 @@
+{
+  "version": "indexed-showcase-v2",
+  "ax1": {
+    "token": "0x0947FB7076BFa307796F8fd533055f6016C6cccC",
+    "issuer": "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0",
+    "hook": "0x5E320eA6278107968C119942E57d876c5F922AcC",
+    "digest": "0x54ca88486e9b413a0d4749a6aa3856ccda7a2cea8768b15e6a042504df670f5f"
+  },
+  "baskets": [
+    {
+      "name": "Chipmakers",
+      "picks": [
+        [
+          "NVDAc",
+          "60"
+        ],
+        [
+          "AMDc",
+          "40"
+        ]
+      ]
+    },
+    {
+      "name": "Base and Big Tech",
+      "picks": [
+        [
+          "AAPLc",
+          "70"
+        ],
+        [
+          "AX1",
+          "30"
+        ]
+      ]
+    },
+    {
+      "name": "Tech Basket of Baskets",
+      "picks": [
+        [
+          "D0001",
+          "50"
+        ],
+        [
+          "D0002",
+          "50"
+        ]
+      ]
+    }
+  ]
+}

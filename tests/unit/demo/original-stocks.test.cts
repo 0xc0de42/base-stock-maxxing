@@ -13,11 +13,11 @@ import { indexedSlot } from "../../../scripts/demo/showcase";
 import { testDouble } from "../../helpers/test-double.cts";
 
 // All three hashes come from the catalog of 14 stocks. Journals on running forks depend on them, so a change here breaks those forks.
-test("a longer stock catalog changes neither the 132 portfolios nor the stocks in a journal's identity", () => {
+test("a longer stock catalog changes neither the 113 portfolios nor the stocks in a journal's identity", () => {
   assert.equal(hashValue(originalStocks), "0x8353e1a641c495316dc466564d8a945024a0af41edda7df29dcfc2308b6a00d8");
   const portfolios = batchPortfolios(96, recipes);
-  assert.equal(portfolios.length, 132);
-  assert.equal(hashValue(portfolios), "0x42b89adc33bdbd10ca74c5a108df046bc38c844ba524eb459943930e8772048b");
+  assert.equal(portfolios.length, 113);
+  assert.equal(hashValue(portfolios), "0xc755bb977a08ca0dea0dc4b513a8b88fa88f570fa1c842b5ddd60ddcfeb37137");
   const picks = Array.from({ length: 96 }, (_, index) => indexedSlot(index, 96).form.picks);
   assert.equal(hashValue(picks), "0x98b145c48137fa5a4065892a528e96f4aa2113230e15979fac602cc35ca9fd09");
 });

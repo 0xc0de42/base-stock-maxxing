@@ -10,12 +10,10 @@ import { reviewRead } from "./read";
 import type { Basket, Recipe } from "./recipes";
 import { prepareApproval, prepareTrade, type Runtime } from "./trades";
 
-// Expand nested liquidity dependencies. All non-stock routes share a lock
-// because a registered multi-hop path may have the same intermediate pool.
+// Nested trades also lock every underlying stock pool.
 export function dependencies(row: Basket, rows: readonly Basket[]): string[] {
   return row.picks.flatMap(pick => {
     if (pick.kind === "stock") return [pick.key];
-    if (pick.kind === "clanker") return ["clanker"];
     const child = rows.find(r => r.key === pick.key);
     assert(child && !nested(child), "Expected a validated leaf recipe");
     return [child.key, ...dependencies(child, rows)];

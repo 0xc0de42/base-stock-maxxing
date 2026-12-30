@@ -23,6 +23,10 @@ const record = z.looseObject({
   depositPending: z.boolean().optional(), complete: z.boolean().optional(),
   block: z.int().optional(), blockHash: hashSchema.optional(),
 });
+const childProof = z.object({
+  account: addressSchema.transform(asAddress), vault: addressSchema.transform(asAddress),
+  terms: z.object({ kind: z.literal("create"), target: addressSchema.transform(asAddress) }),
+});
 type Entry = z.infer<typeof record>;
 type Seed = {
   instance: string; client: SeedClient; creator: JsonRpcSigner; trader: JsonRpcSigner; app: JsonRpcProvider;
@@ -93,6 +97,25 @@ export async function seedOriginals(input: Seed) {
     records.set(i, row);
   });
   if (indices.every(i => records.get(i)?.complete)) return;
+
+  // A resumed parent must depend on the same two reviewed, mined children.
+  // A stored creation hash alone is insufficient after restoring a checkpoint.
+  if (count >= 3 && !records.get(2)?.creation) {
+    for (const i of [0, 1]) {
+      const row = records.get(i);
+      if (!row) continue;
+      if (row.complete) {
+        await verifyLaunch(rpc, factory, slot(i), row, creator.address, trader.address);
+      } else {
+        const receipt = row.creation && await rpc.getTransactionReceipt(row.creation);
+        assert(receipt && receipt.hash === row.creation, "Missing confirmed child " + row.symbol);
+        const proof = childProof.safeParse(row.creationEvidence);
+        assert(proof.success && proof.data.account === creator.address && proof.data.vault === row.vault &&
+          proof.data.terms.target === factory, "Invalid child review " + row.symbol);
+        await verifySeedReceipt(client, receipt, row.creationEvidence);
+      }
+    }
+  }
 
   // A single bounded allowance per creator. Each vault has a separate trader allowance.
   const approvals = "seed-approvals.json";

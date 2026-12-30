@@ -13,6 +13,7 @@ import { populateRequest } from "../../../scripts/demo/populate-request";
 const sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const hash = "0x" + "1".repeat(64);
 const local = { RPC_URL: "http://127.0.0.1:8545", FRONTEND_URL: "http://127.0.0.1:34177" };
+const dev = { ...local, APP_ENV: "dev", FRONTEND_URL: "http://frontend:3000", WALLET_RPC_URL: "http://127.0.0.1:8546" };
 const staging = { ...local, ENV: "STAGING", APP_ENV: "stage", FRONTEND_URL: STAGING_APP_ORIGIN,
   DEMO_WALLET_RPC_ORIGIN: "https://rpc-stg.example.com" };
 
@@ -34,6 +35,7 @@ async function botArguments(t: test.TestContext, root: string, env: Record<strin
 
 for (const [name, env, origin, wallet] of [
   ["local", local, local.FRONTEND_URL, local.RPC_URL],
+  ["dev", dev, dev.FRONTEND_URL, dev.WALLET_RPC_URL],
   ["staging", staging, STAGING_APP_ORIGIN, staging.DEMO_WALLET_RPC_ORIGIN],
 ] as const) test(`the bot accepts the arguments the ${name} batch driver starts it with`, async t => {
   const root = mkdtempSync(join(tmpdir(), "fusion-startup-"));
@@ -73,6 +75,7 @@ test("the bot rejects incomplete batches, unknown flags and non-loopback endpoin
   assert.match(detail([...seed, "--batch", "abc", "--since", "5"]), /INVALID_RELEASE_SHA/);
   assert.match(detail([...seed, "--batch", sha, "--since", "-5"]), /since|integer/i);
   assert.match(detail([...seed, "--batch", sha, "--since", "5"], { ...staging, APP_ENV: "dev" }), /BATCH_ENDPOINT_INVALID/);
+  assert.match(detail([...seed, "--batch", sha, "--since", "5"], { ...dev, WALLET_RPC_URL: local.RPC_URL }), /BATCH_ENDPOINT_INVALID/);
   assert.match(detail([...seed, "--unknown"]), /unknown/i);
   assert.match(detail(["--run"]), /--state/);
   assert.match(detail(seed, { RPC_URL: local.RPC_URL }), /Missing demo URLs/);
