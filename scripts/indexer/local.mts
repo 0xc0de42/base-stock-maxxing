@@ -77,9 +77,20 @@ export function startAnvil(stateFile?: string) {
 // Only this helper selects a fork source. Tests may seed this disposable
 // upstream before the pin, but cannot point the fork at an external node.
 export async function startLoopbackFork(
-  options: { genesisNumber?: number; prepare?: (upstream: string) => Promise<void>; stateFile?: string } = {},
+  options: {
+    genesisNumber?: number;
+    pruneHistory?: boolean;
+    prepare?: (upstream: string) => Promise<void>;
+    stateFile?: string;
+  } = {},
 ) {
-  const upstream = await launchAnvil(["--chain-id", "8453", "--number", String(options.genesisNumber ?? 0)]);
+  const upstream = await launchAnvil([
+    "--chain-id",
+    "8453",
+    "--number",
+    String(options.genesisNumber ?? 0),
+    ...(options.pruneHistory ? ["--prune-history", "32"] : []),
+  ]);
   try {
     const source = createTestClient({ mode: "anvil", transport: http(upstream.rpc, { retryCount: 0 }) }).extend(
       publicActions,
@@ -157,6 +168,7 @@ export async function startPonder(
   generationId: string,
   endBlock?: bigint,
   pin?: ForkPin,
+  base?: { url: string; hours?: number },
 ) {
   const port = await freePort();
   const sqlUrl = `http://${host}:${port}/sql`;
@@ -190,6 +202,9 @@ export async function startPonder(
     INDEX_GENERATION_ID: generationId,
     PONDER_LOCAL_RPC_URL: rpcUrl,
     PONDER_LOCAL_PIN: pin && JSON.stringify(pin),
+    CLANKER_INDEX_ENABLED: base && "1",
+    CLANKER_BACKFILL_HOURS: base?.hours?.toString(),
+    PONDER_BASE_RPC_URL: base?.url,
     ...(Array.isArray(deployment)
       ? { PONDER_LOCAL_SOURCES: JSON.stringify(deployment) }
       : {
@@ -206,20 +221,24 @@ export async function startPonder(
   const client = createClient(sqlUrl, { schema });
   const ready = async (expectedHash: string) => {
     let throughBlock: bigint | undefined;
-    await until("Ponder head " + expectedHash, async () => {
-      service.alive();
-      if (
-        !(await fetch(new URL("/ready", sqlUrl)).then(
-          (r) => r.ok,
-          () => false,
-        ))
-      )
-        return false;
-      const [head] = await client.db.select().from(schema.streamHead);
-      if (head?.throughHash !== expectedHash) return false;
-      throughBlock = head.throughBlock;
-      return true;
-    });
+    await until(
+      "Ponder head " + expectedHash,
+      async () => {
+        service.alive();
+        if (
+          !(await fetch(new URL("/ready", sqlUrl)).then(
+            (r) => r.ok,
+            () => false,
+          ))
+        )
+          return false;
+        const head = (await client.db.select().from(schema.streamHead)).find((row) => row.streamId === "local");
+        if (head?.throughHash !== expectedHash) return false;
+        throughBlock = head.throughBlock;
+        return true;
+      },
+      base ? 180_000 : 30_000,
+    );
     assert.ok(throughBlock !== undefined);
     return { schema: namespace, scopeId, generationId, throughBlock, throughHash: expectedHash };
   };

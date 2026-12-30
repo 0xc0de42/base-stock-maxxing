@@ -107,6 +107,15 @@ const columns = {
   settlement: "event_id, vault, kind, actor, shares, quote, amounts",
 };
 
+const baseColumns = {
+  launch_window: "hours, cutoff, start_block, start_hash, pin_number, pin_hash, pin_timestamp, factories",
+  clanker_launch: "event_id, token, factory, version, position_id, paired, pair_type, pool_id, position, name, symbol",
+  source: columns.source + ", origin_chain, rpc_chain",
+  stream_head: columns.stream_head,
+  checkpoint: columns.checkpoint,
+  event_log: columns.event_log,
+};
+
 export async function publishChainViews(
   urls: { ponder: string; migrator: string },
   observed: ChainPublication,
@@ -118,10 +127,14 @@ export async function publishChainViews(
   }
   const { schema, scopeId, generationId, throughBlock, throughHash } = parsed.data;
   const namespace = escapeIdentifier(schema);
-  const relations = Object.entries(columns).map(([name, fields]) => ({
-    name,
-    fields: `scope_id, generation_id, stream_id, ${fields}`,
-  }));
+  const relations = (["local", "base"] as const).flatMap((stream) =>
+    Object.entries(stream === "local" ? columns : baseColumns).map(([name, fields]) => ({
+      stream,
+      name,
+      view: stream === "local" ? name : "base_" + name,
+      fields: `scope_id, generation_id, stream_id, ${fields}`,
+    })),
+  );
 
   // The view owner needs grantable SELECT on exactly these columns. Only
   // Ponder owns the underlying tables. No write access or sync-table grants.
@@ -140,13 +153,13 @@ export async function publishChainViews(
     // the view definition even when callers change their own session settings.
     const scope = escapeLiteral(scopeId);
     const generation = escapeLiteral(generationId);
-    for (const { name, fields } of relations) {
+    for (const { name, fields, view, stream } of relations) {
       await db.query(`
-        CREATE OR REPLACE VIEW chain_v1.${name} WITH (security_barrier = true) AS
+        CREATE OR REPLACE VIEW chain_v1.${view} WITH (security_barrier = true) AS
         SELECT ${fields} FROM ${namespace}.${name}
-        WHERE scope_id = ${scope} AND generation_id = ${generation} AND stream_id = 'local'
+        WHERE scope_id = ${scope} AND generation_id = ${generation} AND stream_id = '${stream}'
       `);
-      await db.query(`GRANT SELECT ON chain_v1.${name} TO fusion, chain_reader`);
+      if (stream === "local") await db.query(`GRANT SELECT ON chain_v1.${view} TO fusion, chain_reader`);
     }
     await db.query(`
       CREATE OR REPLACE VIEW chain_ops.active_head WITH (security_barrier = true) AS
@@ -172,6 +185,7 @@ export async function publishChainViews(
     await db.query("GRANT SELECT ON chain_ops.active_head, chain_ops.canonical_observation TO fusion");
     await db.query(await readFile(new URL("./canonical-enrichment.sql", import.meta.url), "utf8"));
 
+    await db.query(await readFile(new URL("./canonical-launches.sql", import.meta.url), "utf8"));
     await db.query(await readFile(new URL("./canonical-routes.sql", import.meta.url), "utf8"));
 
     // Compare the caller's HTTP boundary with the candidate in this same

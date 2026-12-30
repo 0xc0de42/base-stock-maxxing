@@ -27,7 +27,7 @@ export function rawEvent(
   sourceId: string,
   { block, transaction }: Position,
   entry: RawLog,
-  kind: LocalEvent["eventName"],
+  kind: LocalEvent["eventName"] | "TokenCreated" | "Launched",
 ): RawEvent {
   return {
     ...stream,

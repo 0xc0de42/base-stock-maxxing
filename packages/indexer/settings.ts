@@ -60,6 +60,9 @@ const fixture = common
     PONDER_FACTORY_BLOCK: height,
     PONDER_FACTORY_BLOCK_HASH: blockHash,
     PONDER_LOCAL_PIN: z.never().optional(),
+    PONDER_BASE_RPC_URL: z.never().optional(),
+    CLANKER_INDEX_ENABLED: z.never().optional(),
+    CLANKER_BACKFILL_HOURS: z.never().optional(),
   })
   .refine(
     ({ PONDER_FACTORY_BLOCK, PONDER_END_BLOCK }) =>
@@ -74,9 +77,24 @@ const fixture = common
     anchorHash: env.PONDER_FACTORY_BLOCK_HASH,
   }));
 
+export type BaseSettings = { url: string; pin: ForkPin; hours: number };
+const archive = z.url().refine((value) => {
+  const url = URL.parse(value);
+  return (
+    url &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1" && !!url.port))
+  );
+});
+
 const local = common
   .extend({
     PONDER_LOCAL_SOURCES: jsonSetting.pipe(localSources),
+    CLANKER_INDEX_ENABLED: z.enum(["0", "1"]).default("0"),
+    CLANKER_BACKFILL_HOURS: height.pipe(z.int().min(1).max(168)).optional(),
+    PONDER_BASE_RPC_URL: archive.optional(),
     PONDER_LOCAL_PIN: jsonSetting.pipe(forkPin).optional(),
     PONDER_FACTORY_ADDRESS: z.never().optional(),
     PONDER_FACTORY_BLOCK: z.never().optional(),
@@ -103,6 +121,13 @@ const local = common
     },
     { path: ["PONDER_LOCAL_PIN"] },
   )
+  .refine(
+    (env) =>
+      env.CLANKER_INDEX_ENABLED === "1"
+        ? !!env.PONDER_BASE_RPC_URL && !!env.PONDER_LOCAL_PIN && env.PONDER_BASE_RPC_URL !== env.PONDER_LOCAL_RPC_URL
+        : !env.PONDER_BASE_RPC_URL && env.CLANKER_BACKFILL_HOURS === undefined,
+    { path: ["CLANKER_INDEX_ENABLED"] },
+  )
   .transform((env) => {
     const sources = env.PONDER_LOCAL_SOURCES;
     const factory = sources.reduce((a, b) => (a.deploymentBlock <= b.deploymentBlock ? a : b));
@@ -111,6 +136,10 @@ const local = common
     return {
       ...shared(env),
       mode: "local" as const,
+      base:
+        env.PONDER_BASE_RPC_URL && env.PONDER_LOCAL_PIN
+          ? some({ url: env.PONDER_BASE_RPC_URL, pin: env.PONDER_LOCAL_PIN, hours: env.CLANKER_BACKFILL_HOURS ?? 1 })
+          : none<BaseSettings>(),
       sources,
       pin: env.PONDER_LOCAL_PIN ? some(env.PONDER_LOCAL_PIN) : none<ForkPin>(),
       factory: factory.contracts.factory,
@@ -122,12 +151,13 @@ const local = common
 export type IndexerSettings = z.output<typeof fixture> | z.output<typeof local>;
 export type SettingsError = { code: "INVALID_INDEXER_SETTINGS"; fields: string[] };
 
-// The fixture gets one node endpoint and one PostgreSQL login. Reject settings
-// from the wallet, launcher, archive, reader and application before connecting.
+// Reject cross-role credentials, stale provider aliases and legacy bounds before connecting.
 function belongsToAnotherRole(key: string): boolean {
   return (
-    key !== "PONDER_LOCAL_RPC_URL" &&
-    (/^(?:PG[A-Z]|RPC_|ANVIL_|WALLET_|CHAIN_READER_|BACKEND_|STAGE_|FUSION_|PINATA_|CLANKER_)/.test(key) ||
+    !["PONDER_LOCAL_RPC_URL", "PONDER_BASE_RPC_URL", "CLANKER_INDEX_ENABLED", "CLANKER_BACKFILL_HOURS"].includes(key) &&
+    (/^(?:PG[A-Z]|RPC_|ANVIL_|WALLET_|CHAIN_READER_|BACKEND_|STAGE_|FUSION_|PINATA_|CLANKER_|CATALOG_INDEX_|PONDER_BASE_)/.test(
+      key,
+    ) ||
       /(?:^|_)(?:RPC_URL|PRIVATE_KEY|SIGNER|MNEMONIC|VERIFIER|SQL_URL)(?:_|$)/.test(key))
   );
 }

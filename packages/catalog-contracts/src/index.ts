@@ -16,3 +16,4 @@ export * from "./vault-route.js";
 export * from "./nestedCatalog.js";
 export * from "./nestedSimulation.js";
 export * from "./nestedResult.js";
+export * from "./clanker-deployments.js";

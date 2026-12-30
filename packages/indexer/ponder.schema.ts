@@ -410,3 +410,41 @@ export const feeCharge = onchainTable(
     byVault: index("fee_charge_vault").on(t.scopeId, t.generationId, t.streamId, t.vault),
   }),
 );
+
+export const launchWindow = onchainTable(
+  "launch_window",
+  (t) => ({
+    ...stream(t),
+    hours: t.integer().notNull(),
+    cutoff: t.bigint().notNull(),
+    startBlock: t.bigint().notNull(),
+    startHash: t.hex().notNull(),
+    pinNumber: t.bigint().notNull(),
+    pinHash: t.hex().notNull(),
+    pinTimestamp: t.bigint().notNull(),
+    factories: t.hex().array().notNull(),
+  }),
+  (t) => ({ pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId] }) }),
+);
+
+export const clankerLaunch = onchainTable(
+  "clanker_launch",
+  (t) => ({
+    ...stream(t),
+    eventId: t.hex().notNull(),
+    token: t.hex().notNull(),
+    factory: t.hex().notNull(),
+    version: t.text().notNull(),
+    positionId: t.bigint(),
+    paired: t.hex(),
+    pairType: t.text(),
+    poolId: t.hex(),
+    position: t.jsonb().$type<{ token0: string; token1: string; fee: number }>(),
+    name: t.text(),
+    symbol: t.text(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    byToken: index("launch_token").on(t.scopeId, t.generationId, t.streamId, t.token),
+  }),
+);
