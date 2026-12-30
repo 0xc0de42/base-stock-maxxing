@@ -3,6 +3,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { Client, escapeIdentifier, escapeLiteral } from "pg";
 import { z } from "zod";
 import { indexId, indexSchema } from "../settings.js";
+import { projectionColumns } from "./projection-views.js";
 
 export type MigrationError =
   | { code: "MIGRATION_IO"; operation: "consumer" | "grant" | "publish"; reason: string }
@@ -89,6 +90,7 @@ export type ChainPublication = z.infer<typeof publication>;
 // Deliberately name the approved columns. A new onchain field or a private
 // Ponder table must not silently expand the direct-SQL contract.
 const columns = {
+  ...projectionColumns,
   source: "source_id, family, version, emitter, deployment_block, start_block, end_block, anchor_hash, abi_revision",
   native_registration: "event_id, factory, creator, vault, token, pool_id, outstanding_supply, creator_shares, venue",
   stream_head: "from_block, through_block, through_hash, revision",

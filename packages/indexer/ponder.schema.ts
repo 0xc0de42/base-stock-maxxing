@@ -283,3 +283,86 @@ export const feeBalance = onchainTable(
     pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.escrow, t.recipient, t.currency] }),
   }),
 );
+
+const vaultKey = (t: PgColumnsBuilders) => ({
+  ...stream(t),
+  vault: t.hex().notNull(),
+});
+
+export const vaultState = onchainTable(
+  "vault_state",
+  (t) => ({
+    ...vaultKey(t),
+    supply: t.bigint().notNull(),
+    closed: t.boolean().notNull(),
+    cashBalance: t.bigint(), // V2 has no retained cash account.
+    lastEventId: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.vault] }),
+  }),
+);
+
+export const vaultAsset = onchainTable(
+  "vault_asset",
+  (t) => ({
+    ...vaultKey(t),
+    assetIndex: t.integer().notNull(),
+    asset: t.hex().notNull(),
+    childVault: t.hex(),
+    collateral: t.bigint().notNull(),
+    lastEventId: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.vault, t.assetIndex] }),
+    asset: uniqueIndex("vault_asset_address").on(t.scopeId, t.generationId, t.streamId, t.vault, t.asset),
+  }),
+);
+
+export const position = onchainTable(
+  "position",
+  (t) => ({
+    ...vaultKey(t),
+    holder: t.hex().notNull(),
+    balance: t.bigint().notNull(),
+    lastEventId: t.hex().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.vault, t.holder] }),
+    byHolder: index("position_holder").on(t.scopeId, t.generationId, t.streamId, t.holder, t.vault),
+  }),
+);
+
+export const shareTransfer = onchainTable(
+  "share_transfer",
+  (t) => ({
+    ...vaultKey(t),
+    eventId: t.hex().notNull(),
+    sender: t.hex().notNull(),
+    recipient: t.hex().notNull(),
+    shares: t.bigint().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    byVault: index("share_transfer_vault").on(t.scopeId, t.generationId, t.streamId, t.vault),
+  }),
+);
+
+export const feeCharge = onchainTable(
+  "fee_charge",
+  (t) => ({
+    ...vaultKey(t),
+    eventId: t.hex().notNull(),
+    holder: t.hex().notNull(),
+    isDeposit: t.boolean().notNull(),
+    gross: t.bigint().notNull(),
+    totalFee: t.bigint().notNull(),
+    protocolFee: t.bigint().notNull(),
+    creatorFee: t.bigint().notNull(),
+    accumulationFee: t.bigint().notNull(),
+  }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.scopeId, t.generationId, t.streamId, t.eventId] }),
+    byVault: index("fee_charge_vault").on(t.scopeId, t.generationId, t.streamId, t.vault),
+  }),
+);
