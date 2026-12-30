@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,7 +18,7 @@ import { verifySources } from "../../packages/indexer/src/deployment.js";
 import { blockHash } from "../../packages/indexer/src/sources.js";
 import { createLocalRpcQueue } from "../../scripts/demo/local-rpc.cts";
 import { bytecode } from "../../scripts/indexer/anvil.mjs";
-import { host, requireOk, startLoopbackFork } from "../../scripts/indexer/local.mjs";
+import { host, requireOk, startLoopbackFork, until } from "../../scripts/indexer/local.mjs";
 import { provision } from "../../scripts/indexer/provision.mjs";
 import { prepareService } from "../../scripts/indexer/service.mjs";
 import { deployWalletForkFixture } from "../../scripts/indexer/wallet-fixture.mjs";
@@ -66,6 +68,51 @@ test("bootstrap and migration are independent of the fork, and expose only the s
   for (const role of ["api", "ponder", "reader", "publish", "unknown"])
     assert.equal((await prepareService(role, common, directory)).kind, "error");
 });
+
+test(
+  "publish retries an unavailable local head but rejects invalid credentials before polling",
+  { timeout: 15_000 },
+  async (t) => {
+    let requests = 0;
+    const server = createServer((request, response) => {
+      assert.equal(request.url, "/ready");
+      requests++;
+      response.writeHead(503).end();
+    });
+    server.listen(0, host);
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const socket = server.address();
+    assert.ok(socket && typeof socket === "object");
+    const url = "http://" + host + ":" + socket.port + "/sql";
+    function publish(ponder: string) {
+      const child = spawn(process.execPath, ["--import", "tsx", "packages/indexer/db/command.ts", "publish"], {
+        env: {
+          MIGRATOR_DATABASE_URL: common.MIGRATOR_DATABASE_URL,
+          PONDER_DATABASE_URL: ponder,
+          DATABASE_SCHEMA: common.DATABASE_SCHEMA,
+          PONDER_SQL_URL: url,
+          CHAIN_SCOPE_ID: common.CHAIN_SCOPE_ID,
+          INDEX_GENERATION_ID: common.INDEX_GENERATION_ID,
+        },
+      });
+      t.after(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      });
+      return child;
+    }
+    const refused = publish(common.MIGRATOR_DATABASE_URL);
+    assert.deepEqual(await once(refused, "exit"), [1, null]);
+    assert.equal(requests, 0);
+    const pending = publish("postgresql://ponder:other@postgres/db");
+    await until("publish retry", () => requests === 2, 6000);
+    pending.kill("SIGTERM");
+    assert.deepEqual(await once(pending, "exit"), [null, "SIGTERM"]);
+  },
+);
 
 async function installMulticall(provider: JsonRpcProvider) {
   const require = createRequire(import.meta.url);
@@ -140,6 +187,7 @@ test("the private queue provisions a pruned fork before API or wallet readiness"
   const previous = await deployWalletForkFixture(provider);
   const v2 = await previousIndex(provider, previous.settlementToken);
   const active = await deployWalletForkFixture(provider);
+  const native = await nativeDeployment(provider, active.settlementToken);
   const manifest = {
     ...active,
     fork: fork.pin,
@@ -295,4 +343,81 @@ test("the private queue provisions a pruned fork before API or wallet readiness"
       assert.equal(await readFile(file, "utf8"), clean);
     },
   );
+  await t.test("a native bundle and companion index retain one separate native registration source", async () => {
+    const bundle = join(root, "deployments.json");
+    await writeFile(
+      bundle,
+      JSON.stringify({ schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: native } }),
+    );
+    const input = { ...env, FUSION_DEPLOYMENT_FILE: bundle, FUSION_INDEX_DEPLOYMENT_FILE: env.FUSION_DEPLOYMENT_FILE };
+    requireOk(await provision(input, directory, forward));
+    const settings = requireOk(parseIndexerSettings((await service("ponder", "ponder")).env));
+    assert.equal(settings.mode, "local");
+    assert.deepEqual(
+      settings.sources.map((item) => item.issuanceModel),
+      ["clanker-vault", "clanker-vault", "deposit", "native"],
+    );
+    assert.equal(settings.sources[3].contracts.factory, native.contracts.factory.toLowerCase());
+    assert.equal(settings.sources[3].deploymentBlock, native.deploymentBlock + 5);
+    assert.equal(requireOk(await verifySources({ ...settings, rpcUrl: url })).hash, head.hash);
+  });
 });
+
+async function nativeDeployment(provider: JsonRpcProvider, settlementToken: string) {
+  const signer = await provider.getSigner(0);
+  async function deploy(path: string, types: string, ...args: unknown[]) {
+    const factory = new ContractFactory(["constructor(" + types + ")"], await bytecode(path), signer);
+    const tx = await (await factory.deploy(...args)).deploymentTransaction()?.wait();
+    assert.ok(tx?.contractAddress);
+    return tx.contractAddress;
+  }
+  const poolManager = "0x498581fF718922c3f8e6A244956aF099B2652b2b";
+  const mocks = "test/ClankerMocks.sol/";
+  const escrow = await deploy(mocks + "ClankerFeeEscrowMock", "address", poolManager);
+  const hook = await deploy(mocks + "ClankerHookMock", "address,address", poolManager, escrow);
+  const buy = await deploy(mocks + "ClankerBuyAdapterMock", "address,address", poolManager, hook);
+  const registry = await deploy(
+    mocks + "ClankerNativeFactoryMock",
+    "address,address,address,address",
+    poolManager,
+    hook,
+    buy,
+    settlementToken,
+  );
+  await (await new Contract(hook, ["function wire(address,address)"], signer).wire(registry, buy)).wait();
+  await (await new Contract(escrow, ["function setHook(address)"], signer).setHook(hook)).wait();
+  await (await new Contract(buy, ["function setFactory(address)"], signer).setFactory(registry)).wait();
+  const maxSupply = String(10n ** 24n);
+  const inventory = await deploy("common/FusionInventory.sol/FusionInventory", "address", poolManager);
+  const deploymentBlock = await provider.getBlockNumber();
+  const executor = await deploy("test/FusionCoreMocks.sol/FusionTestExecution", "address", poolManager);
+  const guard = await deploy("test/FusionCoreMocks.sol/FusionTestGuard", "");
+  const adapter = await deploy(
+    "clanker/FusionClankerAdapter.sol/FusionClankerAdapter",
+    "address,address",
+    registry,
+    buy,
+  );
+  const implementation = await deploy(
+    "common/FusionVault.sol/FusionVault",
+    "address,uint256,address,address,address,address",
+    settlementToken,
+    maxSupply,
+    adapter,
+    executor,
+    guard,
+    inventory,
+  );
+  const factory = await deploy("clanker/FusionClankerFactory.sol/FusionClankerFactory", "address", implementation);
+  return {
+    schemaVersion: 1,
+    venue: "clanker",
+    chainId: 31337,
+    executionVersion: 2,
+    native: { poolManager },
+    maxSupply,
+    settlementToken,
+    deploymentBlock,
+    contracts: { inventory, executor, guard, adapter, implementation, factory },
+  };
+}
