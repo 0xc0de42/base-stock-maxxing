@@ -65,7 +65,7 @@ export const batchContainer = (sha: string) => `${COMPOSE_PROJECT}-batch-${sha.s
 
 /**
  * Runs the one-shot bootstrap job in batch mode with the candidate image, sharing Anvil's
- * network namespace. Anvil, Caddy, backend and gateway are not touched. The job's output stays
+ * network namespace. Anvil, Caddy, backend and index workers stay running. The job's output stays
  * in the release directory; only its last non-empty line (the outcome) and exit status leave the host.
  */
 export function populateBody(composeCommand: string, directory: string, sha: string, walletOrigin: string): string {

@@ -2,22 +2,21 @@
  * The orchestrator (staging-anvil.mts) performs the host I/O; nothing here touches the network or the host. */
 import path from "node:path";
 import { z } from "zod";
-import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
-import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
-import { HOST_ROOT, VOLUMES, externalVolumes, imageId, revision, transactionId,
+import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
+import { decodeRuntime, type PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
+import { HOST_ROOT, APPLICATIONS, externalVolumes, imageDigest, releasePath, revision, transactionId, verifyTopology, type Snapshot,
   type Container, type DeployError, type JsonObject } from "./staging-policy.mjs";
 
 /** `recover` starts a stopped Anvil or re-attaches detached dependents; staging-anvil-recover-policy.mts decides which. */
-export const RESTART_REASONS = ["upstream", "config", "version", "recover"] as const;
+export const RESTART_REASONS = ["upstream", "config", "version", "recover", "cutover"] as const;
 export type RestartReason = typeof RESTART_REASONS[number];
 /** Matches stop_grace_period in deploy/compose.yaml: Anvil writes its state file on SIGTERM. */
 export const ANVIL_STOP_GRACE_SECONDS = 120;
 export const APPLICATION_STOP_GRACE_SECONDS = 90;
 export const INGRESS_STOP_GRACE_SECONDS = 30;
-/** The retired Quick Tunnel connector image; containers on it are removed by the first restart after cutover. */
-export const RETIRED_TUNNEL_IMAGE = "cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4";
-/** Services start in dependency order; Caddy last, so public HTTPS opens only on a verified chain. */
-export const START_ORDER = ["anvil", "backend", "gateway", "caddy"] as const;
+/** Public HTTPS opens only on a verified chain with a ready application. */
+export const START_ORDER = ["anvil", ...APPLICATIONS, "caddy"] as const;
+export const CUTOVER_ROOT = `${HOST_ROOT}/cutover`;
 export const BACKUP_ROOT = `${HOST_ROOT}/backups`;
 /** Same rule as canFundFirstPurchase in scripts/demo/funding.cts: 5 USDC (6 decimals) and some gas. */
 const FIRST_PURCHASE_USDC = 5_000_000n;
@@ -42,67 +41,29 @@ export function restartContext(env: Record<string, string | undefined>): Result<
 export const restartDirectory = (context: Pick<RestartContext, "sha" | "transaction">) => `${HOST_ROOT}/releases/${context.sha}-anvil-${context.transaction}`;
 export const backupDirectory = (context: Pick<RestartContext, "transaction">) => `${BACKUP_ROOT}/anvil-${context.transaction}`;
 
-export interface RestartTopology { anvil: Container; backend: Container; gateway: Container; ingress: Option<Container>; retired: Container[] }
+export type RestartTopology = Snapshot["containers"];
 
-/**
- * The runtime before a restart. Unlike a release preflight this accepts the pre-cutover shape (no Caddy,
- * Quick Tunnel connectors, no published ports), because the restart is what installs the fixed ingress.
- */
 export function restartTopology(containers: Container[]): Result<RestartTopology, DeployError> {
-  return topologyOf(containers, "serving");
+  return verifyTopology(containers);
 }
 
-/** The same shape with Anvil stopped (reason `recover`): its dependents may be in any state, they are replaced. */
 export function stoppedTopology(containers: Container[]): Result<RestartTopology, DeployError> {
-  return topologyOf(containers, "anvil-stopped");
-}
-
-function topologyOf(containers: Container[], origin: RestartOrigin): Result<RestartTopology, DeployError> {
-  const one = (service: string) => containers.filter(container => container.service === service);
-  const [anvil, ...extraAnvil] = one("anvil"), [backend, ...extraBackend] = one("backend"), [gateway, ...extraGateway] = one("gateway");
-  const caddies = one("caddy");
-  if (!anvil || !backend || !gateway || extraAnvil.length || extraBackend.length || extraGateway.length || caddies.length > 1)
-    return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
-  switch (origin) {
-    case "serving":
-      if (!anvil.running || anvil.health !== "healthy" || !backend.running || backend.health !== "healthy" || !gateway.running)
-        return err({ code: "STAGING_CONTAINERS_UNHEALTHY" });
-      break;
-    case "anvil-stopped":
-      if (anvil.running) return err({ code: "ANVIL_NOT_STOPPED" });
-      break;
-  }
-  const others = containers.filter(container => !["anvil", "backend", "gateway", "caddy"].includes(container.service));
-  const retired = others.filter(container => container.imageRef === RETIRED_TUNNEL_IMAGE);
-  if (others.some(container => container.running && container.imageRef !== RETIRED_TUNNEL_IMAGE)) return err({ code: "UNREVIEWED_STAGING_CONTAINER" });
-  const [caddy] = caddies;
-  for (const container of [backend, gateway, ...caddies, ...retired.filter(item => item.running)]) {
-    if (container.networkMode !== "container:" + anvil.id) return err({ code: "SHARED_ANVIL_NAMESPACE_REQUIRED" });
-  }
-  const has = (container: Container, name: string, destination: string, writable: boolean) =>
-    container.mounts.some(mount => mount.type === "volume" && mount.name === name && mount.destination === destination && mount.writable === writable);
-  if (!has(anvil, VOLUMES[0], "/demo", true) || !has(anvil, VOLUMES[2], "/cache", true) ||
-    !has(backend, VOLUMES[0], "/demo", false) || !has(backend, VOLUMES[1], "/var/lib/fusion", true))
-    return err({ code: "PERSISTENT_VOLUME_MAPPING_CHANGED" });
-  if (!imageId(backend.imageId) || !imageId(gateway.imageId)) return err({ code: "INVALID_CONTAINER_INSPECTION" });
-  return ok({ anvil, backend, gateway, ingress: caddy ? some(caddy) : none(), retired });
+  return verifyTopology(containers, "anvil-stopped");
 }
 
 export type StopStep = { service: string; id: string; graceSeconds: number };
 /** Whether the restart begins from a serving runtime or from a stopped Anvil (reason `recover`). */
-export type RestartOrigin = "serving" | "anvil-stopped";
+export type RestartOrigin = "serving" | "anvil-stopped" | "cutover";
 export interface RestartPlan {
   reason: RestartReason;
   origin: RestartOrigin;
-  /** Image IDs the restarted services run; application images never change in a restart. */
-  images: { anvil: string; backend: string; gateway: string };
+  /** The application workers and API run one matching image. */
+  images: { anvil: string; backend: string };
   /** In order: public ingress, then the applications, so the chain is quiet before Anvil stops. */
   quiesce: StopStep[];
   anvil: StopStep;
-  /** Retired Quick Tunnel connectors (running or stopped). */
-  retired: string[];
   /** Stopped containers removed, only once the new configuration is in place, before Anvil is recreated:
-   * the old applications and ingress join the old Anvil's namespace and must not outlive it. */
+   * the private workers must leave the old Anvil namespace before it can be replaced. */
   remove: string[];
   changes: { anvilImage: boolean; anvilBinary: boolean; anvilEnv: boolean };
 }
@@ -136,6 +97,7 @@ export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> 
   // Only `recover` starts from a stopped Anvil; the other reasons need the serving runtime they compare against.
   if ((input.reason === "recover") !== (binary.kind === "stopped")) return err({ code: "RESTART_REASON_NOT_APPLICABLE" });
   switch (input.reason) {
+    case "cutover": return err({ code: "CUTOVER_REQUIRES_OFFLINE_CHECKPOINT" });
     case "recover":
       if (changes.anvilBinary) return err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" });
       break;
@@ -150,19 +112,16 @@ export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> 
       if (changes.anvilBinary) return err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" });
       break;
   }
-  const ingress = topology.ingress.kind === "some" ? [topology.ingress.value] : [];
   const step = (container: Container, graceSeconds: number): StopStep => ({ service: container.service, id: container.id, graceSeconds });
-  const quiesce = [...ingress, ...topology.retired.filter(container => container.running)].map(container => step(container, INGRESS_STOP_GRACE_SECONDS))
-    .concat([step(topology.gateway, APPLICATION_STOP_GRACE_SECONDS), step(topology.backend, APPLICATION_STOP_GRACE_SECONDS)]);
-  const retired = topology.retired.map(container => container.id);
+  const quiesce = [step(topology.ingress, INGRESS_STOP_GRACE_SECONDS),
+    ...[...APPLICATIONS].reverse().map(service => step(topology[service], APPLICATION_STOP_GRACE_SECONDS))];
   return ok({
     reason: input.reason,
     origin: binary.kind === "running" ? "serving" : "anvil-stopped",
-    images: { anvil: anvilImage, backend: topology.backend.imageId, gateway: topology.gateway.imageId },
+    images: { anvil: anvilImage, backend: topology.backend.imageId },
     quiesce,
     anvil: step(topology.anvil, ANVIL_STOP_GRACE_SECONDS),
-    retired,
-    remove: [...new Set([...quiesce.map(item => item.id), ...retired])],
+    remove: quiesce.map(item => item.id),
     changes,
   });
 }
@@ -171,7 +130,7 @@ export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> 
 export function restartOverride(images: RestartPlan["images"]): JsonObject {
   const app = (image: string) => ({ image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } });
   return {
-    services: { anvil: { image: images.anvil, pull_policy: "never" }, backend: app(images.backend), gateway: app(images.gateway),
+    services: { anvil: { image: images.anvil, pull_policy: "never" }, ...Object.fromEntries(APPLICATIONS.map(service => [service, app(images.backend)])),
       caddy: { pull_policy: "never" } },
     volumes: externalVolumes(),
   };
@@ -196,6 +155,30 @@ export type AnvilState = z.infer<typeof anvilStateSchema>;
 export function anvilState(input: unknown): Result<AnvilState, DeployError> {
   const parsed = anvilStateSchema.safeParse(input);
   return parsed.success ? ok(parsed.data) : err({ code: "ANVIL_STATE_INVALID" });
+}
+
+export interface CutoverProof { runtime: PublicRuntime; state: AnvilState; indexGeneration: string; image: string }
+
+const cutover = z.strictObject({
+  sourceSha: z.string().refine(revision),
+  current: z.string().refine(releasePath),
+  image: z.string().refine(imageDigest),
+  binarySha256: z.string().regex(/^[a-f0-9]{64}$/),
+  indexGeneration: z.string().regex(/^g[a-f0-9]{1,37}$/),
+  runtime: z.unknown(),
+  state: anvilStateSchema,
+});
+
+/** The first switch cannot infer a baseline from the new application. Require independently recorded evidence. */
+export function cutoverProof(input: unknown, sha: string, current: string, binary: string): Result<CutoverProof, DeployError> {
+  const parsed = cutover.safeParse(input);
+  const invalid = err({ code: "INVALID_CUTOVER_CHECKPOINT" });
+  if (!parsed.success || parsed.data.sourceSha !== sha || parsed.data.current !== current || parsed.data.binarySha256 !== binary) return invalid;
+  const { state, image, indexGeneration } = parsed.data;
+  const runtime = decodeRuntime(parsed.data.runtime);
+  if (runtime.kind === "error" || runtime.value.manifest.executionVersion !== 5 || state.head.hash !== state.checkpointHash ||
+    runtime.value.manifest.routePolicyVersion !== 1 || BigInt(state.head.number) < runtime.value.manifest.deploymentBlock || chainReady(state, runtime.value).kind === "error") return invalid;
+  return ok({ runtime: runtime.value, state, image, indexGeneration });
 }
 
 export const fundedAccounts = (state: AnvilState) =>
@@ -258,22 +241,19 @@ export type RestartPhase = typeof RESTART_PHASES[number];
 export type Recovery =
   | { kind: "none" }
   | { kind: "retire" }
-  | { kind: "resume-previous"; restoreEnv: boolean }
+  | { kind: "resume-previous" }
   | { kind: "leave-stopped"; restoreEnv: boolean }
   | { kind: "manual" };
 
-/**
- * What a failed restart may undo automatically. Until the new containers are created, the stopped originals
- * still exist and can be started again (with the previous anvil.env). After that, an operator decides.
- * From a stopped Anvil there is nothing serving to resume: the originals stay stopped, as they were found.
- */
+/** Before stopping Anvil, dependents can resume against the same instance. A stopped node
+ * requires fresh instance evidence and a new generation before ingress can be reopened. */
 export function recoveryFor(phase: RestartPhase, origin: RestartOrigin): Recovery {
-  const undo = (restoreEnv: boolean): Recovery => origin === "serving" ? { kind: "resume-previous", restoreEnv } : { kind: "leave-stopped", restoreEnv };
   switch (phase) {
     case "committed": case "restored": return { kind: "none" };
     case "preparing": case "prepared": return { kind: "retire" };
-    case "stopping": case "stopped": case "backed-up": return undo(false);
-    case "configured": return undo(true);
+    case "stopping": return origin === "serving" ? { kind: "resume-previous" } : { kind: "leave-stopped", restoreEnv: false };
+    case "stopped": case "backed-up": return origin === "serving" ? { kind: "manual" } : { kind: "leave-stopped", restoreEnv: false };
+    case "configured": return origin === "serving" ? { kind: "manual" } : { kind: "leave-stopped", restoreEnv: true };
     case "starting": case "started": case "failed": return { kind: "manual" };
   }
 }
@@ -283,5 +263,5 @@ export function parsePhase(value: string): Result<RestartPhase, DeployError> {
   return phase ? ok(phase) : err({ code: "UNKNOWN_RESTART_PHASE" });
 }
 
-/** Restarting the stopped originals reverses the stop order: Anvil first, then applications, then ingress. */
-export const resumeOrder = (plan: RestartPlan): StopStep[] => [plan.anvil, ...[...plan.quiesce].reverse()];
+/** Quiescence failed while the original Anvil is still serving. Reopen ingress last. */
+export const resumeOrder = (plan: RestartPlan): StopStep[] => [...plan.quiesce].reverse();

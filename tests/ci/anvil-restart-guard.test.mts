@@ -11,7 +11,7 @@ import { fixture } from "./staging-fixture.mjs";
 import { renderStageCompose } from "./stage-compose.mjs";
 
 /** Anvil stays stopped after a crash or reboot; the services in its namespace keep restarting on their own. */
-const EXPECTED_RESTART = { anvil: "no", backend: "unless-stopped", gateway: "unless-stopped", caddy: "unless-stopped" } as const;
+const EXPECTED_RESTART = { anvil: "no", backend: "unless-stopped", reader: "unless-stopped", ponder: "unless-stopped", postgres: "unless-stopped", caddy: "unless-stopped" } as const;
 const renderedServices = z.object({ services: z.record(z.string(), z.object({ restart: z.string().optional() }).passthrough()) });
 
 function restartPolicyProblems(config: unknown): string[] {
@@ -37,17 +37,18 @@ test("the rendered staging stack never restarts Anvil automatically, while its d
   // What releases and the manual restart actually deploy: the same files plus their release.override.json.
   const image = "sha256:" + "b".repeat(64);
   assert.deepEqual(renderedPolicy(composeOverride(fixture().before, image)), []);
-  assert.deepEqual(renderedPolicy(restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: image, gateway: image })), []);
+  assert.deepEqual(renderedPolicy(restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: image })), []);
 });
 
 test("the restart policy check rejects any other policy, including an override that brings back unless-stopped", () => {
   const services = (anvil: Record<string, string>) => ({ services: { anvil, backend: { restart: "unless-stopped" },
-    gateway: { restart: "unless-stopped" }, caddy: { restart: "unless-stopped" } } });
+    reader: { restart: "unless-stopped" }, ponder: { restart: "unless-stopped" }, postgres: { restart: "unless-stopped" }, caddy: { restart: "unless-stopped" } } });
   for (const policy of ["unless-stopped", "always", "on-failure", "on-failure:3"])
     assert.deepEqual(restartPolicyProblems(services({ restart: policy })), [`anvil: restart ${JSON.stringify(policy)}, expected "no"`]);
   assert.deepEqual(restartPolicyProblems(services({})), ['anvil: restart unset, expected "no"']);
   assert.deepEqual(restartPolicyProblems({ services: { anvil: { restart: "no" } } }), [
-    'backend: restart unset, expected "unless-stopped"', 'gateway: restart unset, expected "unless-stopped"', 'caddy: restart unset, expected "unless-stopped"']);
+    'backend: restart unset, expected "unless-stopped"', 'reader: restart unset, expected "unless-stopped"', 'ponder: restart unset, expected "unless-stopped"',
+    'postgres: restart unset, expected "unless-stopped"', 'caddy: restart unset, expected "unless-stopped"']);
   assert.deepEqual(renderedPolicy({ services: { anvil: { restart: "unless-stopped" } } }), ['anvil: restart "unless-stopped", expected "no"']);
 });
 
@@ -71,9 +72,9 @@ test("the manual restart script is exempt because it does change Anvil's lifecyc
 
 test("an Anvil command injected into the real release script is caught", () => {
   const source = readFileSync("scripts/deploy/staging-release.mts", "utf8");
-  for (const [from, to] of [["stop --timeout 90 gateway backend", "stop --timeout 90 gateway backend anvil"],
-    ["--force-recreate gateway\\n", "--force-recreate gateway anvil\\n"],
-    ["up -d --no-deps --no-build --pull never --force-recreate gateway", "up -d --no-build --pull never --force-recreate gateway"]] as const) {
+  for (const [from, to] of [["stop --timeout 90 backend reader ponder", "stop --timeout 90 backend reader ponder anvil"],
+    ["--force-recreate --wait --wait-timeout 300 reader ponder\\n", "--force-recreate --wait --wait-timeout 300 reader ponder anvil\\n"],
+    ["up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder", "up -d --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder"]] as const) {
     assert.ok(source.includes(from), from);
     assert.notDeepEqual(anvilLifecycleViolations(source.replace(from, to), "typescript"), [], to);
   }
@@ -98,8 +99,8 @@ const violating: Array<[SourceKind, string, LifecycleReason]> = [
   ["shell", "aws lightsail reboot-instance --instance-name fusion-staging-tokyo", "STOPS_DOCKER_OR_HOST"],
   ["shell", "then sudo reboot", "STOPS_DOCKER_OR_HOST"],
   ["typescript", "const body = `${compose(sourceFiles(plan), plan.image)} restart anvil\\n`;", "TARGETS_ANVIL"],
-  ["typescript", "`timeout 120 ${deployedCompose(plan)} up -d --no-build --force-recreate gateway\\n`", "STARTS_DEPENDENCIES"],
-  ["typescript", "`${previousCompose} stop --timeout 90 gateway backend ` +\n    `anvil\\n` +", "TARGETS_ANVIL"],
+  ["typescript", "`timeout 120 ${deployedCompose(plan)} up -d --no-build --force-recreate --wait --wait-timeout 300 reader ponder\\n`", "STARTS_DEPENDENCIES"],
+  ["typescript", "`${previousCompose} stop --timeout 90 backend reader ponder ` +\n    `anvil\\n` +", "TARGETS_ANVIL"],
   ["typescript", "`${compose(files, image)} up -d --no-deps ${\"anvil\"}`", "TARGETS_ANVIL"],
   ["typescript", "`docker stop --time 120 ${q(plan.before.containers.anvil.id)} >/dev/null\\n`", "TARGETS_ANVIL"],
   ["typescript", "spawnSync(\"docker\", [\"compose\", \"-p\", project, \"restart\", \"anvil\"]);", "TARGETS_ANVIL"],
@@ -126,7 +127,7 @@ const harmless: Array<[SourceKind, string]> = [
   ["shell", "docker stop --time 90 'fusion-lightsail-batch-0123456789ab' >/dev/null"],
   ["shell", "echo 'Anvil restarts only through the manual staging-anvil workflow.'"],
   ["shell", "test -x /opt/base-stock/bin/anvil && rm -f /opt/base-stock/deployment.active"],
-  ["typescript", "`${compose([directory + \"/previous.compose.json\"], plan.before.containers.anvil.imageId)} stop --timeout 90 gateway backend\\n`"],
+  ["typescript", "`${compose([directory + \"/previous.compose.json\"], plan.before.containers.anvil.imageId)} stop --timeout 90 backend reader ponder\\n`"],
   ["typescript", "`timeout --signal=TERM --kill-after=15s 330 ${deployedCompose(plan)} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend\\n`"],
   ["typescript", "`timeout 600 ${composeCommand} --profile jobs run --rm --no-deps -T ` +\n    `--name ${q(name)} -e ${q(\"A=\" + b)} bootstrap node bootstrap.cjs --batch ${q(sha)} `"],
   ["typescript", "const healthcheck = [\"CMD\", \"node\", \"/app/scripts/demo/runtime.cts\", \"health-anvil\"];"],

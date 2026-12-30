@@ -1,17 +1,17 @@
 /** Pure decisions for the manual restart reason `recover`. It covers exactly two states:
  * A. Anvil stopped (OOM kill, crash, host reboot): record its exit evidence, then the full restart path starts it.
- * B. Anvil serving, but backend, gateway or Caddy outside its current network namespace: only those three are
+ * B. Anvil serving, but Ponder or the reader outside its current network namespace: only those two are
  *    recreated, Anvil is never stopped or recreated.
  * The host I/O lives in staging-anvil-recover.mts (state B, evidence) and staging-anvil.mts (state A). */
 import { z } from "zod";
 import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
-import { HOST_ROOT, INGRESS_IMAGE, INGRESS_PORTS, VOLUMES, configPath, imageId, type Container, type DeployError } from "./staging-policy.mjs";
+import { HOST_ROOT, verifyTopology, type Snapshot, type Container, type DeployError } from "./staging-policy.mjs";
 
 /** The reviewed host binary that compose.yaml bind-mounts at /usr/local/bin/anvil (BASE_ANVIL_PATH in compose.env). */
 export const ANVIL_BINARY_PATH = `${HOST_ROOT}/bin/anvil`;
 export const EXIT_LOG_LINES = 200;
 const LOG_LINE_CHARS = 500;
-export const DEPENDENTS = ["backend", "gateway", "caddy"] as const;
+export const DEPENDENTS = ["reader", "ponder"] as const;
 export type Dependent = typeof DEPENDENTS[number];
 
 /** Which `recover` state applies, decided from Anvil alone. A running but unhealthy Anvil is neither state. */
@@ -87,40 +87,15 @@ export function sanitizedLog(text: string, secrets: readonly string[]): string[]
 }
 
 /** State B: a serving Anvil and the fixed-ingress dependents created from the current release. */
-export interface ReattachTopology { anvil: Container; backend: Container; gateway: Container; ingress: Container }
+export type ReattachTopology = Snapshot["containers"];
 
-/**
- * Backend and gateway were created by the current release or restart, so their Compose files are one of its
- * accepted file sets: a release creates them from its rendered `candidate.compose.json`, a restart from its
- * `deploy/` files. Caddy may come from an earlier restart. Everything is checked except the dependents' health,
- * which is what a detached namespace breaks.
- */
+/** Only the two private chain clients join Anvil. Their images and configuration still belong to this release. */
 export function reattachTopology(containers: Container[], accepted: readonly (readonly string[])[]): Result<ReattachTopology, DeployError> {
-  const one = (service: string) => containers.filter(container => container.service === service);
-  const [anvil, ...extraAnvil] = one("anvil"), [backend, ...extraBackend] = one("backend"), [gateway, ...extraGateway] = one("gateway");
-  const [ingress, ...extraIngress] = one("caddy");
-  if (!anvil || !backend || !gateway || extraAnvil.length || extraBackend.length || extraGateway.length || extraIngress.length)
-    return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
-  if (!ingress) return err({ code: "RECOVER_INGRESS_REQUIRED" });
-  if (!anvil.running || anvil.health !== "healthy") return err({ code: "RECOVER_ANVIL_UNHEALTHY" });
-  if (containers.some(container => !["anvil", ...DEPENDENTS].includes(container.service) && container.running))
-    return err({ code: "UNREVIEWED_STAGING_CONTAINER" });
-  if (ingress.imageRef !== INGRESS_IMAGE) return err({ code: "UNREVIEWED_STAGING_INGRESS" });
-  if (JSON.stringify(anvil.ports) !== JSON.stringify(INGRESS_PORTS) || [backend, gateway, ingress].some(container => container.ports.length !== 0))
-    return err({ code: "UNEXPECTED_PUBLIC_CONTAINER_PORT" });
-  if ([backend, gateway, ingress].some(container => container.networkMode !== "container:" + anvil.id))
-    return err({ code: "SHARED_ANVIL_NAMESPACE_REQUIRED" });
-  const has = (container: Container, name: string, destination: string, writable: boolean) =>
-    container.mounts.some(mount => mount.type === "volume" && mount.name === name && mount.destination === destination && mount.writable === writable);
-  if (!has(anvil, VOLUMES[0], "/demo", true) || !has(anvil, VOLUMES[2], "/cache", true) || !has(backend, VOLUMES[0], "/demo", false) ||
-    !has(backend, VOLUMES[1], "/var/lib/fusion", true) || !has(ingress, VOLUMES[3], "/data", true))
-    return err({ code: "PERSISTENT_VOLUME_MAPPING_CHANGED" });
-  if (![backend, gateway, ingress].every(container => imageId(container.imageId))) return err({ code: "INVALID_CONTAINER_INSPECTION" });
+  const topology = verifyTopology(containers, "reattach");
+  if (topology.kind === "error") return topology;
   const fromCurrent = (container: Container) => accepted.some(files => JSON.stringify(container.configFiles) === JSON.stringify(files));
-  if ([backend, gateway].some(container => !fromCurrent(container)) ||
-    ingress.configFiles.length === 0 || ingress.configFiles.some(file => !configPath(file)))
-    return err({ code: "RECOVER_CONFIGURATION_MISMATCH" });
-  return ok({ anvil, backend, gateway, ingress });
+  if (DEPENDENTS.some(service => !fromCurrent(topology.value[service]))) return err({ code: "RECOVER_CONFIGURATION_MISMATCH" });
+  return topology;
 }
 
 /** Network namespace of each container's main process: `<id> net:[<inode>]`, or `<id> none` without a process. */
@@ -146,7 +121,8 @@ export function detachedDependents(topology: ReattachTopology, namespaces: Reado
   const anvil = namespaces.get(topology.anvil.id);
   if (!anvil || anvil.kind === "none") return err({ code: "ANVIL_NAMESPACE_UNREADABLE" });
   const detached: Detached[] = [];
-  for (const [service, container] of [["backend", topology.backend], ["gateway", topology.gateway], ["caddy", topology.ingress]] as const) {
+  for (const service of DEPENDENTS) {
+    const container = topology[service];
     const namespace = namespaces.get(container.id);
     if (!container.running || !namespace || namespace.kind === "none") detached.push({ service, id: container.id, cause: "not-running" });
     else if (namespace.value !== anvil.value) detached.push({ service, id: container.id, cause: "other-namespace" });

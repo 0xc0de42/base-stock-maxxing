@@ -75,7 +75,7 @@ export function renderAnvilEnv(template: string, upstream: UpstreamUrl): Result<
   if (settings[UPSTREAM_KEY] !== "") return err({ code: "ANVIL_ENV_TEMPLATE_CONTAINS_UPSTREAM" });
   if (settings.APP_ENV !== "stage") return err({ code: "ANVIL_ENV_TEMPLATE_NOT_STAGE" });
   if (settings.ANVIL_ORIGIN_ID !== ANVIL_ORIGIN_ID) return err({ code: "UNREVIEWED_ANVIL_ORIGIN_ID" });
-  const launcher = anvilSettings({ ...settings, [UPSTREAM_KEY]: upstream.reveal() });
+  const launcher = anvilSettings({ ...settings, [UPSTREAM_KEY]: upstream.reveal() }, "indexed-fork");
   if (launcher.kind === "error") return err({ code: "INVALID_ANVIL_ENV_TEMPLATE", operation: launcher.error });
   if (launcher.value.ANVIL_COMPUTE_UNITS_PER_SECOND > UPSTREAM_COMPUTE_UNITS_PER_SECOND)
     return err({ code: "ANVIL_COMPUTE_UNITS_ABOVE_UPSTREAM_PLAN" });

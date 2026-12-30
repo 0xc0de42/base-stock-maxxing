@@ -1,7 +1,7 @@
 /** Host I/O for the restart reason `recover` (decisions in staging-anvil-recover-policy.mts):
  * the exit evidence of a stopped Anvil (state A, whose restart then runs in staging-anvil.mts), and the
- * re-attachment of detached dependents to a serving Anvil (state B). State B recreates only backend, gateway
- * and Caddy from the current release's Compose files; it never stops, starts or recreates Anvil. */
+ * re-attachment of detached dependents to a serving Anvil (state B). State B recreates only the reader
+ * and Ponder from the current release's Compose files; it never stops, starts or recreates Anvil. */
 import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { upstreamSecrets } from "./staging-anvil-env.mjs";
@@ -50,7 +50,7 @@ async function namespaces(host: Host, ids: string[]) {
   return result.kind === "error" ? result : namespaceReport(result.value, ids);
 }
 
-const idsOf = (topology: ReattachTopology) => [topology.anvil, topology.backend, topology.gateway, topology.ingress].map(container => container.id);
+const idsOf = (topology: ReattachTopology) => [topology.anvil, topology.reader, topology.ponder].map(container => container.id);
 const anvilGuard = (anvil: Container) =>
   `test "$(docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}}' ${q(anvil.id)})" = ${q(anvilIdentity(anvil))}\n`;
 
@@ -83,10 +83,10 @@ async function begin(host: Host, request: RestartRequest, found: Reattachment): 
   return result.kind === "error" ? result : ok(undefined);
 }
 
-/** Backend first and healthy, then gateway, then Caddy, each with --no-deps so Compose leaves Anvil alone. */
+/** Only the reader and Ponder, each with --no-deps so Compose leaves Anvil alone. */
 async function reattach(host: Host, request: RestartRequest, found: Reattachment): Promise<Result<void, DeployError>> {
   const { context } = request, deployed = compose(deployComposeFiles(found.current), found.topology.backend.imageId);
-  const up = (service: typeof DEPENDENTS[number]) => service === "backend"
+  const up = (service: typeof DEPENDENTS[number]) => service === "ponder"
     ? `timeout --signal=TERM --kill-after=15s 630 ${deployed} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 600 ${service}\n`
     : `timeout --signal=TERM --kill-after=15s 120 ${deployed} up -d --no-deps --no-build --pull never --force-recreate ${service}\n`;
   const result = await host(lock(ownerGuard(context) + anvilGuard(found.topology.anvil) + setPhase(context, "starting") +
@@ -100,16 +100,18 @@ const FATAL = ["ANVIL_CHANGED_DURING_RECOVERY", "RESTARTED_IMAGE_MISMATCH", "DEP
 async function verifyOnce(host: Host, request: RestartRequest, found: Reattachment): Promise<Result<void, DeployError>> {
   const inspected = await containers(host);
   if (inspected.kind === "error") return inspected;
-  const topology = verifyTopology(inspected.value, true);
+  const topology = verifyTopology(inspected.value);
   if (topology.kind === "error") return topology;
-  const { anvil, backend, gateway, ingress } = topology.value, before = found.topology;
+  const now = topology.value, before = found.topology;
+  const { anvil } = now;
   const unchanged = anvilUnchanged(before.anvil, anvil);
   if (unchanged.kind === "error") return unchanged;
-  if (backend.imageId !== before.backend.imageId || gateway.imageId !== before.gateway.imageId || ingress.imageId !== before.ingress.imageId)
-    return err({ code: "RESTARTED_IMAGE_MISMATCH" });
-  if ([backend.id, gateway.id, ingress.id].some(id => [before.backend.id, before.gateway.id, before.ingress.id].includes(id)))
-    return err({ code: "DEPENDENTS_NOT_RECREATED" });
-  const now = { anvil, backend, gateway, ingress };
+  for (const service of ["postgres", "backend", "ingress"] as const) {
+    if (now[service].id !== before[service].id || now[service].startedAt !== before[service].startedAt ||
+      now[service].restarts !== before[service].restarts) return err({ code: "PRESERVED_CONTAINER_CHANGED" });
+  }
+  if (DEPENDENTS.some(service => now[service].imageId !== before[service].imageId)) return err({ code: "RESTARTED_IMAGE_MISMATCH" });
+  if (DEPENDENTS.some(service => now[service].id === before[service].id)) return err({ code: "DEPENDENTS_NOT_RECREATED" });
   const attached = await namespaces(host, idsOf(now));
   if (attached.kind === "error") return attached;
   const detached = detachedDependents(now, attached.value);

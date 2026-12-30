@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fixture } from "./staging-fixture.mjs";
-import { ANVIL_STOP_GRACE_SECONDS, RESTART_PHASES, RETIRED_TUNNEL_IMAGE, START_ORDER, anvilState, backupFits, chainContinues,
+import { ANVIL_STOP_GRACE_SECONDS, RESTART_PHASES, START_ORDER, anvilState, backupFits, chainContinues,
   chainPreserved, chainReady, fundedAccounts, planRestart, recoveryFor, restartContext, restartDirectory, restartOverride,
   restartTopology, resumeOrder, runtimePreserved, stopOutcome, stoppedTopology, type AnvilState, type PlanInput, type RestartTopology } from "../../scripts/deploy/staging-anvil-policy.mjs";
-import { INGRESS_IMAGE, VOLUMES, releasePath, type Container } from "../../scripts/deploy/staging-policy.mjs";
+import { INGRESS_IMAGE, externalVolumes, releasePath, type Container } from "../../scripts/deploy/staging-policy.mjs";
 
 const code = (result: { kind: string; error?: { code: string } }) => result.kind === "error" ? result.error?.code : "ok";
 const SHA = "4".repeat(40);
@@ -16,18 +16,10 @@ function dispatch(overrides: Record<string, string | undefined> = {}) {
     RUNNER_TEMP: "/runner/tmp", FUSION_SSH_CONFIG: "/runner/tmp/fusion-access-77-1/ssh_config", RESTART_REASON: "upstream", ...overrides };
 }
 
-/** The live host before cutover: no Caddy, two Quick Tunnel connectors and no published ports. */
-function preCutover(): Container[] {
-  const { anvil, backend, gateway } = fixture().before.containers;
-  const tunnel = (digit: string): Container => ({ ...gateway, id: digit.repeat(64), service: "tunnel-" + digit, imageRef: RETIRED_TUNNEL_IMAGE,
-    imageId: "sha256:" + digit.repeat(64), environment: [], health: null });
-  return [{ ...anvil, ports: [] }, backend, gateway, tunnel("e"), tunnel("9")];
+function serving(): Container[] {
+  return Object.values(fixture().before.containers);
 }
-function postCutover(): Container[] {
-  const { anvil, backend, gateway, ingress } = fixture().before.containers;
-  return [anvil, backend, gateway, ingress];
-}
-function topology(containers = preCutover()): RestartTopology {
+function topology(containers = serving()): RestartTopology {
   const parsed = restartTopology(containers);
   assert.equal(parsed.kind, "ok", code(parsed));
   if (parsed.kind !== "ok") throw new Error("unreachable");
@@ -66,36 +58,17 @@ test("only a master workflow dispatch with a reviewed reason may restart Anvil",
   ] as const) assert.equal(code(restartContext(dispatch(overrides))), expected, JSON.stringify(overrides));
 });
 
-test("the pre-cutover tunnel topology and the fixed-ingress topology are both restartable", () => {
-  const before = topology();
-  assert.equal(before.ingress.kind, "none");
-  assert.deepEqual(before.retired.map(container => container.id), ["e".repeat(64), "9".repeat(64)]);
-  const after = topology(postCutover());
-  assert.equal(after.ingress.kind, "some");
-  assert.deepEqual(after.retired, []);
-  // A stopped leftover connector is still retired; a stopped unknown container is left alone.
-  const [anvil, backend, gateway, tunnel] = preCutover();
-  assert.ok(anvil && backend && gateway && tunnel);
-  const stoppedTunnel = { ...tunnel, running: false, networkMode: "container:" + "0".repeat(64) };
-  const stoppedOther = { ...gateway, id: "7".repeat(64), service: "debug", imageRef: "busybox", running: false };
-  assert.deepEqual(topology([anvil, backend, gateway, stoppedTunnel, stoppedOther]).retired.map(item => item.id), [tunnel.id]);
-});
-
-test("an unexpected or unhealthy runtime is refused before any mutation", () => {
-  const [anvil, backend, gateway, tunnel] = preCutover();
-  assert.ok(anvil && backend && gateway && tunnel);
-  const { ingress } = fixture().before.containers;
+test("a legacy, incomplete or unhealthy runtime is refused before any mutation", () => {
+  const { anvil, backend, reader, ponder, ingress, postgres } = fixture().before.containers;
+  const extra = { ...reader, id: "8".repeat(64), service: "sidecar", imageRef: "busybox" };
   const cases: Array<[Container[], string]> = [
-    [[anvil, backend, gateway, { ...tunnel, imageRef: "cloudflare/cloudflared:latest" }], "UNREVIEWED_STAGING_CONTAINER"],
-    [[anvil, backend, gateway, { ...gateway, id: "8".repeat(64), service: "sidecar", imageRef: "busybox" }], "UNREVIEWED_STAGING_CONTAINER"],
-    [[anvil, backend, backend, gateway], "AMBIGUOUS_STAGING_CONTAINERS"],
-    [[anvil, backend, gateway, ingress, { ...ingress, id: "8".repeat(64) }], "AMBIGUOUS_STAGING_CONTAINERS"],
-    [[backend, gateway], "AMBIGUOUS_STAGING_CONTAINERS"],
-    [[{ ...anvil, health: "starting" }, backend, gateway], "STAGING_CONTAINERS_UNHEALTHY"],
-    [[anvil, { ...backend, running: false }, gateway], "STAGING_CONTAINERS_UNHEALTHY"],
-    [[anvil, backend, gateway, { ...tunnel, networkMode: "host" }], "SHARED_ANVIL_NAMESPACE_REQUIRED"],
-    [[anvil, backend, { ...gateway, networkMode: "bridge" }], "SHARED_ANVIL_NAMESPACE_REQUIRED"],
-    [[{ ...anvil, mounts: anvil.mounts.slice(0, 1) }, backend, gateway], "PERSISTENT_VOLUME_MAPPING_CHANGED"],
+    [[...serving(), extra], "UNREVIEWED_STAGING_CONTAINER"],
+    [[...serving(), backend], "AMBIGUOUS_STAGING_CONTAINERS"],
+    [[anvil, backend, ingress], "AMBIGUOUS_STAGING_CONTAINERS"],
+    [[{ ...anvil, health: "starting" }, backend, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
+    [[anvil, { ...backend, running: false }, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
+    [[anvil, backend, { ...reader, networkMode: "host" }, ponder, ingress, postgres], "SHARED_ANVIL_NAMESPACE_REQUIRED"],
+    [[{ ...anvil, mounts: [] }, backend, reader, ponder, ingress, postgres], "PERSISTENT_VOLUME_MAPPING_CHANGED"],
   ];
   for (const [containers, expected] of cases) assert.equal(code(restartTopology(containers)), expected);
 });
@@ -105,9 +78,9 @@ function input(overrides: Partial<PlanInput> = {}): PlanInput {
     currentEnvSha256: "b".repeat(64), nextEnvSha256: "c".repeat(64), ...overrides };
 }
 
-/** The pre-cutover topology after an OOM kill: Anvil exited, its dependents still running in the dead namespace. */
+/** The indexed topology after an OOM kill: Anvil exited, its dependents still running in the dead namespace. */
 function stopped(): RestartTopology {
-  const parsed = stoppedTopology(preCutover().map(container => container.service === "anvil" ? { ...container, running: false, health: "unhealthy" } : container));
+  const parsed = stoppedTopology(serving().map(container => container.service === "anvil" ? { ...container, running: false, health: "unhealthy" } : container));
   assert.equal(parsed.kind, "ok", code(parsed));
   if (parsed.kind !== "ok") throw new Error("unreachable");
   return parsed.value;
@@ -115,7 +88,7 @@ function stopped(): RestartTopology {
 
 test("each reason must explain the restart; an Anvil version change needs reason version", () => {
   const newBinary = { hostBinarySha256: "d".repeat(64) }, sameEnv = { nextEnvSha256: "b".repeat(64) };
-  const newerApp = topology(preCutover().map(container => container.service === "anvil" ? { ...container, imageId: "sha256:" + "0".repeat(64) } : container));
+  const newerApp = topology(serving().map(container => container.service === "anvil" ? { ...container, imageId: "sha256:" + "0".repeat(64) } : container));
   const cases: Array<[Partial<PlanInput>, string]> = [
     [{}, "ok"],
     [sameEnv, "RESTART_REASON_NOT_APPLICABLE"],
@@ -149,53 +122,49 @@ test("each reason must explain the restart; an Anvil version change needs reason
   assert.equal(recovered.kind, "ok");
   if (recovered.kind === "ok") {
     assert.equal(recovered.value.origin, "anvil-stopped");
-    assert.equal(recovered.value.images.anvil, preCutover()[0]?.imageId);
-    assert.deepEqual(recovered.value.quiesce.map(step => step.service), ["tunnel-e", "tunnel-9", "gateway", "backend"]);
+    assert.equal(recovered.value.images.anvil, serving()[0]?.imageId);
+    assert.deepEqual(recovered.value.quiesce.map(step => step.service), ["caddy", "backend", "ponder", "reader"]);
     assert.equal(recovered.value.remove.includes(recovered.value.anvil.id), false);
   }
 });
 
 test("a stopped Anvil is accepted only by the stopped-topology check, with the same shape rules", () => {
-  const [anvil, backend, gateway] = preCutover();
-  assert.ok(anvil && backend && gateway);
+  const { anvil, backend, reader, ponder, ingress, postgres } = fixture().before.containers;
   const down = { ...anvil, running: false, health: "unhealthy" };
-  assert.equal(code(restartTopology([down, backend, gateway])), "STAGING_CONTAINERS_UNHEALTHY");
-  assert.equal(code(stoppedTopology([anvil, backend, gateway])), "ANVIL_NOT_STOPPED");
-  // Dependents may be stopped or still running in the dead namespace; both are replaced.
-  assert.equal(code(stoppedTopology([down, { ...backend, running: false, health: null }, gateway])), "ok");
-  assert.equal(code(stoppedTopology([down, backend, { ...gateway, networkMode: "bridge" }])), "SHARED_ANVIL_NAMESPACE_REQUIRED");
-  assert.equal(code(stoppedTopology([{ ...down, mounts: down.mounts.slice(0, 1) }, backend, gateway])), "PERSISTENT_VOLUME_MAPPING_CHANGED");
-  assert.equal(code(stoppedTopology([down, backend, gateway, { ...gateway, id: "8".repeat(64), service: "sidecar", imageRef: "busybox" }])), "UNREVIEWED_STAGING_CONTAINER");
+  const dependents = [backend, reader, ponder, ingress, postgres];
+  assert.equal(code(restartTopology([down, ...dependents])), "STAGING_CONTAINERS_UNHEALTHY");
+  assert.equal(code(stoppedTopology([anvil, ...dependents])), "ANVIL_NOT_STOPPED");
+  backend.running = false;
+  assert.equal(code(stoppedTopology([down, ...dependents])), "ok");
+  reader.networkMode = "bridge";
+  assert.equal(code(stoppedTopology([down, ...dependents])), "SHARED_ANVIL_NAMESPACE_REQUIRED");
 });
 
 test("the plan closes ingress first, then the applications, gives Anvil its 2 minute grace and starts in dependency order", () => {
   const plan = planRestart(input());
   assert.equal(plan.kind, "ok");
   if (plan.kind !== "ok") return;
-  assert.deepEqual(plan.value.quiesce.map(step => step.service), ["tunnel-e", "tunnel-9", "gateway", "backend"]);
+  assert.deepEqual(plan.value.quiesce.map(step => step.service), ["caddy", "backend", "ponder", "reader"]);
   assert.equal(plan.value.anvil.graceSeconds, ANVIL_STOP_GRACE_SECONDS);
   assert.match(readFileSync("deploy/compose.yaml", "utf8"), new RegExp(`stop_grace_period: ${ANVIL_STOP_GRACE_SECONDS / 60}m`));
-  assert.deepEqual(plan.value.retired, ["e".repeat(64), "9".repeat(64)]);
-  // Every old container joined the old Anvil's namespace; all are removed before Anvil is recreated.
+  // All dependent containers are removed before Anvil is recreated.
   assert.deepEqual(new Set(plan.value.remove), new Set(plan.value.quiesce.map(step => step.id)));
   assert.equal(plan.value.remove.includes(plan.value.anvil.id), false);
-  assert.deepEqual(resumeOrder(plan.value).map(step => step.service), ["anvil", "backend", "gateway", "tunnel-9", "tunnel-e"]);
-  assert.deepEqual(START_ORDER, ["anvil", "backend", "gateway", "caddy"]);
-  const fixed = planRestart(input({ topology: topology(postCutover()) }));
-  if (fixed.kind === "ok") assert.deepEqual(fixed.value.quiesce.map(step => step.service), ["caddy", "gateway", "backend"]);
+  assert.deepEqual(resumeOrder(plan.value).map(step => step.service), ["reader", "ponder", "backend", "caddy"]);
+  assert.deepEqual(START_ORDER, ["anvil", "reader", "ponder", "backend", "caddy"]);
 });
 
 test("the restart override pins local images and binds the existing volumes, never a Caddy image", () => {
-  const override = restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: "sha256:" + "b".repeat(64), gateway: "sha256:" + "c".repeat(64) });
+  const override = restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: "sha256:" + "b".repeat(64) });
   assert.deepEqual(override, {
     services: {
       anvil: { image: "sha256:" + "a".repeat(64), pull_policy: "never" },
       backend: { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
-      gateway: { image: "sha256:" + "c".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
+      reader: { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
+      ponder: { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
       caddy: { pull_policy: "never" },
     },
-    volumes: { chain: { external: true, name: VOLUMES[0] }, catalog: { external: true, name: VOLUMES[1] },
-      cache: { external: true, name: VOLUMES[2] }, caddy_data: { external: true, name: VOLUMES[3] } },
+    volumes: externalVolumes(),
   });
   assert.match(readFileSync("deploy/compose.ingress.yaml", "utf8"), new RegExp(`image: ${INGRESS_IMAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 });
@@ -262,12 +231,12 @@ test("the backup needs room for the chain and cache plus a margin", () => {
   for (const output of ["", "10", "-1 5", "1.5 3", "ten 3"]) assert.equal(code(backupFits(output)), "BACKUP_SIZE_INVALID");
 });
 
-test("automatic recovery restarts the stopped originals only until new containers are created", () => {
+test("automatic recovery never reuses a previous binding once the fork has stopped", () => {
   const kinds = Object.fromEntries(RESTART_PHASES.map(phase => [phase, recoveryFor(phase, "serving")]));
   assert.deepEqual(kinds, {
     preparing: { kind: "retire" }, prepared: { kind: "retire" },
-    stopping: { kind: "resume-previous", restoreEnv: false }, stopped: { kind: "resume-previous", restoreEnv: false },
-    "backed-up": { kind: "resume-previous", restoreEnv: false }, configured: { kind: "resume-previous", restoreEnv: true },
+    stopping: { kind: "resume-previous" }, stopped: { kind: "manual" },
+    "backed-up": { kind: "manual" }, configured: { kind: "manual" },
     starting: { kind: "manual" }, started: { kind: "manual" }, failed: { kind: "manual" },
     committed: { kind: "none" }, restored: { kind: "none" },
   });
@@ -291,7 +260,7 @@ test("the restart workflow is a manual master dispatch serialized with releases"
   const triggers = section(workflow, "\non:\n", "\npermissions:");
   assert.match(triggers, /^ {2}workflow_dispatch:$/m);
   assert.doesNotMatch(triggers, /push|pull_request|schedule|workflow_call|workflow_run/);
-  assert.match(triggers, /reason:\n\s+description: .+\n\s+required: true\n\s+type: choice\n\s+options:\n\s+- upstream\n\s+- config\n\s+- version\n\s+- recover\n/);
+  assert.match(triggers, /reason:\n\s+description: .+\n\s+required: true\n\s+type: choice\n\s+options:\n\s+- upstream\n\s+- config\n\s+- version\n\s+- recover\n\s+- cutover\n/);
   const group = (text: string) => /\nconcurrency:\n {2}group: (\S+)\n {2}cancel-in-progress: false\n/.exec(text)?.[1];
   assert.equal(group(workflow), "fusion-staging-release");
   assert.equal(group(workflow), group(release));

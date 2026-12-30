@@ -81,7 +81,7 @@ test("current staging binds the known team, exact alias deployment, project, rea
   assert.equal(validateCandidate(manual, currentBindings, sha, "STAGING").kind, "error");
 });
 
-test("current staging observes production or Preview while new releases require Preview gateway credentials", () => {
+test("current staging observes production or Preview while new releases require Preview API credentials", () => {
   const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
   for (const target of [null, undefined, "preview"]) {
     const preview = { ...deployment, target };
