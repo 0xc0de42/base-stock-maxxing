@@ -1,17 +1,17 @@
 /**
  * node --import ./scripts/register.mjs tests/integration/clanker-portfolio.mts
- * Takes an approved Clanker token with no registered route through the page's own API and client:
+ * Takes an indexed Clanker token with no registered route through the page's own API and client:
  * register the route, launch a portfolio from the token and two stocks, buy it from a second wallet
  * and sell all of that wallet's shares. Every balance is compared with the receipts.
  *
  * Local demo fork only. Each run registers one more token, so a fork has as many runs as it has
- * approved tokens without a route.
+ * tradable tokens without a route.
  */
 import assert from "node:assert/strict";
-import { Contract, Interface, JsonRpcProvider, ZeroHash, formatUnits, type TransactionReceipt } from "ethers";
+import { Contract, Interface, JsonRpcProvider, Wallet, ZeroHash, formatUnits, type TransactionReceipt } from "ethers";
 import { assetDestinationQuery, decodeAssetLoadResponseV2, type AssetRow } from "@fusion/catalog-contracts";
-import approved from "../../backend/src/catalog/approvedLaunches.json" with { type: "json" };
-import { checkIndexBasketEligibility } from "../../frontend/src/fusion/index/basketEligibility.js";
+import { accounts } from "../../scripts/demo/accounts.cts";
+import { selectBasketAsset } from "../../frontend/src/fusion/index/routeSelection.js";
 import { IndexClient } from "../../frontend/src/fusion/index/client.js";
 import { VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } from "../../frontend/src/fusion/index/vaultFees.js";
 import type { Address } from "../../frontend/src/fusion/live/types.js";
@@ -101,29 +101,30 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
 
   // Pick the token from what the page lists, and the stocks beside it.
   const executor = new Contract(manifest.contracts.executor, ["function routeDigest(address) view returns(bytes32)"], wallet);
-  const clankers = new Set((await listed(manifest, "clanker")).map(row => addressValue(row.identity.address)));
-  let token: { symbol: string; address: Address } | undefined;
-  for (const launch of approved) {
-    const address = addressValue(launch.token);
-    if (!clankers.has(address) || await executor.routeDigest(address) !== ZeroHash) continue;
-    token = { symbol: launch.symbol, address };
+  const selection = (row: AssetRow) => ({ row, symbol: row.metadata.symbol, address: addressValue(row.identity.address) });
+  let token: ReturnType<typeof selection> | undefined;
+  for (const row of await listed(manifest, "clanker")) {
+    if (await executor.routeDigest(row.identity.address) !== ZeroHash) continue;
+    token = selection(row);
     break;
   }
-  assert(token, "Every listed approved token already has a route. Recreate the local fork.");
-  const stocks = (await listed(manifest, "stocks")).slice(0, 2)
-    .map(row => ({ symbol: row.metadata.symbol, address: addressValue(row.identity.address) }));
+  assert(token, "This scenario requires a tradable indexed launch without a registered route.");
+  const stocks = (await listed(manifest, "stocks")).filter(row => row.capabilities.status !== "unavailable").slice(0, 2).map(selection);
   assert.equal(stocks.length, 2, "Expected two listed stocks");
   const picks = [token, ...stocks];
   console.log("Portfolio of", picks.map(pick => pick.symbol).join(", "));
 
   // Selecting a token in the picker registers its route.
   for (const pick of picks) {
-    const result = await checkIndexBasketEligibility({ client, block: await client.block(), token: pick.address, count: picks.length, signal: AbortSignal.timeout(60_000) });
+    const result = await selectBasketAsset({ client, block: await client.block(), token: pick.address, count: picks.length, signal: AbortSignal.timeout(60_000) }, pick.row);
     assert.equal(result.status, "available", pick.symbol + ": " + ("reason" in result ? result.reason : result.status));
   }
   assert.notEqual(await executor.routeDigest(token.address), ZeroHash, "The route was not registered");
 
-  const [creatorSigner, buyerSigner] = await Promise.all([wallet.getSigner(CREATOR), wallet.getSigner(BUYER)]);
+  // The restricted listener accepts signed submissions only. Use disposable demo credentials.
+  const demo = accounts();
+  const creatorSigner = new Wallet(demo[CREATOR].privateKey, wallet);
+  const buyerSigner = new Wallet(demo[BUYER].privateKey, wallet);
   const creator = addressValue(creatorSigner.address), buyer = addressValue(buyerSigner.address);
   const usdc = manifest.settlementToken;
   const fees = vaultFeeInput(VAULT_FEE_DEFAULTS, manifest.executionVersion);
