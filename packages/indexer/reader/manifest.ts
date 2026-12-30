@@ -36,19 +36,29 @@ const manifest = z
 export type Manifest = z.output<typeof manifest>;
 export type ReaderConfig = ReaderSettings & { manifest: Manifest; manifestHash: Hash; instanceId: Hash };
 
-export function parseReaderConfig(input: unknown): Result<ReaderConfig, ReaderSettingsError> {
-  const invalid = err({ code: "INVALID_READER_SETTINGS", field: "CHAIN_READER_MANIFEST" } as const);
-  if (!input || typeof input !== "object" || !("CHAIN_READER_MANIFEST" in input)) return invalid;
-  const { CHAIN_READER_MANIFEST, ...environment } = input;
-  const settings = parseReaderSettings(environment);
-  if (settings.kind === "error") return settings;
-  const parsed = jsonSetting.pipe(manifest).safeParse(CHAIN_READER_MANIFEST);
+type Approval = Pick<ReaderConfig, "manifest" | "manifestHash" | "instanceId">;
+const invalid = err({ code: "INVALID_READER_SETTINGS", field: "CHAIN_READER_MANIFEST" } as const);
+
+// Provisioning and the API launcher share the exact canonical form without
+// requiring the reader's database credentials or node connection settings.
+export function parseReaderManifest(input: unknown): Result<Approval, ReaderSettingsError> {
+  const parsed = manifest.safeParse(input);
   if (!parsed.success) return invalid;
   const approved = parsed.data;
   return ok({
-    ...settings.value,
     manifest: approved,
     manifestHash: keccak256(stringToHex(JSON.stringify(approved))),
     instanceId: approved.profile === "fixture" ? approved.instanceId : approved.pin.instance,
   });
+}
+
+export function parseReaderConfig(input: unknown): Result<ReaderConfig, ReaderSettingsError> {
+  if (!input || typeof input !== "object" || !("CHAIN_READER_MANIFEST" in input)) return invalid;
+  const { CHAIN_READER_MANIFEST, ...environment } = input;
+  const settings = parseReaderSettings(environment);
+  if (settings.kind === "error") return settings;
+  const parsed = jsonSetting.safeParse(CHAIN_READER_MANIFEST);
+  if (!parsed.success) return invalid;
+  const approval = parseReaderManifest(parsed.data);
+  return approval.kind === "error" ? approval : ok({ ...settings.value, ...approval.value });
 }
