@@ -4,11 +4,11 @@
 
 | Location | Responsibility |
 | --- | --- |
-| `backend/src/main.ts` and `backend/src/gateway/main.ts` | Entry points of the catalog and the gateway. Each loads its settings and says how to build its service |
+| `backend/src/indexing/main.ts` and `backend/src/http/fusion.ts` | Direct API, private status listeners and PostgreSQL consumer |
 | `backend/src/bootstrap.ts` | [Start, shutdown and crash policy](CATALOG-SERVER.md#start-shutdown-and-crash-policy) of both processes |
 | `backend/src/startup.ts` | Deployment and fork checks. They return the verified fork pin, which `main.ts` passes to the readers and the launch index |
-| `backend/src/config/env.ts` | Typed settings of both processes, loaded once at start: [catalog](FORK-RUNTIME.md#startup-configuration-by-owner) and [gateway](SPLIT-RUNTIME.md#gateway-settings). The entry points pass them down, and no other backend module reads the environment |
-| `backend/src/config/constants.ts` | Named fixed values that are not settings: chain ids, the gateway's ports, upstreams and shutdown limit, the Vercel issuer and audience, and external service addresses |
+| `backend/src/indexing/config.ts` and `backend/src/config/fusion.ts` | Strict role settings and service identity |
+| `backend/src/config/constants.ts` | Chain identifiers, Vercel issuer and audience, external service addresses |
 | `backend/src/config/logger.ts` | [Structured logger](CATALOG-SERVER.md#logging) of both processes: one JSON line per event. `bootstrap.ts` creates it and passes it down |
 | `backend/src/decode.ts` | Decoding of untrusted text and bytes: JSON, ABI data and signed transactions that don't decode are absent (`Option`), never an exception |
 | `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
@@ -78,22 +78,6 @@ Source directories are distinct from generated output and local runtime state.
 Examples include `backend/dist/`, `frontend/.next/`, `test-results/`, and
 `.demo-local/`; these are not locations for application modules.
 
-## Branch scope
+## Indexed runtime
 
-This map describes the demo-seed branch layout. The separate split-runtime work
-at `d1adc1a` adds `backend/src/gateway/`, `deploy/` Compose and environment
-templates, and additional CI checks. Those files are not yet integrated here.
-Its `deploy/` directory owns runtime deployment configuration, whereas
-`scripts/deploy/` contains deployment-record import commands.
-
-This checkout includes validation and master-triggered Lightsail deployment
-wiring. Deployment fails until the split runtime and host prerequisites are
-available. See [CI/CD boundaries and configuration](CI-CD.md); cloud provisioning
-and migration remain separate operations.
-
-## AWS infrastructure
-
-[Lightsail Terraform](../../infra/aws/lightsail/README.md) lives in
-`infra/aws/lightsail/`. It owns the host, static IP and public firewall; application
-release configuration remains separate. See [AWS boundaries](AWS-LIGHTSAIL.md)
-for the Jitter Labs reference, state ownership and validation workflow.
+`packages/indexer/` contains the Ponder project, the independent reader and PostgreSQL migrations. `scripts/indexer/` supplies isolated deployment checks and fixtures. `deploy/` holds the split Compose and ingress definitions. `scripts/deploy/` owns release and recovery tooling. See the [indexer runtime](INDEXER-RUNTIME.md) and [CI/CD boundaries](CI-CD.md).

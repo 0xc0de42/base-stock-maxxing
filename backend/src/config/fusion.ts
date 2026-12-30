@@ -12,7 +12,7 @@ import {
 import type { SplitConfigError } from "../../../packages/fusion-read/src/splitConfig";
 import { LOG_LEVELS } from "./logger";
 
-// The legacy listener uses the same Preview policy until the split cutover.
+// Validate the full Preview allowlist before replacing the active set.
 export const previewSettings = stageSettings.extend({
   VERCEL_OWNER_ID: z.string().regex(/^team_[a-zA-Z0-9]+$/),
   VERCEL_PROJECT_ID: z.string().regex(/^prj_[a-zA-Z0-9]+$/),

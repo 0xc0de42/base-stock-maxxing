@@ -4,10 +4,8 @@ import { once } from "node:events";
 import { request, createServer, type IncomingMessage } from "node:http";
 import { text } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
-import { GATEWAY_SERVICE_PORT } from "../../../backend/src/config/constants.ts";
 
 const SERVICE = "tests/unit/catalog/fixtures/service-process.mts";
-const GATEWAY = "tests/unit/catalog/fixtures/gateway-process.mts";
 
 /** Runs a script the way the services run, without this process's settings. */
 function spawn(t: TestContext, script: string, env: Record<string, string> = {}) {
@@ -167,27 +165,6 @@ test("a port already in use is logged, the service stops and the process exits 1
   assert.match(stderr[0].error.message, /EADDRINUSE/);
 });
 
-test("the gateway exits 1 with gateway.listen.failed when its service port is already in use", async (t) => {
-  // Whoever holds the port, the gateway can't have it.
-  const holder = createServer().listen(GATEWAY_SERVICE_PORT, "127.0.0.1");
-  await Promise.race([once(holder, "listening"), once(holder, "error")]).catch((error: NodeJS.ErrnoException) =>
-    assert.equal(error.code, "EADDRINUSE"),
-  );
-  t.after(() => holder.close());
-  const { code, stderr } = await spawn(t, "backend/src/gateway/main.ts", {
-    APP_ENV: "stage",
-    PUBLIC_APP_ORIGIN: "https://stage.example.com",
-    BACKEND_AUTH_MODE: "oidc",
-    VERCEL_OWNER_ID: "team_test",
-    VERCEL_PROJECT_ID: "prj_test",
-    STAGE_DEPLOYMENT_IDS: "dpl_a",
-  }).ended();
-  assert.equal(code, 1);
-  assert(stderr.length > 0);
-  for (const line of stderr) assert.equal(line.event, "gateway.listen.failed");
-  assert.match(stderr[0].error.message, /EADDRINUSE/);
-});
-
 test("when the index stop fails, its cause is logged and the process exits 1", async (t) => {
   const { child, ended } = spawn(t, SERVICE, { TEST_STOP: "fails" });
   await listening(child);
@@ -215,40 +192,4 @@ test("a start that returns an unexpected error is logged by the error's name onl
   assert.deepEqual(stdout, []);
   const { time: _time, ...line } = stderr[0];
   assert.deepEqual([stderr.length, line], [1, { level: "error", event: "catalog.start.failed", name: "TypeError" }]);
-});
-
-test("the gateway drains on SIGTERM: it refuses new connections, answers the open request and exits 0", async (t) => {
-  const { child, ended } = spawn(t, GATEWAY);
-  const port = await listening(child);
-  const read = { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] };
-  const open = send(port, read);
-  assert.equal(await message(child), "held");
-  child.kill("SIGTERM");
-  await refused(port);
-  child.send("respond");
-  const { status, body } = await open;
-  assert.deepEqual([status, JSON.parse(body)], [200, { jsonrpc: "2.0", id: 1, result: "0x7a69" }]);
-  const { code, signal, stderr } = await ended();
-  assert.deepEqual([code, signal, stderr], [0, null, []]);
-});
-
-test("a gateway error with the headers already sent closes that connection, and the gateway keeps serving", async (t) => {
-  const { child, ended } = spawn(t, GATEWAY);
-  const port = await listening(child);
-  const read = { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] };
-  const broken = assert.rejects(send(port, read));
-  assert.equal(await message(child), "held");
-  child.send("break");
-  await broken;
-  const next = send(port, read);
-  assert.equal(await message(child), "held");
-  child.send("respond");
-  assert.equal((await next).status, 200);
-  child.kill("SIGTERM");
-  const { code, stderr } = await ended();
-  assert.equal(code, 0);
-  assert.deepEqual(
-    stderr.map((line) => [line.event, line.name]),
-    [["gateway.upstream", "TypeError"]],
-  );
 });

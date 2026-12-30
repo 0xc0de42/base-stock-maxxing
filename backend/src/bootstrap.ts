@@ -32,7 +32,7 @@ async function stopService(service: Service): Promise<void> {
  * failed. `name` starts the process's lifecycle events, such as `catalog.start.failed`.
  */
 export function bootstrap<Config extends { LOG_LEVEL?: LogLevel }>(
-  name: "catalog" | "gateway",
+  name: "catalog",
   loaded: Result<Config, ConfigError>,
   start: (config: Config, logger: Logger) => Promise<Result<Service, StartError>>,
 ): void {

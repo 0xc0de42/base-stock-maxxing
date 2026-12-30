@@ -5,7 +5,9 @@ import type { ServiceIdentity } from "../config/fusion";
 import type { Logger } from "../config/logger";
 
 export function serviceAuth(config: ServiceIdentity, logger: Logger, keys?: JWTVerifyGetKey) {
-  const jwks = keys ?? createRemoteJWKSet(new URL(VERCEL_OIDC_ISSUER + "/.well-known/jwks"));
+  // Fusion has no public network route. Caddy fetches only the issuer's
+  // public key set through TLS, without receiving Preview credentials.
+  const jwks = keys ?? createRemoteJWKSet(new URL("http://caddy:9081/.well-known/jwks"));
   return async (header: string | undefined): Promise<boolean> => {
     if (!header?.startsWith("Bearer ")) return false;
     const token = header.slice(7);

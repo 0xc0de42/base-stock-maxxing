@@ -19,7 +19,6 @@
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
-    "gateway-config.test",
     "identity-store.test",
     "index-start.test",
     "launch-hints.test",
@@ -838,13 +837,6 @@
     },
     {
       "file": "bootstrap.test",
-      "name": "a gateway error with the headers already sent closes that connection, and the gateway keeps serving",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
       "name": "a port already in use is logged, the service stops and the process exits 1",
       "nesting": 0,
       "skip": false,
@@ -881,20 +873,6 @@
     {
       "file": "bootstrap.test",
       "name": "an unhandled rejection is logged, open requests finish, the service stops and the process exits 1",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "the gateway drains on SIGTERM: it refuses new connections, answers the open request and exits 0",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "the gateway exits 1 with gateway.listen.failed when its service port is already in use",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1201,13 +1179,6 @@
       "todo": false
     },
     {
-      "file": "decode.test",
-      "name": "the gateway forwards only a signed transaction for the local chain",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "deployment-selection.test",
       "name": "a failed read of registered routes or of a block is a retry, and its cause is logged",
       "nesting": 0,
@@ -1350,34 +1321,6 @@
     {
       "file": "fusion-images.test",
       "name": "missing, malformed and unsupported images retain meaningful absence",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the approval route answers 404 without an operator record and 409 for a malformed one",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the gateway loader names the refused setting without its value",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the gateway loader returns typed settings and leaves the approval record to its route",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the gateway prints one config.invalid line and exits 1 before it listens",
       "nesting": 0,
       "skip": false,
       "todo": false

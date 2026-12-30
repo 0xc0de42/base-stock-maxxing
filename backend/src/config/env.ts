@@ -11,8 +11,6 @@ import {
   sharedSettings,
   type ConfigError,
 } from "../../../packages/fusion-read/src/runtimeConfig";
-import { devSettings, parseSplitSettings } from "../../../packages/fusion-read/src/splitConfig";
-import { previewSettings } from "./fusion";
 import { LOG_LEVELS } from "./logger";
 
 export type { ConfigError };
@@ -70,19 +68,4 @@ const splitBackend = z
 export function loadBackendEnv(env: unknown): Result<BackendEnv, ConfigError> {
   const split = splitBackend.safeParse(env);
   return split.success ? parseRoleSettings(backend, env) : err(invalidSetting(split.error));
-}
-
-const gateway = z.discriminatedUnion("APP_ENV", [
-  devSettings.extend({ LOG_LEVEL: logLevel }),
-  previewSettings.extend({
-    LOG_LEVEL: logLevel,
-    // The operator's evidence record. The approval route validates it, so a bad record never stops the gateway.
-    STAGE_APPROVAL_REMOVAL: z.string().optional(),
-  }),
-]);
-export type GatewayEnv = z.infer<typeof gateway>;
-
-/** The gateway's settings. The entry point calls this once and passes the result down. */
-export function loadGatewayEnv(env: unknown): Result<GatewayEnv, ConfigError> {
-  return parseSplitSettings(gateway, env);
 }

@@ -25,6 +25,9 @@ COPY scripts ./scripts
 ENV NODE_OPTIONS="--import=/app/scripts/register.mjs"
 COPY tests ./tests
 RUN npm run build:backend && npm run build:reader && npm run build:migrator && npm run build:indexer
+# Ponder refreshes generated declarations and its build cache at start.
+RUN mkdir -p packages/indexer/.ponder packages/indexer/generated \
+    && chown -R 10003:10003 packages/indexer/.ponder packages/indexer/generated packages/indexer/ponder-env.d.ts
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \
