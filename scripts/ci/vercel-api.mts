@@ -99,7 +99,7 @@ export function validateProject(value: unknown, bindings: VercelBindings): Resul
     return err({ code: "VERCEL_PROJECT_CONFIGURATION_DRIFT" });
   // Manual CLI deployments need not have a Git link. If present, it must be our repository.
   if (link !== undefined && link !== null && (!isRecord(link) || link.type !== "github"
-    || link.org !== "0xc0de42" || link.repo !== "base-stock-maxxing"))
+    || link.org !== "investifi" || link.repo !== "base-stock-maxxing"))
     return err({ code: "VERCEL_GITHUB_REPOSITORY_MISMATCH" });
   const framework = typeof value.framework === "string" && /^[a-z0-9-]{1,64}$/.test(value.framework) ? value.framework : null;
   const nodeVersion = typeof value.nodeVersion === "string" && /^\d{1,2}\.x$/.test(value.nodeVersion) ? value.nodeVersion : null;
@@ -129,8 +129,8 @@ export function validateCandidate(
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
   // The deployment API's legacy "staging" label also represents Preview. The
-  // running alias and its gateway-verified Preview OIDC identity confirmed this
-  // representation; this does not authorize Production or a custom target.
+  // running alias and its verified Preview OIDC identity confirmed this
+  // representation. Production and custom targets are rejected.
   if (value.target !== null && value.target !== undefined && value.target !== "preview" && value.target !== "staging")
     return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const meta = value.meta;

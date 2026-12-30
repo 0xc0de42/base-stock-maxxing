@@ -49,7 +49,7 @@ jobs:
         run: |
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REF" = refs/heads/master || { echo "::error::Anvil restarts run only from master."; exit 1; }
-          test "$GITHUB_REPOSITORY" = 0xc0de42/base-stock-maxxing
+          test "$GITHUB_REPOSITORY" = investifi/base-stock-maxxing
           case "$RESTART_REASON" in upstream|config|version|recover|cutover) ;; *) echo "::error::Invalid restart reason."; exit 1;; esac
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

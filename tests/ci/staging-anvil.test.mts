@@ -12,7 +12,7 @@ const SHA = "4".repeat(40);
 
 function dispatch(overrides: Record<string, string | undefined> = {}) {
   return { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/master",
-    GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing", GITHUB_SHA: SHA, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_REPOSITORY: "investifi/base-stock-maxxing", GITHUB_SHA: SHA, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1",
     RUNNER_TEMP: "/runner/tmp", FUSION_SSH_CONFIG: "/runner/tmp/fusion-access-77-1/ssh_config", RESTART_REASON: "upstream", ...overrides };
 }
 
@@ -45,6 +45,7 @@ test("only a master workflow dispatch with a reviewed reason may restart Anvil",
     [{ GITHUB_EVENT_NAME: "push" }, "MASTER_DISPATCH_REQUIRED"],
     [{ GITHUB_REF: "refs/heads/feat/stg-anvil-lifecycle" }, "MASTER_DISPATCH_REQUIRED"],
     [{ GITHUB_REPOSITORY: "someone/fork" }, "MASTER_DISPATCH_REQUIRED"],
+    [{ GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing" }, "MASTER_DISPATCH_REQUIRED"],
     [{ GITHUB_ACTIONS: undefined }, "MASTER_DISPATCH_REQUIRED"],
     [{ RESTART_REASON: undefined }, "INVALID_RESTART_REASON"],
     [{ RESTART_REASON: "reset" }, "INVALID_RESTART_REASON"],

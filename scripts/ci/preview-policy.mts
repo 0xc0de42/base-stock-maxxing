@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { isRecord } from "./vercel-api.mjs";
 
-export const PREVIEW_REPOSITORY = "0xc0de42/base-stock-maxxing";
+export const PREVIEW_REPOSITORY = "investifi/base-stock-maxxing";
 export const PREVIEW_FILE_LIMIT = 8 * 1024 * 1024;
 export const PREVIEW_TOTAL_LIMIT = 64 * 1024 * 1024;
 export const PREVIEW_FILE_COUNT = 1000;

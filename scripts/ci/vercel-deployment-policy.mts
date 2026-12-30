@@ -89,7 +89,7 @@ export function observePreviewDomains(value: unknown): Result<{
 export function githubReleaseContext(env: NodeJS.ProcessEnv, sha: string): Result<void, CheckError> {
   return /^[a-f0-9]{40}$/.test(sha) && env.GITHUB_ACTIONS === "true" && env.GITHUB_EVENT_NAME === "push"
     && env.GITHUB_REF === "refs/heads/master" && env.GITHUB_SHA === sha
-    && env.GITHUB_REPOSITORY === "0xc0de42/base-stock-maxxing"
+    && env.GITHUB_REPOSITORY === "investifi/base-stock-maxxing"
     ? ok(undefined) : err({ code: "TRUSTED_MASTER_RELEASE_REQUIRED" });
 }
 

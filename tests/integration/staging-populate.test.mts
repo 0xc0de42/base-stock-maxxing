@@ -92,7 +92,7 @@ test("a release without contract or demo changes skips the batch, says why and p
   const compared: string[][] = [];
   const result = await appendBatch(host, plan, async (base, head) => {
     compared.push([base, head]);
-    return ok(["backend/src/main.ts", "frontend/src/app.tsx"]);
+    return ok(["backend/src/indexing/main.ts", "frontend/src/app.tsx"]);
   });
   assert.deepEqual(result, ok(undefined));
   assert.deepEqual(compared, [[since, plan.sourceSha]]);

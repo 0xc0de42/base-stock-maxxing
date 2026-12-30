@@ -8,7 +8,7 @@ const selected = (files: readonly string[]) => {
 };
 
 test("each area selects its own jobs plus the always-on tooling job", () => {
-  assert.deepEqual(selected(["backend/src/main.ts"]), ["backend", "tooling", "integration", "image"]);
+  assert.deepEqual(selected(["backend/src/indexing/main.ts"]), ["backend", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image", "preview"]);
   assert.deepEqual(selected(["contracts/src/FusionVault.sol"]), ["frontend", "contracts", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["scripts/demo/local-rpc.cts", "tests/unit/tooling/local-rpc.test.cts"]),

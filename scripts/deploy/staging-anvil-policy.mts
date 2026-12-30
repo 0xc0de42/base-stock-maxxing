@@ -27,7 +27,7 @@ export interface RestartContext { reason: RestartReason; sha: string; transactio
 /** The workflow may run only as a manual dispatch from master in this repository. */
 export function restartContext(env: Record<string, string | undefined>): Result<RestartContext, DeployError> {
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/master" ||
-    env.GITHUB_REPOSITORY !== "0xc0de42/base-stock-maxxing") return err({ code: "MASTER_DISPATCH_REQUIRED" });
+    env.GITHUB_REPOSITORY !== "investifi/base-stock-maxxing") return err({ code: "MASTER_DISPATCH_REQUIRED" });
   const reason = z.enum(RESTART_REASONS).safeParse(env.RESTART_REASON);
   if (!reason.success) return err({ code: "INVALID_RESTART_REASON" });
   const transaction = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;

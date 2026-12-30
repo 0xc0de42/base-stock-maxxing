@@ -263,7 +263,7 @@ smoke checks with origin-scoped automation access. Their existence does not
 establish that a candidate has been published or assigned to the stable alias.
 Regression checks and actual deployment remain separate verification steps.
 The temporary read-only `Current staging baseline` diagnostic completed in
-[run 50819509287](https://github.com/0xc0de42/base-stock-maxxing/actions/runs/50819509287/job/156838198293)
+[run 50819509287](https://github.com/investifi/base-stock-maxxing/actions/runs/50819509287/job/156838198293)
 and has been removed from the workflow. It verified HTTP, chain 31337 and
 desktop/mobile behavior with zero recorded errors and an unchanged alias;
 the inherited Preview variable and domain observations were empty. This

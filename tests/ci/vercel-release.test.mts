@@ -13,7 +13,7 @@ const origin = "https://fusion-candidate-team.vercel.app";
 const automationSecret = "test-only-existing-automation-credential";
 const project = {
   id: bindings.projectId, accountId: bindings.orgId, name: "fusion", rootDirectory: "frontend", framework: "nextjs",
-  nodeVersion: "22.x", link: { type: "github", org: "0xc0de42", repo: "base-stock-maxxing", productionBranch: "master" },
+  nodeVersion: "22.x", link: { type: "github", org: "investifi", repo: "base-stock-maxxing", productionBranch: "master" },
   env: [{ key: "SENSITIVE_TEST_FIXTURE", value: "must-not-be-emitted" }],
   buildCommand: "do-not-emit-custom-commands",
   protectionBypass: { [automationSecret]: { scope: "automation-bypass", createdAt: 1 } },
@@ -258,7 +258,7 @@ test("candidate domain diagnostics distinguish a complete observation from an un
 
 test("staging mutation requires the exact master push context and repository", () => {
   const context = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/master",
-    GITHUB_SHA: sha, GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing" };
+    GITHUB_SHA: sha, GITHUB_REPOSITORY: "investifi/base-stock-maxxing" };
   assert.equal(githubReleaseContext(context, sha).kind, "ok");
   for (const changed of [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REF: "refs/heads/feat/example" },
     { GITHUB_SHA: "b".repeat(40) }, { GITHUB_REPOSITORY: "other/base-stock-maxxing" }, { GITHUB_ACTIONS: undefined }])

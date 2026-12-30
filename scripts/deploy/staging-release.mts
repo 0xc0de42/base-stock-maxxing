@@ -390,7 +390,7 @@ async function main(): Promise<Result<void, DeployError>> {
     !path.resolve(filename).startsWith(path.resolve(temporary) + path.sep) ||
     !revision(sha) || !transactionId(transaction) || process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_EVENT_NAME !== "push" || process.env.GITHUB_REF !== "refs/heads/master" ||
-    process.env.GITHUB_REPOSITORY !== "0xc0de42/base-stock-maxxing") return err({ code: "MASTER_RELEASE_CONTEXT_REQUIRED" });
+    process.env.GITHUB_REPOSITORY !== "investifi/base-stock-maxxing") return err({ code: "MASTER_RELEASE_CONTEXT_REQUIRED" });
   const head = await command("git", ["rev-parse", "HEAD"], "source-identity");
   if (head.kind === "error") return head;
   if (head.value.trim() !== sha) return err({ code: "RELEASE_SOURCE_SHA_MISMATCH" });

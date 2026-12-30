@@ -18,7 +18,7 @@ test("the public handoff round-trips without admitting secret-shaped extra field
 
 test("only the exact repository digest and full source revision can cross the handoff", () => {
   const input = fixture();
-  for (const image of ["ghcr.io/other/repo@sha256:" + "a".repeat(64), "ghcr.io/0xc0de42/base-stock-maxxing:latest", "fusion:local"])
+  for (const image of ["ghcr.io/0xc0de42/base-stock-maxxing@sha256:" + "a".repeat(64), "ghcr.io/other/repo@sha256:" + "a".repeat(64), "ghcr.io/investifi/base-stock-maxxing:latest", "fusion:local"])
     assert.equal(parseHandoff({ ...input, image }).kind, "error");
   assert.equal(parseHandoff({ ...input, sourceSha: "1234567" }).kind, "error");
   assert.equal(parseHandoff({ ...input, transaction: "../other-run" }).kind, "error");

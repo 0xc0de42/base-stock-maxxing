@@ -94,7 +94,7 @@ protected offline storage.
 | Field | Source |
 | --- | --- |
 | `sourceSha` | Full lowercase 40-digit commit SHA of the candidate. |
-| `image` | `ghcr.io/0xc0de42/base-stock-maxxing@sha256:<64 lowercase hex digits>` |
+| `image` | `ghcr.io/investifi/base-stock-maxxing@sha256:<64 lowercase hex digits>` |
 | `current` | Absolute previous release directory obtained by resolving `/opt/base-stock/current`. |
 | `binarySha256` | Lowercase SHA-256 of the host Anvil binary, without a prefix. |
 | `indexGeneration` | `g` and 1–37 lowercase hex digits matching the inactive generation and Compose settings. |

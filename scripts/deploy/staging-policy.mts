@@ -5,7 +5,7 @@ import { decodeRuntime, type PublicRuntime } from "../../packages/fusion-read/sr
 export const HOST_ROOT = "/opt/base-stock";
 export const COMPOSE_PROJECT = "fusion-lightsail";
 export const APP_ORIGIN = "https://fusion-stg.vercel.app";
-export const IMAGE_REPOSITORY = "ghcr.io/0xc0de42/base-stock-maxxing";
+export const IMAGE_REPOSITORY = "ghcr.io/investifi/base-stock-maxxing";
 export const VERCEL_TEAM = "team_zlrJWICwg8sZmHkIMwlk5hKt";
 export const VERCEL_PROJECT = "prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp";
 /** Must equal the caddy image in deploy/compose.ingress.yaml; tests/ci/ingress.test.mts enforces it. */
