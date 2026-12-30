@@ -1,4 +1,4 @@
-import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
+import { integer, linkParents, scale, sum, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
 import { BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 import type { Logger } from "../config/logger";
@@ -7,17 +7,14 @@ import { pinnedBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
 import type { RegistryStorage } from "./registryStore";
-import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isError } from "ethers";
+import { Contract, Interface, JsonRpcProvider, FetchRequest, isError } from "ethers";
 import { z } from "zod";
 import {
-  assetRowSchema,
   err,
   none,
   ok,
-  some,
   type BasketSnapshot,
   type AssetRow,
-  type AssetObservationContext,
   type ExecutionContext,
   type Result,
 } from "@fusion/catalog-contracts";
@@ -34,7 +31,8 @@ import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { Address, BlockRef } from "../../../packages/fusion-read/src/types";
 import { depositFactories, type DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
-import { missing } from "./normalize";
+import { projectFusion, type VaultFees } from "./fusionProjection";
+export { projectFusion, sumBacking, type Backing } from "./fusionProjection";
 import { decodeRpc, rpcAddress, rpcText, rpcUint, sameAddress, type InvalidRpcData } from "./rpcValues";
 export interface FusionReadError {
   code:
@@ -46,6 +44,7 @@ export interface FusionReadError {
     | "REGISTRY_STORAGE";
 }
 export interface FusionCollection {
+  vaultFees?: ReadonlyMap<string, VaultFees>;
   platformVolume24hUsdc?: string;
   valuations?: ReadonlyMap<string, Fraction>;
   directBacking?: Fraction;
@@ -65,112 +64,6 @@ const launchSchema = z.object({ token: rpcAddress, vault: rpcAddress, creator: r
 const namesSchema = z.object({ name: rpcText(256), symbol: rpcText(64) });
 const vaultSchema = namesSchema.extend({ creator: rpcAddress, assets: z.array(rpcAddress).min(1).max(10) });
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-export interface Backing {
-  precise?: Fraction;
-  amount: bigint;
-  valued: number;
-  total: number;
-}
-/** Partial nested backing never becomes a complete NAV. Zero holdings need no price. */
-export function sumBacking(values: Array<bigint | undefined>): Backing {
-  return {
-    amount: values.reduce<bigint>((sum, value) => sum + (value ?? 0n), 0n),
-    valued: values.filter((value) => value !== undefined).length,
-    total: values.length,
-  };
-}
-export function projectFusion(input: {
-  address: string;
-  name: string;
-  symbol: string;
-  creator: string;
-  supply?: bigint;
-  backing: Backing;
-  block: BlockRef;
-  fetchedAtMs: number;
-  execution: ExecutionContext;
-  deploymentId: string;
-  image?: AssetRow["metadata"]["image"];
-}): AssetRow {
-  const { backing, block, supply } = input;
-  const ref = { number: String(block.number), hash: block.hash };
-  const context: AssetObservationContext = {
-    source: "fusion",
-    fetchedAtMs: input.fetchedAtMs,
-    measuredAtMs: some(block.timestamp * 1000),
-    block: some(ref),
-    derivation: {
-      kind: "derived",
-      method: "stored-route-spot-backing",
-      inputs: [`${input.address}:collateral:${block.hash}`, `${input.address}:totalSupply:${block.hash}`],
-    },
-  };
-  const amount = backing.precise ? usdc(backing.precise) : formatUnits(backing.amount, 6);
-  const complete = backing.valued === backing.total;
-  const available = <T>(value: T) => ({ status: "available" as const, value, context });
-  return assetRowSchema.parse({
-    identity: { chainId: BASE_CHAIN_ID, address: input.address },
-    execution: input.execution,
-    classification: "fusion-portfolio",
-    metadata: {
-      name: input.name,
-      symbol: input.symbol,
-      image: input.image ?? none(),
-      creator: some({ address: input.creator, role: "creator" }),
-      createdAtMs: none(),
-    },
-    provenance: ["fusion"],
-    valuation: {
-      primary:
-        complete && supply !== undefined && supply > 0n
-          ? available({
-              amount: backing.precise
-                ? usdc(scale(backing.precise, 10n ** 18n, supply))
-                : formatUnits((backing.amount * 10n ** 18n) / supply, 6),
-              currency: "USDC",
-              basis: "nav-per-share",
-              valuationMethod: "stored-route-spot-backing",
-            })
-          : missing("incomplete-valuation"),
-      alternatives: [],
-    },
-    returns: {
-      "1h": missing("insufficient-history"),
-      "4h": missing("insufficient-history"),
-      "12h": missing("insufficient-history"),
-      "24h": missing("insufficient-history"),
-    },
-    supplyValue:
-      complete && supply !== undefined
-        ? available({
-            amount,
-            currency: "USDC",
-            basis: "share-supply",
-            supply: { raw: String(supply), decimals: 18, currency: { chainId: BASE_CHAIN_ID, address: input.address } },
-            block: ref,
-          })
-        : missing("incomplete-valuation"),
-    volume24h: missing(),
-    holders: missing(),
-    capabilities: { status: "unverified", deploymentId: input.deploymentId },
-    extension: {
-      kind: "fusion",
-      backing:
-        !backing.valued && !complete
-          ? missing("incomplete-valuation")
-          : available({
-              amount,
-              currency: "USDC",
-              coverage: complete ? "complete" : "partial",
-              valuedConstituents: backing.valued,
-              totalConstituents: backing.total,
-              block: ref,
-              valuationMethod: "stored-route-spot-backing",
-            }),
-      backingChange7d: missing("insufficient-history"),
-    },
-  });
-}
 type RpcSettings = Pick<
   BackendEnv,
   "RPC_URL" | "RPC_REQUEST_TIMEOUT_MS" | "RPC_BATCH_MAX_COUNT" | "RPC_BATCH_STALL_MS"

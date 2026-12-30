@@ -77,20 +77,25 @@ export async function readVolume(
   if (!rows.success || rows.data.reduce((n, v) => n + v.entries, 0n) !== counts.data.entries)
     return err({ code: "COVERAGE_GAP" });
 
-  const ledger: Ledger = { platform: 0n, baskets: new Map(), launches: new Map() };
-  for (const { value, blockNumber } of registry.deposits) {
-    ledger.launches.set(value.vault, {
-      factory: value.factory,
-      block: blockNumber,
-      isolated: value.isolated,
-      supply: value.initialShares,
-    });
-    ledger.baskets.set(value.vault, { direct: 0n, nested: 0n, internal: 0n });
-  }
+  const ledger: Ledger = { platform: 0n, baskets: new Map(), launches: launchHistory(registry) };
+  for (const vault of ledger.launches.keys()) ledger.baskets.set(vault, { direct: 0n, nested: 0n, internal: 0n });
   for (const { vault, factory, direct, nested, internal } of rows.data) {
     if (ledger.launches.get(vault)?.factory !== factory) return err({ code: "COVERAGE_GAP" });
     ledger.baskets.set(vault, { direct, nested, internal });
     ledger.platform += direct;
   }
   return ok(ledger);
+}
+
+export function launchHistory(registry: Snapshot["registry"]): Ledger["launches"] {
+  const launches: Ledger["launches"] = new Map();
+  for (const { value, blockNumber } of registry.deposits) {
+    launches.set(value.vault, {
+      factory: value.factory,
+      block: blockNumber,
+      isolated: value.isolated,
+      supply: value.initialShares,
+    });
+  }
+  return launches;
 }

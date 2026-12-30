@@ -64,6 +64,7 @@ const migrations = [
   [3, "003-reader.sql"],
   [4, "004-routes.sql"],
   [5, "005-reviews.sql"],
+  [6, "006-basket-prices.sql"],
 ] as const;
 
 export async function migrateConsumer(migratorUrl: string): Promise<MigrationResult> {
@@ -187,6 +188,7 @@ export async function publishChainViews(
 
     await db.query(await readFile(new URL("./canonical-launches.sql", import.meta.url), "utf8"));
     await db.query(await readFile(new URL("./canonical-routes.sql", import.meta.url), "utf8"));
+    await db.query(await readFile(new URL("./canonical-prices.sql", import.meta.url), "utf8"));
 
     // Compare the caller's HTTP boundary with the candidate in this same
     // transaction. A progressing head is fine. A missing or replaced target

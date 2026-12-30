@@ -1,4 +1,4 @@
-import { formatUnits } from "ethers";
+import { formatUnits } from "ethers/utils";
 import { z } from "zod";
 import {
   addressSchema,
@@ -119,7 +119,7 @@ export function sampleMarks(collection: FusionCollection): Mark[] {
 /** Marks are in canonical height order, which need not be time order. */
 export function applyBasketHistory(
   collection: FusionCollection,
-  ledger: Ledger,
+  ledger: Ledger | { launches: Ledger["launches"]; platform?: never; baskets?: never },
   samples: readonly TimedMark[],
 ): Result<FusionCollection, { code: "COVERAGE_GAP" }> {
   const head = collection.checkpoint;
@@ -150,9 +150,9 @@ export function applyBasketHistory(
     const id = row.identity.address.toLowerCase(),
       e = row.extension;
     const launch = launches.get(id),
-      volume = baskets.get(id),
+      volume = baskets?.get(id),
       series = history.get(id) ?? [];
-    if (e.kind !== "fusion" || !launch || launch.factory !== e.factory?.toLowerCase() || !volume) return row;
+    if (e.kind !== "fusion" || !launch || launch.factory !== e.factory?.toLowerCase()) return row;
     const supply = series[0]?.mark.basket.supply;
     const isolated =
       launch.isolated &&
@@ -160,6 +160,13 @@ export function applyBasketHistory(
       supply.kind === "some" &&
       BigInt(supply.value) === launch.supply;
     const { returns, ...metrics } = performance(series, isolated, endMs, head.hash, row);
+    if (!volume)
+      return {
+        ...row,
+        returns,
+        volume24h: missing("upstream-failure"),
+        extension: { ...e, history: { ...metrics, volume24h: none() } },
+      };
     const money = (v: bigint) => formatUnits(v, 6);
     return {
       ...row,
@@ -197,5 +204,9 @@ export function applyBasketHistory(
       },
     };
   });
-  return ok({ ...collection, rows, platformVolume24hUsdc: formatUnits(platform, 6) });
+  return ok({
+    ...collection,
+    rows,
+    ...(platform !== undefined && { platformVolume24hUsdc: formatUnits(platform, 6) }),
+  });
 }

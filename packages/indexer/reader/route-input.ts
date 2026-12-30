@@ -50,7 +50,7 @@ const currency = { kind: "rejected", reason: "UNSUPPORTED_CURRENCY" } as const;
 const unsupportedHook = { kind: "rejected", reason: "UNSUPPORTED_HOOK" } as const;
 
 type V3 = Extract<Path, { kind: "v3" }>;
-async function pools(
+export async function pools(
   rpc: RouteRpc,
   route: V3,
 ): Promise<Extract<InputResult, { kind: "registered" | "rejected" | "unknown" }>> {

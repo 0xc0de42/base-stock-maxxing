@@ -66,11 +66,12 @@ interface Snapshot {
 const pages = new WeakMap<IndexedContext["store"]["pool"], Snapshot>();
 
 async function admissionsFor(ctx: IndexedContext, request: NestedCatalogRequest, snapshot: Snapshot) {
-  const { rows, enumeration } = snapshot.collection;
+  const { rows } = snapshot.collection;
   const selected = request.selected.map((address) => address.toLowerCase());
   const registered = new Set(rows.map((row) => row.identity.address.toLowerCase()));
-  for (const address of selected)
-    if (!registered.has(address) && enumeration === "complete") snapshot.tokens.add(address);
+  // indexedBaskets proves the whole registry before returning. An
+  // unpriced portfolio cannot change a selected stock into a child.
+  for (const address of selected) if (!registered.has(address)) snapshot.tokens.add(address);
   const needle = request.search.trim().toLowerCase();
   const priority: ChildPayload["candidates"] = [],
     matches: ChildPayload["candidates"] = [];

@@ -8,6 +8,7 @@ import { verifiedHead } from "./health.js";
 import type { ConsumerError, Outcome } from "./model.js";
 import { purgeReviews } from "./review.js";
 import { startRouteWorker } from "./routes/worker.js";
+import { valueSample } from "./valuation.js";
 
 export function startWorkers(
   store: Store,
@@ -39,6 +40,9 @@ export function startWorkers(
       if (result.kind === "ok") previous = checkpoint;
     }
     await refreshVerifier(context, launcher);
+    const sampled = await valueSample(context);
+    if (sampled.kind === "error") report(sampled.error);
+    else if (sampled.value) pending = true;
   }
 
   // Renewal observes a short-lived launcher lease independently of wallet

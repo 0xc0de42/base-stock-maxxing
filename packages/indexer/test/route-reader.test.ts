@@ -20,6 +20,8 @@ import {
   type Hex,
 } from "viem";
 import { z } from "zod";
+import { some } from "@fusion/catalog-contracts";
+import { basketPrices, type HeldAsset } from "../reader/basket-prices.js";
 import { localVerifier } from "../../catalog-contracts/src/fork-operations.js";
 import { checkTask, type CheckTask } from "../../catalog-contracts/src/route-evidence.js";
 import { parseReaderConfig } from "../reader/manifest.js";
@@ -491,4 +493,88 @@ await test("missing token code, failed pool reads, zero depth, budget excess and
       reason,
     });
   }
+});
+
+await test("held stocks use exact raw units, retain other prices on missing liquidity and reuse shared executor reads", async () => {
+  const held: HeldAsset = { factory, vault: address(11), executor, asset: token, version: 5, registration: null };
+  const response: Responder = (target, data) => {
+    if (target === executor) {
+      if (slice(data, 0, 4) === selector("assetKind(address)")) return word(1);
+      assert.equal(slice(data, 0, 4), selector("stockPool(address)"));
+      return slice(data, 4) === word(token) ? word(pool) : word(bridgePool);
+    }
+    if (data === selector("token0()")) return word(target === pool ? token : address(2));
+    if (data === selector("token1()")) return word(usdc);
+    if (data === selector("liquidity()")) return word(target === pool ? 1 : 0);
+    assert.equal(data, selector("slot0()"));
+    return concatHex([word((1n << 96n) + 1n), word(0), word(0), word(0), word(0), word(1)]);
+  };
+  const { rpc, metrics, calls } = fixture(response);
+  const result = await basketPrices(
+    rpc,
+    [held, { ...held, vault: address(13) }, { ...held, asset: address(2) }],
+    some(factory),
+    Date.now() + 5000,
+  );
+  assert.equal(result.length, 2);
+  for (const price of result) {
+    assert.equal(price.method, "aerodrome");
+    assert.equal(price.numerator, ((1n << 96n) + 1n) ** 2n);
+    assert.equal(price.denominator, 1n << 192n);
+  }
+  assert.equal(calls.filter((call) => call === selector("stockPool(address)")).length, 2);
+  assert.equal(metrics.simulations + metrics.quotes + metrics.writes, 0);
+});
+
+await test("pinned holding observations require the registered path digest for V5 and the vault's route for V2", async () => {
+  for (const kind of ["v5", "v3"] as const)
+    for (const bridge of [true, false]) {
+      const task = saved(bridge, kind, true);
+      const held: HeldAsset = {
+        factory,
+        vault: address(11),
+        executor,
+        asset: token,
+        version: 5,
+        registration: task.digest,
+      };
+      const route = task.route;
+      const encoded = encodeAbiParameters(
+        [routesAbi[0].inputs[2]],
+        [
+          route.kind === "v3"
+            ? { protocol: 1, v4: [], tokens: route.tokens, fees: route.fees }
+            : { protocol: 0, v4: route.pools, tokens: [], fees: [] },
+        ],
+      );
+      const respond: Responder = (target, data) => {
+        const signature = slice(data, 0, 4);
+        if (target === held.vault) {
+          assert.equal(signature, selector("executionRoute(address)"));
+          return encoded;
+        }
+        if (signature === selector("legacyRoute(address)")) return encoded;
+        if (signature === selector("clankerTickSpacing(address)")) return word(200);
+        if (signature === selector("hook()")) return word(nativeHook);
+        if (
+          target === executor ||
+          target === manager ||
+          signature === selector("liquidity()") ||
+          signature === selector("slot0()")
+        )
+          return market(task)(target, data);
+        return structure(bridge ? weth : usdc)(target, data);
+      };
+      const { rpc, metrics } = fixture(respond);
+      const price = async (item: HeldAsset) => basketPrices(rpc, [item], some(factory), Date.now() + 5000);
+      const [valid] = await price(held);
+      assert.ok(valid);
+      assert.equal(valid.method, route.kind);
+      assert.equal(valid.numerator, valid.denominator);
+      assert.deepEqual(await price({ ...held, registration: null }), []);
+      assert.deepEqual(await price({ ...held, registration: word(7) }), []);
+      const [legacy] = await price({ ...held, factory: address(22), version: 2, registration: null });
+      assert.equal(legacy.method, valid.method);
+      assert.equal(metrics.simulations + metrics.quotes + metrics.writes, 0);
+    }
 });

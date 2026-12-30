@@ -53,10 +53,11 @@ type Failure = Extract<CheckResult, { kind: "failed" | "unknown" }>;
 
 type Spot = { kind: "spot"; amount: bigint; liquidity: bigint };
 
-async function spot(rpc: RouteRpc, { route, poolRefs }: CheckTask): Promise<Spot | Failure> {
-  let numerator = 1_000_000n;
+export async function marketRatio(rpc: RouteRpc, { route, poolRefs }: Pick<CheckTask, "route" | "poolRefs">) {
+  let numerator = 1n;
   let denominator = 1n;
   let depth = maxUint256;
+  let currency: string = usdc;
   for (const [i, pool] of poolRefs.entries()) {
     let price: bigint, liquid: bigint, forward: boolean;
     if (route.kind === "v3") {
@@ -77,7 +78,10 @@ async function spot(rpc: RouteRpc, { route, poolRefs }: CheckTask): Promise<Spot
       const [[word], [raw]] = state.value;
       price = BigInt.asUintN(160, BigInt(word));
       liquid = BigInt.asUintN(128, BigInt(raw));
-      forward = route.pools[i].currency0 === (i === 0 ? usdc : weth);
+      const { currency0, currency1 } = route.pools[i];
+      if (currency !== currency0 && currency !== currency1) return unsupported;
+      forward = currency0 === currency;
+      currency = forward ? currency1 : currency0;
     }
     if (price === 0n || liquid === 0n) return illiquid;
     if (liquid < depth) depth = liquid;
@@ -85,8 +89,15 @@ async function spot(rpc: RouteRpc, { route, poolRefs }: CheckTask): Promise<Spot
     numerator *= forward ? square : 1n << 192n;
     denominator *= forward ? 1n << 192n : square;
   }
+  return { kind: "ratio", numerator, denominator, depth } as const;
+}
+
+async function spot(rpc: RouteRpc, task: CheckTask): Promise<Spot | Failure> {
+  const ratio = await marketRatio(rpc, task);
+  if (ratio.kind !== "ratio") return ratio;
+  const { numerator, denominator, depth } = ratio;
   // Round exactly once, even when the price crosses the WETH bridge.
-  const amount = numerator / denominator;
+  const amount = (1_000_000n * numerator) / denominator;
   return amount > 0n && amount < 1n << 127n ? { kind: "spot", amount, liquidity: depth } : illiquid;
 }
 

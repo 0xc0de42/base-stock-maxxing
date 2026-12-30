@@ -3,13 +3,14 @@ import { Pool } from "pg";
 import type { Address } from "viem";
 import { z } from "zod";
 import { blockHash, contractAddress } from "../src/sources.js";
+import type { BasketPrice, HeldAsset } from "./basket-prices.js";
 import type { ReaderConfig } from "./manifest.js";
 import { argument, type Observation, type ObservationQuery } from "./observations.js";
 import type { VerifiedHead } from "./verification.js";
 
 export type StoreError = { code: "READER_DATABASE_IO" | "STALE_PROOF" | "INVALID_BINDING" | "OBSERVATION_CONFLICT" };
 type Stored<T> = Result<T, StoreError>;
-type VaultPage = { queries: ObservationQuery[]; next: Option<Address> };
+type VaultPage = { queries: ObservationQuery[]; holdings: HeldAsset[]; next: Option<Address> };
 
 const positive = z
   .string()
@@ -21,6 +22,9 @@ const binding = z.object({
   factory: contractAddress,
   version: z.union([z.literal(2), z.literal(5)]),
   assets: z.array(contractAddress).min(1).max(10),
+  positions: z
+    .array(z.object({ asset: contractAddress, child: contractAddress.nullable(), registration: blockHash.nullable() }))
+    .max(10),
 });
 
 export function openReaderPool(config: ReaderConfig, onError: () => void): Pool {
@@ -116,9 +120,16 @@ export function readerStore(config: ReaderConfig, pool: Pool) {
   function vaults(after: Option<Address>): Promise<Stored<VaultPage>> {
     return database<VaultPage>(async () => {
       const views = await pool.query("SELECT to_regclass('chain_v1.vault_binding') IS NOT NULL AS ready");
-      if (views.rows[0]?.ready === false) return ok({ queries: [], next: none() });
+      if (views.rows[0]?.ready === false) return ok({ queries: [], holdings: [], next: none() });
       const result = await pool.query(
-        `SELECT b.vault,p.factory,b.version,b.assets
+        `SELECT b.vault,p.factory,b.version,b.assets,
+          (SELECT jsonb_agg(jsonb_build_object('asset',a.asset,'child',a.child_vault,'registration',r.route_digest)
+             ORDER BY a.asset_index)
+             FROM chain_v1.vault_asset a
+             LEFT JOIN chain_v1.route_registration r ON r.scope_id=a.scope_id AND r.generation_id=a.generation_id
+               AND r.stream_id=a.stream_id AND r.factory=p.factory AND r.asset=a.asset
+             WHERE a.scope_id=b.scope_id AND a.generation_id=b.generation_id AND a.stream_id=b.stream_id
+               AND a.vault=b.vault) AS positions
          FROM chain_v1.vault_binding b JOIN chain_v1.portfolio p USING (scope_id,generation_id,stream_id,vault)
          WHERE b.scope_id=$1 AND b.generation_id=$2 AND b.stream_id='local' AND b.vault>$3
          ORDER BY b.vault LIMIT 129`,
@@ -127,25 +138,33 @@ export function readerStore(config: ReaderConfig, pool: Pool) {
       const parsed = z.array(binding).max(129).safeParse(result.rows);
       if (!parsed.success) return err({ code: "INVALID_BINDING" });
       const queries: ObservationQuery[] = [];
-      for (const { vault, factory, version, assets } of parsed.data.slice(0, 128)) {
-        if (
-          !sources.some(
-            (source) =>
-              source.contracts.factory === factory &&
-              source.executionVersion === version &&
-              source.issuanceModel !== "native",
-          )
-        )
+      const holdings: HeldAsset[] = [];
+      for (const { vault, factory, version, assets, positions } of parsed.data.slice(0, 128)) {
+        const source = sources.find(
+          (source) =>
+            source.contracts.factory === factory &&
+            source.executionVersion === version &&
+            source.issuanceModel !== "native",
+        );
+        if (!source || positions.length !== assets.length || positions.some((p, i) => p.asset !== assets[i]))
           return err({ code: "INVALID_BINDING" });
+        for (const { asset, child, registration } of positions) {
+          if (asset !== source.settlementToken && child === null)
+            holdings.push({ asset, vault, factory, version, registration, executor: source.contracts.executor });
+        }
         queries.push({ asset: vault, method: "totalSupply" }, { asset: vault, method: "closed" });
         if (version === 5) queries.push({ asset: vault, method: "cashBalance" });
         for (const argument of assets) queries.push({ asset: vault, method: "collateralBalance", argument });
       }
-      return ok({ queries, next: parsed.data.length > 128 ? some(parsed.data[127].vault) : none() });
+      return ok({ queries, holdings, next: parsed.data.length > 128 ? some(parsed.data[127].vault) : none() });
     });
   }
 
-  function save(head: VerifiedHead, observations: readonly Observation[]): Promise<Stored<void>> {
+  function save(
+    head: VerifiedHead,
+    observations: readonly Observation[],
+    prices: readonly BasketPrice[] = [],
+  ): Promise<Stored<void>> {
     if (!observations.length) return Promise.resolve(ok(undefined));
     const rows = observations.map(({ source, query, value }) => ({
       source,
@@ -180,7 +199,55 @@ export function readerStore(config: ReaderConfig, pool: Pool) {
         );
         // Never publish the other rows in a batch that contradicts exact,
         // previously stored values at this hash.
-        const accepted = result.rowCount === rows.length;
+        let accepted = result.rowCount === rows.length;
+        const bound = [...identity, head.number, head.hash];
+        if (accepted && prices.length) {
+          const saved = await db.query(
+            `INSERT INTO chain_ops.basket_price AS p
+             (scope_id,generation_id,runtime_generation,manifest_hash,block_number,block_hash,block_timestamp,
+              vault,factory,executor,asset,method,route_digest,numerator,denominator)
+            SELECT h.scope_id,h.generation_id,h.runtime_generation,h.manifest_hash,h.block_number,h.block_hash,
+              h.block_timestamp,r.*
+            FROM chain_ops.verified_head h CROSS JOIN jsonb_to_recordset($7::jsonb)
+              AS r(vault text,factory text,executor text,asset text,method text,registration text,numerator numeric,denominator numeric)
+            WHERE h.scope_id=$1 AND h.generation_id=$2 AND h.runtime_generation=$3 AND h.manifest_hash=$4
+              AND h.block_number=$5 AND h.block_hash=$6 AND NOT h.invalidated AND h.expires_at>clock_timestamp()
+            ON CONFLICT (scope_id,generation_id,runtime_generation,manifest_hash,block_hash,vault,asset)
+            DO UPDATE SET measured_at=p.measured_at
+            WHERE p.factory=excluded.factory AND p.executor=excluded.executor AND p.method=excluded.method
+              AND p.block_number=excluded.block_number AND p.block_timestamp=excluded.block_timestamp
+              AND p.route_digest IS NOT DISTINCT FROM excluded.route_digest
+              AND p.numerator=excluded.numerator AND p.denominator=excluded.denominator`,
+            [
+              ...bound,
+              JSON.stringify(
+                prices.map((row) => ({
+                  ...row,
+                  numerator: String(row.numerator),
+                  denominator: String(row.denominator),
+                })),
+              ),
+            ],
+          );
+          accepted = saved.rowCount === prices.length;
+        }
+        // A retry at an idle head only queues another valuation if it filled
+        // a gap, or a further page added more observations.
+        if (accepted && observations.some((row) => row.query.method === "collateralBalance")) {
+          await db.query(
+            `INSERT INTO chain_ops.basket_sample AS s
+            SELECT $1,$2,$3,$4,$5,$6,max(block_timestamp),count(*) + (
+              SELECT count(*) FROM chain_ops.basket_price WHERE scope_id=$1 AND generation_id=$2
+                AND runtime_generation=$3 AND manifest_hash=$4 AND block_number=$5 AND block_hash=$6)
+            FROM chain_ops.asset_observation WHERE scope_id=$1 AND generation_id=$2 AND runtime_generation=$3
+              AND manifest_hash=$4 AND block_number=$5 AND block_hash=$6 AND failure IS NULL
+              AND method IN ('collateralBalance','cashBalance','totalSupply')
+            HAVING count(*) FILTER (WHERE method='collateralBalance')>0
+            ON CONFLICT (scope_id,generation_id,runtime_generation,manifest_hash,block_hash)
+            DO UPDATE SET evidence=excluded.evidence WHERE excluded.evidence>s.evidence`,
+            bound,
+          );
+        }
         await db.query(accepted ? "COMMIT" : "ROLLBACK");
         finished = true;
         return accepted ? ok(undefined) : err({ code: "OBSERVATION_CONFLICT" });

@@ -1,9 +1,11 @@
-import { err, none, ok, type Option, type Result } from "@fusion/catalog-contracts";
-import type { Address } from "viem";
+import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import type { Address, Hex } from "viem";
 import type { Pool } from "pg";
 import { z } from "zod";
 import listing from "../../../backend/src/catalog/cstockListing.json" with { type: "json" };
 import { contractAddress } from "../src/sources.js";
+import { basketPrices, type HeldAsset } from "./basket-prices.js";
+import { routeRpc } from "./route-rpc.js";
 import type { ReaderConfig } from "./manifest.js";
 import { observations, type AggregateError } from "./multicall.js";
 import { queries, type Observation, type ObservationQuery } from "./observations.js";
@@ -48,14 +50,21 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
   const worker = routeWorker(config, pool, fetcher);
   let published: { head: VerifiedHead; startedAt: Date } | undefined;
   const batch = observations(config, fetcher);
+  const structural = new Map<string, Hex>();
+  const [primary] = config.manifest.sources;
+  const indexed =
+    primary.issuanceModel === "clanker-vault" && primary.routePolicyVersion === 1
+      ? some(primary.contracts.factory)
+      : none<Address>();
   let pending: { key: string; task: Promise<SampleResult> } | undefined;
 
-  async function run(input: ObservationQuery[]): Promise<SampleResult> {
+  async function run(input: ObservationQuery[], holdings: readonly HeldAsset[]): Promise<SampleResult> {
     const startedAt = new Date();
     async function withdraw(failure: ReaderError): Promise<SampleResult> {
       published = undefined;
       batch.clear();
       worker.clear();
+      structural.clear();
       const result = await store.invalidate(startedAt);
       return result.kind === "error" ? result : err(failure);
     }
@@ -79,13 +88,21 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
     if (!input.length) return ok({ head, observations: [] });
     const unique = [...new Map(input.map((query) => [JSON.stringify(query), query])).values()];
     const collected = await batch.collect(head, unique);
+    const rpc = routeRpc(
+      config,
+      head,
+      fetcher,
+      { structural: 0, validation: 0, quotes: 0, simulations: 0, writes: 0 },
+      structural,
+    );
+    const prices = collected.kind === "ok" ? await basketPrices(rpc, holdings, indexed, Date.now() + 5000) : [];
     const latest = await check.recheck(head);
     if (latest.kind === "error") return withdraw(latest.error);
     if (collected.kind === "error") {
       if (collected.error.code === "CHAIN_MISMATCH") return withdraw(collected.error);
       return collected;
     }
-    const saved = await store.save(head, collected.value);
+    const saved = await store.save(head, collected.value, prices);
     if (saved.kind === "error") return saved;
     const byQuery = new Map(collected.value.map((row) => [JSON.stringify(row.query), row]));
     const ordered: Observation[] = [];
@@ -97,12 +114,12 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
     return ok({ head, observations: ordered });
   }
 
-  function sample(input: readonly ObservationQuery[]): Promise<SampleResult> {
+  function sample(input: readonly ObservationQuery[], holdings: readonly HeldAsset[] = []): Promise<SampleResult> {
     const parsed = queries.safeParse(input);
     if (!parsed.success) return Promise.resolve(err({ code: "INVALID_OBSERVATIONS" }));
-    const key = JSON.stringify(parsed.data);
+    const key = JSON.stringify([parsed.data, holdings]);
     if (pending) return pending.key === key ? pending.task : Promise.resolve(err({ code: "READER_BUSY" }));
-    const task = run(parsed.data).finally(() => {
+    const task = run(parsed.data, holdings).finally(() => {
       pending = undefined;
     });
     pending = { key, task };
@@ -117,7 +134,7 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
       { asset, method: "assetKind" as const },
     ]);
     if (vaults.kind === "ok") inputs.push(...vaults.value.queries);
-    const sampled = await sample(inputs);
+    const sampled = await sample(inputs, vaults.kind === "ok" ? vaults.value.holdings : []);
     if (sampled.kind === "error") return sampled;
     return vaults.kind === "error" ? vaults : ok({ ...sampled.value, nextVault: vaults.value.next });
   }
@@ -130,6 +147,7 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
         published = undefined;
         batch.clear();
         worker.clear();
+        structural.clear();
         const invalidated = await store.invalidate(current.startedAt);
         if (invalidated.kind === "error") return invalidated;
       }

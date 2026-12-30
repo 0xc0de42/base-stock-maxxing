@@ -25,16 +25,9 @@ export function saveMarks(
   marks: readonly Mark[],
 ): Promise<Outcome<void>> {
   return transaction(store, async (db) => {
-    const observed = observation.safeParse(block);
-    const parsed = z.array(sample).safeParse(marks);
-    if (!observed.success || !parsed.success) return invalid;
-    const { number, hash, timestamp } = observed.data;
-    const entries = parsed.data;
-    if (
-      new Set(entries.map((row) => row.address)).size !== entries.length ||
-      entries.some(({ basket }) => basket.block.hash !== hash || basket.block.number !== String(number))
-    )
-      return invalid;
+    const parsed = observation.safeParse(block);
+    if (!parsed.success) return invalid;
+    const { number, hash, timestamp } = parsed.data;
     const verified = await db.query(
       `SELECT 1 FROM chain_ops.active_head WHERE scope_id=$1 AND runtime_generation=$2
        AND block_number=$3 AND block_hash=$4 AND generation_id=$5 AND block_timestamp=$6
@@ -42,8 +35,30 @@ export function saveMarks(
       [store.scopeId, store.runtimeGeneration, number, hash, store.generationId, timestamp],
     );
     if (verified.rowCount !== 1) return err({ code: "HEAD_UNAVAILABLE" });
-    const saved = await db.query(
-      `INSERT INTO fusion_app.valuation_mark AS m
+    return mergeMarks(db, store, block, marks);
+  });
+}
+
+// Both the verified-head writer and delayed canonical sample processing
+// share the same exact, non-degrading conflict rule.
+export async function mergeMarks(
+  db: PoolClient,
+  store: Scope,
+  block: BlockRef,
+  marks: readonly Mark[],
+): Promise<Outcome<void>> {
+  const observed = observation.safeParse(block);
+  const parsed = z.array(sample).safeParse(marks);
+  if (!observed.success || !parsed.success) return invalid;
+  const { number, hash, timestamp } = observed.data;
+  const entries = parsed.data;
+  if (
+    new Set(entries.map((row) => row.address)).size !== entries.length ||
+    entries.some(({ basket }) => basket.block.hash !== hash || basket.block.number !== String(number))
+  )
+    return invalid;
+  const saved = await db.query(
+    `INSERT INTO fusion_app.valuation_mark AS m
          (scope_id,vault,factory,block_number,block_hash,block_timestamp,method,basket,complete,numerator,denominator)
        SELECT $1,vault,factory,$2,$3,$4,method,basket,n IS NOT NULL,n,d
        FROM jsonb_to_recordset($5::jsonb) AS observations(vault text,factory text,method text,basket jsonb,n numeric,d numeric)
@@ -53,25 +68,24 @@ export function saveMarks(
          numerator=coalesce(excluded.numerator,m.numerator),denominator=coalesce(excluded.denominator,m.denominator)
        WHERE m.block_number=excluded.block_number AND m.block_timestamp=excluded.block_timestamp
          AND m.factory=excluded.factory AND (NOT m.complete OR NOT excluded.complete OR
-           (m.numerator=excluded.numerator AND m.denominator=excluded.denominator AND m.basket=excluded.basket))`,
-      [
-        store.scopeId,
-        number,
-        hash,
-        timestamp,
-        JSON.stringify(
-          entries.map(({ address: vault, factory, method, basket, backing }) => ({
-            vault,
-            factory,
-            method,
-            basket,
-            ...(backing.kind === "some" ? backing.value : {}),
-          })),
-        ),
-      ],
-    );
-    return saved.rowCount === entries.length ? ok(undefined) : invalid;
-  });
+           (m.numerator=excluded.numerator AND m.denominator=excluded.denominator AND (m.basket-'parents')=(excluded.basket-'parents')))`,
+    [
+      store.scopeId,
+      number,
+      hash,
+      timestamp,
+      JSON.stringify(
+        entries.map(({ address: vault, factory, method, basket, backing }) => ({
+          vault,
+          factory,
+          method,
+          basket,
+          ...(backing.kind === "some" ? backing.value : {}),
+        })),
+      ),
+    ],
+  );
+  return saved.rowCount === entries.length ? ok(undefined) : invalid;
 }
 
 const stored = z.object({
