@@ -3,35 +3,53 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 
 const web = "fusion-demo-indexed-split-frontend-1";
+const api = "fusion-demo-indexed-split-backend-1";
 const origin = "http://127.0.0.1:34177";
 const wallet = "http://127.0.0.1:8546";
 const mounts: unknown = JSON.parse(
   execFileSync("docker", ["inspect", web, "--format", "{{json .Mounts}}"], { encoding: "utf8" }),
 );
 assert.deepEqual(mounts, []);
-execFileSync(
-  "docker",
-  [
-    "exec",
-    web,
-    "node",
-    "--input-type=module",
-    "-e",
-    `
+function probe(container: string, code: string) {
+  const helpers = `
   import { connect } from "node:net";
   import assert from "node:assert/strict";
-  for (const port of [3001,8545,18567]) {
+  async function denied(host, port) {
     const status = await new Promise(resolve=>{
-      const socket = connect(port,"gateway",()=>{socket.destroy(); resolve("open")});
+      const socket = connect(port,host,()=>{socket.destroy(); resolve("open")});
       socket.setTimeout(3000,()=>{socket.destroy();resolve("timeout")});
       socket.on("error",error=>resolve(error.code));
     });
-    assert.equal(status,"ECONNREFUSED");
+    assert.ok(["ECONNREFUSED","ENETUNREACH","ENOTFOUND","EHOSTUNREACH"].includes(status),host+":"+port+" "+status);
   }
-  assert.equal((await fetch("http://gateway:8080/api/v1/runtime")).status,401);
+`;
+  execFileSync("docker", ["exec", container, "node", "--input-type=module", "-e", helpers + code], {
+    stdio: "inherit",
+    timeout: 15_000,
+  });
+}
+
+probe(
+  web,
+  `
+  for (const port of [8545,18567,42069]) await denied("anvil", port);
+  for (const path of ["runtime","health"])
+    assert.equal((await fetch("http://backend:3001/api/v1/" + path)).status,401);
 `,
-  ],
-  { stdio: "inherit", timeout: 15000 },
+);
+probe(
+  api,
+  `
+  import { readFileSync } from "node:fs";
+  // The API must have neither a default route nor a listener it can use to
+  // reach restricted RPC on its directly connected networks.
+  assert.doesNotMatch(readFileSync("/proc/net/route","utf8"), /^\\S+\\s+00000000\\s+/m);
+  for (const host of ["127.0.0.1", "anvil", "ponder"]) {
+    for (const port of [8545,8546,18567]) await denied(host, port);
+  }
+  await denied("frontend",3000);
+  assert.equal((await fetch("http://ponder:42069/ready")).status,200);
+`,
 );
 
 const config = await fetch(origin + "/api/config");
@@ -56,10 +74,7 @@ async function rpc(url: string, method: string, params: unknown[]) {
 }
 const hashes = new Set<string>();
 for (const endpoint of [wallet, origin + "/api/rpc"]) {
-  const block = await rpc(endpoint, "eth_getBlockByNumber", [
-    "0x" + app.manifest.deploymentBlock.toString(16),
-    false,
-  ]);
+  const block = await rpc(endpoint, "eth_getBlockByNumber", ["0x" + app.manifest.deploymentBlock.toString(16), false]);
   const parsed = z
     .object({ result: z.object({ hash: z.string().regex(/^0x[0-9a-f]{64}$/) }) })
     .parse(await block.json());
@@ -67,6 +82,4 @@ for (const endpoint of [wallet, origin + "/api/rpc"]) {
   assert.equal((await rpc(endpoint, "anvil_nodeInfo", [])).status, 400);
 }
 assert.equal(hashes.size, 1);
-console.log(
-  "Isolated frontend, gateway authorization, health, deployment block and RPC restrictions passed.",
-);
+console.log("Direct API authorization, isolation, health, deployment block and restricted wallet reads passed.");

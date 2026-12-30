@@ -9,7 +9,7 @@ import { startWalletListener } from "./wallet-listener.cts";
 import { checkBackendHealth, statusSocket } from "./wallet-transport.cts";
 import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
-import { integer, scenario } from "./settings.cts";
+import { scenario } from "./settings.cts";
 import {anvilSettings,cacheHome} from "./anvil-settings.cts";
 import { trimTraces } from "./chain-state.cts";
 import {localRpc} from "../../packages/fusion-read/src/runtimeConfig";
@@ -63,7 +63,7 @@ async function main() {
   if (["anvil", "health-backend"].includes(process.argv[2]) && process.argv.length !== (indexed ? 4 : 3))
     throw new Error("INVALID_RUNTIME_ARGUMENT");
   const profile = process.env.APP_ENV;
-  if (indexed && process.argv[2] === "health-backend") {
+  if (process.argv[2] === "health-backend") {
     if (profile !== "demo" && profile !== "dev" && profile !== "stage") throw new Error("INVALID_SETTING APP_ENV");
     const health = await checkBackendHealth(statusSocket(profile, "health"));
     if (health.kind === "error") throw new Error(health.error);
@@ -197,7 +197,7 @@ async function main() {
         // unbounded history runs the host out of memory. Older states are dropped, not
         // written to disk; blocks, receipts and logs stay available.
         "--prune-history", String(settings.ANVIL_PRUNE_HISTORY),
-      ], {...process.env, HOME:home.value});
+      ], { PATH: process.env.PATH, HOME: home.value });
       if (serialized) {
         const queue = createLocalRpcQueue(internalPort, {
           postWriteDelayMs: settings.DEMO_RPC_POST_WRITE_DELAY_MS,
@@ -227,7 +227,10 @@ async function main() {
                 else node.once("close", () => opened.value.close());
               }).catch(() => console.error("Cannot start private fork operations."));
             }
-            const wallet = startWalletListener(deployment, queue, { host: profile === "dev" ? "0.0.0.0" : "127.0.0.1", port: 8546 });
+            // Only the wallet-facing interface has this alias. Binding all
+            // interfaces would expose wallet RPC on the private SQL network.
+            const host = profile === "demo" ? "127.0.0.1" : "wallet";
+            const wallet = startWalletListener(deployment, queue, { host, port: 8546 });
             wallet.once("error", () => console.error("Cannot start the restricted wallet listener."));
             node.once("close", () => wallet.close());
           });
@@ -249,15 +252,6 @@ async function main() {
         false,
       ]);
       if (block?.hash !== fork.blockHash) throw new Error("Wrong pinned hash.");
-      break;
-    }
-    case "health-backend": {
-      const response = await fetch(`http://127.0.0.1:${integer(process.env.CATALOG_PORT,"CATALOG_PORT",1,65535)}/api/v1/health`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      const body: unknown = await response.json();
-      if (!response.ok || typeof body !== "object" || body === null || !("status" in body) || body.status !== "ok")
-        throw new Error("Catalog backend is not ready.");
       break;
     }
     case "health-frontend": {

@@ -1,20 +1,106 @@
 name: fusion-demo-indexed-split
 
+x-env: &env
+  ENV: ${ENV:?select DEV or STAGING}
+  APP_ENV: ${APP_ENV:?select dev or stage}
+  HOME: /tmp
+
+x-index: &index
+  <<: *env
+  CHAIN_SCOPE_ID: ${CHAIN_SCOPE_ID:?select the fork scope}
+  INDEX_GENERATION_ID: ${INDEX_GENERATION_ID:?select the verified generation}
+
 x-app: &app
   image: ${SPLIT_IMAGE:?select a tested image}
   init: true
   stop_grace_period: 2m
-  environment:
-    ENV: ${ENV:?select DEV or STAGING}
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+x-database-job: &database-job
+  <<: *app
+  user: "10005:10005"
+  profiles: [jobs]
+  environment: *env
+  networks: [database]
 
 services:
-  anvil:
-    <<: *app
-    command: ["node", "/app/scripts/demo/runtime.cts", "anvil"]
-    env_file: ./env/${APP_ENV:?}/anvil.env
+  # Offline volume setup. No application credentials, network or Docker socket.
+  # Existing files in a restored chain must already belong to the fork user.
+  permissions:
+    image: ${SPLIT_IMAGE:?}
+    user: "0:0"
+    profiles: [jobs]
+    network_mode: none
+    environment: *env
     volumes:
       - chain:/demo
       - cache:/cache
+      - operations:/operations
+      - runtime:/runtime
+      - binding:/binding
+      - identity:/identity
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        chown 10002:10002 /demo /cache
+        chown 10001:10001 /identity
+        chmod 0700 /demo /cache /identity
+        chown 10001:11001 /runtime
+        chown 10002:11002 /operations
+        chmod 0750 /runtime /operations
+        chown 10002:11005 /binding
+        chmod 2750 /binding
+        if [ "$$APP_ENV" = stage ]; then
+          chown 10001:11003 /deployment
+          chmod 0750 /deployment
+        fi
+
+  postgres:
+    image: postgres:16-bookworm
+    env_file: ./env/${APP_ENV:?}/postgres.env
+    networks: [database]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "fusion"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  db-bootstrap:
+    <<: *database-job
+    # The installer validates every credential. Remove its file after first
+    # install so ordinary releases and resumes need no role passwords here.
+    env_file:
+      - path: ./env/${APP_ENV:?}/db-bootstrap.env
+        required: false
+    command: ["node", "/app/scripts/indexer/service.mts", "bootstrap"]
+
+  migrate:
+    <<: *database-job
+    env_file: ./env/${APP_ENV:?}/migrate.env
+    command: ["node", "/app/scripts/indexer/service.mts", "migrate"]
+
+  anvil:
+    <<: *app
+    user: "10002:10002"
+    group_add: ["11001", "11002"]
+    environment: *index
+    env_file: ./env/${APP_ENV:?}/anvil.env
+    command: ["node", "/app/scripts/demo/runtime.cts", "anvil", "--indexed-fork"]
+    networks:
+      wallet:
+        aliases: [wallet]
+      sql:
+        aliases: [ponder]
+      database:
+    volumes:
+      - chain:/demo
+      - cache:/cache
+      - runtime:/run/fusion/${APP_ENV:?}/runtime:ro
+      - operations:/run/fusion/${APP_ENV:?}/operations
       - ${BASE_ANVIL_PATH:?verified binary}:/usr/local/bin/anvil:ro
       - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
     healthcheck:
@@ -23,13 +109,21 @@ services:
       start_period: 60s
       timeout: 30s
       retries: 10
+
   bootstrap:
     <<: *app
+    user: "10002:10002"
     profiles: [jobs]
     network_mode: service:anvil
-    env_file: ./env/${APP_ENV:?}/backend.env
     environment:
-      ENV: ${ENV:?select DEV or STAGING}
+      <<: *env
+      FUSION_DEPLOYMENT_FILE: /demo/indexed.json
+      FUSION_BASE_FORK_FILE: /demo/fork.json
+      RPC_URL: http://127.0.0.1:8545
+      RPC_BATCH_STALL_MS: "1"
+      DEMO_INDEXED_PRESET: "1"
+      DEMO_RPC_READ_CONCURRENCY: "1"
+      DEMO_STATE_DIR: /demo
       DEMO_REPO_ROOT: /app
       DEMO_HISTORY: ${DEMO_HISTORY:?}
       DEMO_LIVE_COUNT: "0"
@@ -37,32 +131,104 @@ services:
     command: ["node", "node_modules/.cache/fusion-demo/bootstrap.cjs"]
     volumes:
       - chain:/demo
-      - catalog:/var/lib/fusion
-  backend:
+
+  provision:
     <<: *app
+    user: "10002:10002"
+    group_add: ["11005"]
+    profiles: [jobs]
     network_mode: service:anvil
-    depends_on:
-      anvil:
-        condition: service_healthy
-    env_file: ./env/${APP_ENV:?}/backend.env
-    command: ["node", "/app/backend/dist/server.cjs"]
+    environment:
+      <<: *index
+      FUSION_DEPLOYMENT_FILE: /demo/indexed.json
+      FUSION_BASE_FORK_FILE: /demo/fork.json
+    command: ["node", "/app/scripts/indexer/provision.mts"]
     volumes:
       - chain:/demo:ro
-      - catalog:/var/lib/fusion
+      - binding:/run/fusion/index
+
+  # Only trusted fork clients join the namespace with the loopback RPC queue.
+  # Ponder and the restricted wallet listener bind distinct network interfaces.
+  ponder:
+    <<: *app
+    user: "10003:10003"
+    group_add: ["11005"]
+    network_mode: service:anvil
+    env_file: ./env/${APP_ENV:?}/ponder.env
+    environment:
+      <<: *index
+      DATABASE_SCHEMA: ${DATABASE_SCHEMA:?select a generation schema}
+      PONDER_HOST: ponder
+    command: ["node", "/app/scripts/indexer/service.mts", "ponder"]
+    volumes:
+      - binding:/run/fusion/index:ro
     healthcheck:
-      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-backend"]
+      test: ["CMD", "node", "-e", "fetch('http://ponder:42069/ready', {redirect:'error'}).then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10m
+      retries: 12
+
+  reader:
+    <<: *app
+    user: "10004:10004"
+    group_add: ["11005"]
+    network_mode: service:anvil
+    env_file: ./env/${APP_ENV:?}/reader.env
+    environment: *index
+    command: ["node", "/app/scripts/indexer/service.mts", "reader"]
+    volumes:
+      - binding:/run/fusion/index:ro
+
+  publish:
+    <<: *database-job
+    group_add: ["11005"]
+    networks: [database, sql]
+    env_file: ./env/${APP_ENV:?}/publish.env
+    environment:
+      <<: *index
+      DATABASE_SCHEMA: ${DATABASE_SCHEMA:?}
+    command: ["node", "/app/scripts/indexer/service.mts", "publish"]
+    volumes:
+      - binding:/run/fusion/index:ro
+
+  backend:
+    <<: *app
+    user: "10001:10001"
+    group_add: ["11001", "11002", "11003", "11004", "11005"]
+    networks: [api, database, sql]
+    env_file: ./env/${APP_ENV:?}/backend.env
+    environment: *index
+    command: ["node", "/app/scripts/indexer/service.mts", "api"]
+    volumes:
+      - binding:/run/fusion/index:ro
+      - identity:/var/lib/fusion/metadata
+      - operations:/run/fusion/${APP_ENV:?}/operations:ro
+      - runtime:/run/fusion/${APP_ENV:?}/runtime
+    tmpfs:
+      - /run/fusion/${APP_ENV:?}/health:uid=10001,gid=11004,mode=0750
+    healthcheck:
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-backend", "--indexed-fork"]
       interval: 10s
       timeout: 15s
-      retries: 10
-  gateway:
-    <<: *app
-    network_mode: service:anvil
-    depends_on:
-      backend:
-        condition: service_healthy
-    env_file: ./env/${APP_ENV:?}/gateway.env
-    command: ["node", "/app/backend/dist/gateway.cjs"]
+      retries: 20
+
+# No host bridge address or outbound route from the API. Only the wallet
+# network has a default route for archive access and the two public origins.
+networks:
+  wallet:
+  api: &private
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  database: *private
+  sql: *private
+
 volumes:
   chain:
   cache:
-  catalog:
+  postgres_data:
+  identity:
+  binding:
+  runtime:
+  operations:

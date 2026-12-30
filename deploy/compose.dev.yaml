@@ -1,35 +1,47 @@
 services:
   anvil:
-    networks:
-      default:
-        aliases: [gateway]
     ports:
       - "127.0.0.1:8546:8546"
+  backend:
+    tmpfs:
+      - /run/fusion/dev/deployment:uid=10001,gid=11003,mode=0750
   frontend:
     image: ${SPLIT_IMAGE:?}
     init: true
+    user: "1000:1000"
+    networks:
+      api:
+      wallet:
+        aliases: [web]
     env_file: ./env/dev/frontend.env
     environment:
       ENV: ${ENV:?select DEV}
     ports:
       - "127.0.0.1:34177:3000"
     depends_on:
-      gateway:
-        condition: service_started
+      backend:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/config').then(async r => process.exit(r.ok && (await r.json()).configured ? 0 : 1))"]
+      test: ["CMD", "node", "-e", "fetch('http://web:3000/api/config').then(async r => process.exit(r.ok && (await r.json()).configured ? 0 : 1))"]
       interval: 15s
       timeout: 30s
       retries: 6
   populate:
     profiles: [jobs]
     image: ${SPLIT_IMAGE:?}
+    user: "10002:10002"
     init: true
     network_mode: service:anvil
-    env_file: ./env/dev/backend.env
     environment:
       ENV: ${ENV:?select DEV}
+      APP_ENV: dev
       FRONTEND_URL: http://frontend:3000
+      FUSION_DEPLOYMENT_FILE: /demo/indexed.json
+      FUSION_BASE_FORK_FILE: /demo/fork.json
+      RPC_URL: http://127.0.0.1:8545
+      RPC_BATCH_STALL_MS: "1"
+      DEMO_STATE_DIR: /demo
+      DEMO_INDEXED_PRESET: "1"
       DEMO_REPO_ROOT: /app
       DEMO_HISTORY: ${DEMO_HISTORY:?}
       DEMO_LIVE_COUNT: "0"

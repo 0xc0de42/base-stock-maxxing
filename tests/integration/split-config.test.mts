@@ -2,34 +2,45 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
-import { loadBackendEnv, loadGatewayEnv } from "../../backend/src/config/env.js";
-import { splitFrontend } from "../../packages/fusion-read/src/splitConfig.js";
+import { loadFusionHttpSettings } from "../../backend/src/config/fusion.js";
+import { parseConsumerSettings } from "../../backend/src/indexing/settings.js";
+import { splitFrontend, walletReadOrigin } from "../../packages/fusion-read/src/splitConfig.js";
 import { anvilSettings } from "../../scripts/demo/anvil-settings.cts";
 
 for (const mode of ["dev", "stage"]) {
-  const role = (name: string) =>
-    parseEnv(readFileSync("deploy/env/" + mode + "/" + name + ".env.example", "utf8"));
+  const role = (name: string) => parseEnv(readFileSync("deploy/env/" + mode + "/" + name + ".env.example", "utf8"));
   const web = role("frontend");
-  const gateway = role("gateway");
-  const backend = role("backend");
+  const { DATABASE_URL, PONDER_SQL_URL, STAGE_DEPLOYMENT_IDS_FILE, ...backend } = role("backend");
+  const { CHAIN_SCOPE_ID, INDEX_GENERATION_ID } = role("compose");
   const anvil = role("anvil");
   if (mode === "dev") {
-    gateway.BACKEND_SERVICE_TOKEN = web.BACKEND_SERVICE_TOKEN = "test".repeat(10);
+    backend.BACKEND_SERVICE_TOKEN = web.BACKEND_SERVICE_TOKEN = "test".repeat(10);
   } else {
-    gateway.VERCEL_OWNER_ID = "team_test";
-    gateway.STAGE_DEPLOYMENT_IDS = "dpl_a,dpl_b";
+    backend.VERCEL_OWNER_ID = "team_test";
+    backend.STAGE_DEPLOYMENT_IDS = "dpl_a,dpl_b";
   }
   anvil.BASE_FORK_UPSTREAM_RPC_URL = "https://archive.invalid";
 
   test(mode + " role templates agree on origin and private RPC", () => {
-    assert.equal(splitFrontend(web).kind, "ok");
-    assert.equal(loadGatewayEnv(gateway).kind, "ok");
-    assert.equal(loadBackendEnv(backend).kind, "ok");
-    assert.equal(anvilSettings(anvil).kind, "ok");
-    assert.equal(web.PUBLIC_APP_ORIGIN, backend.FUSION_IDENTITY_ORIGIN);
-    assert.equal(web.PUBLIC_APP_ORIGIN, gateway.PUBLIC_APP_ORIGIN);
-    assert.equal(anvil.RPC_URL, backend.RPC_URL);
-    assert.equal(anvilSettings({ ...anvil, ANVIL_RETRIES: "0" }).kind, "ok");
+    const frontend = splitFrontend(web);
+    assert.equal(frontend.kind, "ok");
+    assert.equal(walletReadOrigin(frontend.value), mode === "dev" ? "http://anvil:8546" : web.WALLET_RPC_URL);
+    assert.equal(loadFusionHttpSettings(backend).kind, "ok");
+    assert.equal(STAGE_DEPLOYMENT_IDS_FILE, mode === "stage" ? "/run/fusion/stage/preview/deployments" : undefined);
+    assert.equal(
+      parseConsumerSettings({
+        DATABASE_URL: DATABASE_URL?.replace(":@", ":test-only@"),
+        CHAIN_SCOPE_ID,
+        INDEX_GENERATION_ID,
+        PONDER_SQL_URL,
+      }).kind,
+      "ok",
+    );
+    assert.equal(anvilSettings(anvil, "indexed-fork").kind, "ok");
+    assert.equal(web.PUBLIC_APP_ORIGIN, backend.PUBLIC_APP_ORIGIN);
+    assert.equal(anvil.RPC_URL, role("reader").CHAIN_READER_RPC_URL);
+    assert.equal(anvil.RPC_URL, role("ponder").PONDER_LOCAL_RPC_URL);
+    assert.equal(anvilSettings({ ...anvil, ANVIL_RETRIES: "0" }, "indexed-fork").kind, "ok");
   });
 
   test(mode + " rejects ambiguous roles, wrong origins and unsafe listeners", () => {
@@ -55,11 +66,11 @@ for (const mode of ["dev", "stage"]) {
       assert.equal(splitFrontend({ ...web, ...patch }).kind, "error");
     }
     assert.equal(
-      loadGatewayEnv({ ...gateway, BACKEND_SERVICE_TOKEN: mode === "dev" ? "" : "x".repeat(40) }).kind,
+      loadFusionHttpSettings({ ...backend, BACKEND_SERVICE_TOKEN: mode === "dev" ? "" : "x".repeat(40) }).kind,
       "error",
     );
-    assert.equal(loadBackendEnv({ ...backend, CATALOG_HOST: "0.0.0.0" }).kind, "error");
-    assert.equal(anvilSettings({ ...anvil, DEMO_ANVIL_HOST: "0.0.0.0" }).kind, "error");
-    assert.equal(anvilSettings({ ...anvil, BASE_FORK_UPSTREAM_RPC_URL: "" }).kind, "error");
+    assert.equal(loadFusionHttpSettings({ ...backend, RPC_URL: anvil.RPC_URL }).kind, "error");
+    assert.equal(anvilSettings({ ...anvil, DEMO_ANVIL_HOST: "0.0.0.0" }, "indexed-fork").kind, "error");
+    assert.equal(anvilSettings({ ...anvil, BASE_FORK_UPSTREAM_RPC_URL: "" }, "indexed-fork").kind, "error");
   });
 }
