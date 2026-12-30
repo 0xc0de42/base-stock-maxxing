@@ -250,7 +250,8 @@ async function main() {
     if (result.kind === "error") return result;
 
     const smokeEnv: NodeJS.ProcessEnv = {
-      ...env, COMPOSE_PROJECT_NAME: smokeProject, FUSION_PRESET_PROJECT: smokeProject,
+      ...env, ENV: "DEV", COMPOSE_PROJECT_NAME: smokeProject, FUSION_PRESET_PROJECT: smokeProject,
+      CLANKER_INDEX_ENABLED: "0",
       FORK_MODE: "fresh", DEMO_HISTORY: "3", DEMO_CURATED: "0", DEMO_LIVE_COUNT: "0",
     };
     result = await command("vault-smoke", "npm", ["run", "demo:smoke"], smokeEnv, 45 * 60000);

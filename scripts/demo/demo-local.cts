@@ -1,135 +1,65 @@
-"use strict";
-// Host entrypoint: the same runtime, bootstrap, population and verification as Compose.
-import fs = require("node:fs");
-import path = require("node:path");
 import { spawn } from "node:child_process";
-import { ChildProcess } from "child_process";
-const repo = path.resolve(__dirname, "../.."),
-  frontend = path.join(repo, "frontend");
-if (fs.existsSync(path.join(repo, ".env")))
-  process.loadEnvFile(path.join(repo, ".env"));
-const action = process.argv[2] || "start";
-if (!["start", "verify"].includes(action)) throw new Error("Usage: npm run demo:local -- [start|verify]");
-function required(name:string) {
-  const value = process.env[name];
-  if (!value?.trim()) throw new Error("Missing "+name);
-  return value;
-}
-const state = required("DEMO_STATE_DIR");
-const appPort = required("DEMO_APP_PORT"), rpcPort = required("DEMO_RPC_PORT"), catalogPort = required("CATALOG_PORT");
-if (required("RPC_URL") !== "http://127.0.0.1:"+rpcPort || required("PORT") !== appPort ||
-    required("FRONTEND_URL") !== "http://127.0.0.1:"+appPort || !path.isAbsolute(state))
-  throw new Error("Inconsistent demo settings");
-const {BASE_FORK_UPSTREAM_RPC_URL, ...application} = process.env;
-if(!BASE_FORK_UPSTREAM_RPC_URL) throw new Error("Missing BASE_FORK_UPSTREAM_RPC_URL");
-type Service = ChildProcess & { done: Promise<void> };
-const children = new Set<Service>();
-let stopping = false;
-function launch(args: readonly string[], command = process.execPath) {
-  if (stopping) throw new Error("Demo startup was stopped.");
-  const child = spawn(command, args, {
-    cwd: frontend,
-    env: args[1] === "anvil" ? process.env : application,
-    stdio: "inherit",
-  }) as Service;
-  children.add(child);
-  child.done = new Promise<void>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      children.delete(child);
-      code === 0 || stopping
-        ? resolve()
-        : reject(
-            new Error(`${path.basename(args[0])} exited (${code ?? signal})`),
-          );
-    });
-  });
-  child.done.catch(() => {});
-  return child;
-}
-const run = async (args: string[]) => launch(args).done;
-async function stop() {
-  if (stopping) return;
-  stopping = true;
-  // Stop writers first, then the frontend, then let Anvil checkpoint.
-  for (const child of [...children].reverse()) {
-    child.kill("SIGTERM");
-    await child.done.catch(() => {});
-  }
-}
-process.on("SIGINT", () => stop());
-process.on("SIGTERM", () => stop());
-async function healthy(kind: string, service: ChildProcess) {
-  for (let i = 0; i < 180; i++) {
-    if (stopping || service.exitCode !== null)
-      throw new Error(`${kind} stopped before becoming healthy`);
-    const child = spawn(
-      process.execPath,
-      [path.join(repo, "scripts/demo/runtime.cts"), `health-${kind}`],
-      { cwd: frontend, env: application, stdio: "ignore" },
-    );
-    const code = await new Promise((resolve) => {
-      child.on("exit", resolve);
-      child.on("error", () => resolve(1));
-    });
-    if (code === 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-  throw new Error(`${kind} did not become healthy`);
-}
-async function bundle() {
-  for (const [source, name] of [
-    ["../scripts/demo/populate-demo.ts", "bot"],
-    ["../scripts/demo/bootstrap.ts", "bootstrap"],
-  ])
-    await require("esbuild").build({
-      absWorkingDir: frontend,
-      entryPoints: [source],
-      bundle: true,
-      platform: "node",
-      packages: "external",
-      outfile: `node_modules/.cache/fusion-demo/${name}.cjs`,
-    });
-}
-async function verify() {
-  await run(["node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify"]);
-  await run([path.join(repo, "scripts/demo/check.cts")]);
-}
-async function main() {
+import { createServer } from "node:net";
+import { err, ok } from "@fusion/catalog-contracts";
+import { launchPreset, presetInput } from "./preset.cts";
 
-  fs.mkdirSync(state, { recursive: true });
-  fs.mkdirSync(required("FUSION_IDENTITY_DIRECTORY"), {recursive:true});
-  await bundle();
-  if (action === "verify") return verify();
-  // Reject occupied ports rather than accidentally attaching to another demo.
-  for (const port of [rpcPort, appPort, catalogPort])
-    await new Promise((resolve, reject) => {
-      const server = require("node:net").createServer();
-      server.once("error", reject);
-      server.listen(Number(port), "127.0.0.1", () => server.close(resolve));
-    });
-  await launch(
-    ["--prefix", path.join(repo, "contracts"), "run", "compile"],
-    "npm",
-  ).done;
-  await run(["node_modules/next/dist/bin/next", "build"]);
-  const anvil = launch([path.join(repo, "scripts/demo/runtime.cts"), "anvil"]);
-  await healthy("anvil", anvil);
-  await run(["node_modules/.cache/fusion-demo/bootstrap.cjs"]);
-  const backend = launch([path.join(repo, "backend/src/main.ts")]);
-  await healthy("backend", backend);
-  const app = launch([path.join(repo,"scripts/frontend.cts"),"start"]);
-  await healthy("frontend", app);
-  await run([path.join(repo, "scripts/demo/runtime.cts"), "populate"]);
-  await verify();
-  console.log(
-    `Demo population complete. App: http://127.0.0.1:${appPort}. Reports: ${state}. Ctrl+C stops and preserves state.`,
-  );
-  await Promise.race([anvil.done, backend.done, app.done]);
+// Keep foreground supervision and Ctrl+C checkpointing, with the same
+// isolated network namespaces as the detached preset.
+function freePort(port: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const server = createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
 }
-main()
-  .catch((error) => {
-    console.error(error.message);
+
+async function supervise(project: string) {
+  const ended = Promise.withResolvers<boolean>();
+  const stop = () => ended.resolve(true);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  const watchers = ["postgres", "anvil", "ponder", "reader", "backend", "frontend"].map(service => {
+    const watcher = spawn("docker", ["wait", project + "-" + service + "-1"], {
+      stdio: "ignore", env: { HOME: process.env.HOME, PATH: process.env.PATH },
+    });
+    watcher.once("error", () => ended.resolve(false));
+    watcher.once("exit", () => ended.resolve(false));
+    return watcher;
+  });
+  try {
+    return await ended.promise;
+  } finally {
+    for (const watcher of watchers) watcher.kill();
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+  }
+}
+
+async function main() {
+  const action = process.argv[2] ?? "start";
+  if (process.argv.length > 3 || (action !== "start" && action !== "verify"))
+    return err("Usage: npm run demo:local -- [start|verify]");
+  const input = presetInput();
+  if (action === "verify") return launchPreset(input, "verify");
+  for (const port of [Number(input.DEMO_APP_PORT), 8546]) {
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || !(await freePort(port)))
+      return err("Invalid or occupied loopback port (EADDRINUSE) " + port);
+  }
+  const launched = launchPreset(input, "local");
+  if (launched.kind === "error") return launched;
+  console.log("Ctrl+C stops the demo and preserves the project volumes.");
+  const interrupted = await supervise(input.FUSION_PRESET_PROJECT ?? "");
+  const stopped = launchPreset(input, "stop");
+  if (stopped.kind === "error") return stopped;
+  return interrupted ? ok(undefined) : err("A demo service stopped unexpectedly.");
+}
+
+main().then(result => {
+  if (result.kind === "error") {
+    console.error(result.error);
     process.exitCode = 1;
-  })
-  .finally(stop);
+  }
+}).catch(error => {
+  console.error(error instanceof Error ? error.message : "Unexpected local demo failure.");
+  process.exitCode = 1;
+});

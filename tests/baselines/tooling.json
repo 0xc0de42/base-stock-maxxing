@@ -222,21 +222,35 @@
     },
     {
       "file": "indexed-compose.test",
-      "name": "every indexed preset service reads the deployment that bootstrap writes",
+      "name": "an incomplete project cannot silently install a new database or replace saved credentials",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "indexed-compose.test",
-      "name": "the indexed preset leaves the catalog start block unset when the shell does",
+      "name": "fresh preset installs once, starts readers before the API, and rebinds after stock-only population",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "indexed-compose.test",
-      "name": "the indexed preset passes the shell's catalog start block to the backend only",
+      "name": "recovery verifies existing contracts, stops on failed publication, and protects a running fork on pin mismatch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-compose.test",
+      "name": "root demo isolates the API, database, frontend, wallet and private queue",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-compose.test",
+      "name": "root demo separates role credentials and can run stock-only with no Ponder archive",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -446,6 +460,13 @@
     },
     {
       "file": "runtime.test",
+      "name": "foreground demo refuses an occupied port without touching another running service",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
       "name": "indexed preset bounds the states Anvil keeps and uses explicit checkpoint cadence and disk caching",
       "nesting": 0,
       "skip": false,
@@ -454,13 +475,6 @@
     {
       "file": "runtime.test",
       "name": "indexed preset rejects missing or invalid save intervals before touching Docker",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "runtime.test",
-      "name": "native demo refuses an occupied port without touching another running service",
       "nesting": 0,
       "skip": false,
       "todo": false

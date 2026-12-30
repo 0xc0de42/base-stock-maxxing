@@ -189,7 +189,8 @@ test("queue policy requires explicit bounded settings and accepts zero hold", as
   const { anvilSettings } = await import("../../../scripts/demo/anvil-settings.cts");
   const { parseEnv } = await import("node:util");
   const { readFileSync } = await import("node:fs");
-  const env = parseEnv(readFileSync(require.resolve("../../../.env.example"), "utf8"));
+  const env = parseEnv(readFileSync(require.resolve("../../../deploy/env/dev/anvil.env.example"), "utf8"));
+  env.BASE_FORK_UPSTREAM_RPC_URL = "https://archive.invalid";
   for (const invalid of [undefined, "", "-1", "1.2", "10001"]) {
     assert.equal(anvilSettings({ ...env, DEMO_RPC_POST_WRITE_DELAY_MS: invalid }).kind, "error");
   }

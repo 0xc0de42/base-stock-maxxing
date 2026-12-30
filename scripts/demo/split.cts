@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
+import { databaseStartup, forkStartup, job, nextGeneration, runtime, stopServices } from "./split-services.cts";
 import { mkdirSync, rmdirSync } from "node:fs";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { prepareBaseAnvil } from "./base-anvil.cts";
@@ -21,9 +22,7 @@ const failures = {
 };
 type Operation<T> = Result<T, keyof typeof failures>;
 
-// Restarting a saved chain can change its Anvil instance. Never serve the
-// previous instance's observations or Ponder tables as current evidence.
-const generation = process.argv[2] === "resume" ? "g" + randomBytes(12).toString("hex") : undefined;
+const generation = process.argv[2] === "resume" ? nextGeneration() : {};
 function command(args: string[], capture = false): Operation<string> {
   const result = spawnSync("docker", args, {
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
@@ -33,7 +32,7 @@ function command(args: string[], capture = false): Operation<string> {
       ENV: "DEV",
       APP_ENV: "dev",
       ...(process.env.SPLIT_IMAGE && { SPLIT_IMAGE: process.env.SPLIT_IMAGE }),
-      ...(generation && { INDEX_GENERATION_ID: generation, DATABASE_SCHEMA: "ponder_" + generation }),
+      ...generation,
     },
     encoding: "utf8",
   });
@@ -81,10 +80,6 @@ function checkState(mode: "init" | "resume"): Operation<void> {
   return ok(undefined);
 }
 
-const job = ["run", "--rm", "--no-deps", "-T"];
-const runtime = [...job, "anvil", "node", "/app/scripts/demo/runtime.cts"];
-const start = ["up", "--no-build", "--no-deps", "-d", "--wait", "--wait-timeout", "900"];
-
 function prepare(mode: "init" | "resume"): Operation<void> {
   const state = checkState(mode);
   if (state.kind === "error") return state;
@@ -115,7 +110,7 @@ function prepare(mode: "init" | "resume"): Operation<void> {
 function run(action: string): Operation<void> {
   switch (action) {
     case "stop":
-      return steps(["stop", "frontend", "backend"], ["stop", "reader", "ponder"], ["stop", "anvil", "postgres"]);
+      return steps(...stopServices);
     case "status":
       return steps(["ps"]);
     case "populate":
@@ -124,19 +119,7 @@ function run(action: string): Operation<void> {
     case "resume": {
       const prepared = prepare(action);
       if (prepared.kind === "error") return prepared;
-      const verify = action === "resume" ? ["node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify"] : [];
-      return steps(
-        [...start, "postgres"],
-        ...(action === "init" ? [[...job, "db-bootstrap"]] : []),
-        [...job, "migrate"],
-        [...start, "anvil"],
-        [...job, "bootstrap", ...verify],
-        [...job, "provision"],
-        [...start, "ponder", "reader"],
-        [...job, "publish"],
-        [...start, "backend"],
-        [...start, "frontend"],
-      );
+      return steps(...databaseStartup(action === "init"), ...forkStartup(action));
     }
     default:
       return err("INVALID_ACTION");
