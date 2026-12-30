@@ -382,6 +382,9 @@ jobs:
       - name: Restricted wallet on an isolated fork
         id: indexer-wallet
         run: npm run test:indexer:wallet 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-wallet.log"
+      - name: Verify executor registrations across fork restarts
+        id: indexer-registration
+        run: npm run test:indexer:registration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-registration.log"
       - name: Split runtime, gateway and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
