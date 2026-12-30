@@ -12,7 +12,6 @@ export type OperationSettings = WalletFork & {
   scopeId: string;
   generationId: string;
   backfillHours: number;
-  approval?: string;
 };
 export const gasLimit = 2_000_000n;
 const unavailable = err("FORK_UNAVAILABLE" as const);

@@ -12,7 +12,7 @@ import {
   type OperationReply,
   type VerifierReadiness,
 } from "../../packages/catalog-contracts/src/fork-operations.js";
-import { stageApproval } from "./fork-ops-approval.cts";
+import { approvalRecord, stageApproval } from "./fork-ops-approval.cts";
 import { listenUnix, type SocketError } from "../../packages/http/src/unix.js";
 import { checkIdentity, verifierCapability, type OperationSettings } from "./fork-ops-identity.cts";
 import { registrationSigner } from "./fork-ops-register.cts";
@@ -30,10 +30,10 @@ const settings = z.object({
     .default("1")
     .transform(Number)
     .pipe(z.int().max(168)),
-  STAGE_APPROVAL_REMOVAL: z.string().max(8192).optional(),
+  STAGE_APPROVAL_REMOVAL: z.never().optional(),
 });
 
-function operationHandler(config: OperationSettings, queue: LocalRpcQueue) {
+function operationHandler(config: OperationSettings, queue: LocalRpcQueue, root: string) {
   const signer = registrationSigner();
   const writes = new Map<string, Promise<OperationReply>>();
   let binding: Option<WalletBinding> = none();
@@ -73,7 +73,9 @@ function operationHandler(config: OperationSettings, queue: LocalRpcQueue) {
       });
       switch (action.kind) {
         case "approval": {
-          const proof = await stageApproval(action.hash, config.approval, current.value.runtime, port);
+          const record = await approvalRecord(join(root, "approval"));
+          if (record.kind === "error") return ok(record.error);
+          const proof = await stageApproval(action.hash, record.value, current.value.runtime, port);
           return ok(proof.kind === "error" ? proof.error : { fork: expected, proof: proof.value });
         }
         case "readiness": {
@@ -141,17 +143,15 @@ export async function openForkOperations(
   root = "/run/fusion/" + env.APP_ENV,
 ): Promise<Result<Server, SocketError | "INVALID_OPERATIONS_CONFIG">> {
   const parsed = settings.safeParse(env);
-  if (!parsed.success || (parsed.data.APP_ENV !== "stage" && parsed.data.STAGE_APPROVAL_REMOVAL !== undefined))
-    return err("INVALID_OPERATIONS_CONFIG");
+  if (!parsed.success) return err("INVALID_OPERATIONS_CONFIG");
   const config: OperationSettings = {
     ...wallet,
     profile: parsed.data.APP_ENV,
     scopeId: parsed.data.CHAIN_SCOPE_ID,
     generationId: parsed.data.INDEX_GENERATION_ID,
     backfillHours: parsed.data.CLANKER_BACKFILL_HOURS,
-    approval: parsed.data.STAGE_APPROVAL_REMOVAL,
   };
-  const handle = operationHandler(config, queue);
+  const handle = operationHandler(config, queue, root);
   let ready = false;
   let active = 0;
   const server = createServer({ headersTimeout: 5000, requestTimeout: 10_000 }, async (req, res) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -309,16 +309,15 @@ test(
     interrupted.server.listen(0, host);
     await once(interrupted.server, "listening");
     servers.push(relay, interrupted.server);
-    servers.push(
-      requireOk(
-        await openForkOperations(
-          wallet,
-          interrupted,
-          { ...env, APP_ENV: "stage", STAGE_APPROVAL_REMOVAL: JSON.stringify(proof) },
-          root,
-        ),
-      ),
-    );
+    servers.push(requireOk(await openForkOperations(wallet, interrupted, { ...env, APP_ENV: "stage" }, root)));
+    const directory = join(root, "approval");
+    const removal = join(directory, "removal");
+    await mkdir(directory, { mode: 0o750 });
+    assert.deepEqual(await stage.approval(stageFork, hash), { kind: "error", error: "NO_EVIDENCE" });
+    await writeFile(removal, "malformed", { mode: 0o640 });
+    assert.deepEqual(await stage.approval(stageFork, hash), { kind: "error", error: "UNVERIFIED" });
+    await writeFile(removal + ".new", JSON.stringify(proof), { mode: 0o640 });
+    await rename(removal + ".new", removal);
     assert.deepEqual(requireOk(await stage.approval(stageFork, hash)), proof);
     assert.equal((await stage.approval(stageFork, id("other"))).kind, "error");
     assert.equal((await stage.approval({ ...stageFork, instanceId: id("other") }, hash)).kind, "error");
