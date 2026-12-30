@@ -1,6 +1,6 @@
 # Private Fusion indexing runtime
 
-The [V5 recovery fixture](../../tests/integration/indexer.test.mts) runs independently of the application. Current launchers, ingress, operator files and product settings still follow [Fork runtime](FORK-RUNTIME.md) and [Split runtime](SPLIT-RUNTIME.md).
+The [Fusion server](../../backend/src/indexing/main.ts) reads scoped PostgreSQL evidence and subscribes to Ponder. The [V5 recovery fixture](../../tests/integration/indexer.test.mts) exercises those dependencies on an isolated fork. The [fork runtime](FORK-RUNTIME.md) owns the wallet and local queue. Changes on the feature branch do not change a running staging deployment.
 
 ## Run the isolated V5 fixture
 
@@ -11,10 +11,17 @@ docker --host=unix:///var/run/docker.sock pull postgres:16-bookworm
 npm run compile
 npm run build:indexer
 npm run build:reader
+npm run build:migrator
+npm run build:backend
 npm run test:indexer
 npm run test:indexer:db
 npm run test:indexer:integration
 npm run test:indexer:reader
+npm run test:indexer:replay
+npm run test:indexer:wallet
+npm run test:indexer:registration
+npm run test:indexer:launches
+npm run test:split
 ```
 
 The unit tests include loopback HTTP fixtures. The database tests use synthetic chain rows to check PostgreSQL permissions, publication and recovery. The integration test starts a fresh Anvil chain (31337), Ponder and separate Fusion workers. PostgreSQL 16 uses a disposable container, generated credentials and a temporary in-memory data directory. Listeners bind to loopback on assigned ports. Test teardown stops the children and removes the database. No operator configuration or fork credentials are required.
@@ -60,25 +67,31 @@ Migration 003 expires the old head leases. The reader checks the head every five
 
 The [reader integration test](../../tests/integration/indexer-reader.test.mts) runs without a wallet listener. It compares pinned Multicall3 values with direct reads, measures cold and repeated aggregate counts and exercises delayed index publication. It does not measure live upstream fork cache costs.
 
-## Current profiles
+## Bounded Base history
 
-| Profile | Current boundary | Fork-specific checks |
+Ponder accepts `CLANKER_INDEX_ENABLED=1` with a private `PONDER_BASE_RPC_URL`, a verified local fork pin and `CLANKER_BACKFILL_HOURS` from 1 to 168. One hour is the default. Setting `CLANKER_INDEX_ENABLED=0` disables the Base stream. The archive verifies chain 8453 and the pinned hash. It locates the first timestamp strictly after the cutoff, intersects the interval with each factory lifetime and closes at the pin. Local execution continues on 31337. Keep the pin, hours, schema and generation together for a restart.
+
+The [launch fixture](../../tests/integration/indexer-launches.test.mts) uses a loopback 8453 provider and ten-block log ranges. A measured 18,000-block cold run took about 72 seconds for both an empty hour and 107 synthetic launches. The two runs made 1,807 and 1,814 log requests. A restart and a fresh generation with intact cache took about four and five seconds respectively with zero additional log requests. Local advancement did not restart the Base scan. These timings exclude the HTTPS provider budget and cannot predict shared account usage. Cross-checks at occupied and sampled blocks cannot detect every omission by an upstream provider.
+
+Health exposes local execution, scheduling and Base coverage separately. The `routes` section reports indexed launches, resolved paths, pending checks and tradable rows when available. Treat missing coverage as unavailable. A launch can have a verified path and still lack current buy and sell checks.
+
+## Fork service profiles
+
+| Profile | API and wallet boundary | Verification |
 | --- | --- | --- |
-| Local demo and preset | The local Next server and catalog use loopback RPC. The wallet sees a loopback endpoint. The launcher owns Anvil state and the demo accounts. | Verify the Base pin, indexed manifest, instance, deployment block and code. Local V5 previews require policy 1 and a funded preview contract. |
-| Split dev | The frontend uses a service token at `gateway:8080` and advertises `127.0.0.1:8546` to the wallet. The backend shares Anvil networking and mounts the chain read-only. | `EXPECTED_CHAIN_ID=31337`. Signed wallet submissions pass the restricted listener. The backend can currently obtain Anvil signer 16 for local route registration. |
-| Staging | Caddy shares Anvil networking. The API host targets the Preview OIDC gateway on 8080 and the wallet host targets 8546. Only staging accepts operator approval-removal evidence. | Same fork checks and funded preview as dev. Validate the Preview deployment allowlist. Preserve the manual Anvil lifecycle. |
-| Live Base | Disabled. No production profile, wallet path or signer. | 8453 identifies the upstream Base pin only. Reject live execution, including a Base manifest mixed with local fork evidence. |
+| Local demo | A service token authenticates loopback API requests. Wallet ingress is loopback only. | Verify the pin, local instance and deployment before exposing the wallet. Demo registration is disabled. |
+| Split dev | The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Only explicit token selection can request registration. |
+| Staging | The API host requires a Preview OIDC identity and a separate wallet host serves the restricted listener. | Reload the deployment allowlist on SIGHUP after atomically replacing its file. Only staging accepts operator approval-removal evidence. Keep the fork lifecycle manual. |
+| Live Base | Disabled for these profiles. | Reject live execution, including a Base manifest mixed with local fork evidence. |
 
-The existing [startup probe](../../backend/src/startup.ts), [vault wiring](../../packages/fusion-read/src/vaultWiring.ts) and [route service](../../backend/src/catalog/trading-routes/service.ts) check the deployment and verifier. A syntactically valid profile cannot establish any of those facts.
-
-## Candidate process boundaries
+## Process boundaries
 
 Give each child its own explicit environment. Both the consumer and reader accept `CHAIN_SCOPE_ID`, `INDEX_GENERATION_ID` and `DATABASE_URL` with a dedicated password at `postgres:5432` or loopback. The only optional process metadata is `PATH`, `HOME`, `HOSTNAME`, `NODE_ENV`, `NODE_VERSION` and `YARN_VERSION`. Exclude root environment files, PG overrides, RPC aliases, signing material and legacy registration switches. Never log connection strings or SQL query parameters.
 
 | Process | Access |
 | --- | --- |
 | Fusion consumer | Login `fusion` writes its application tables and reads selected views. `PONDER_SQL_URL` is `http://ponder:42069/sql` or the isolated fixture's loopback HTTP port ending in `/sql`. Allow SQL, SSE and `/ready` on that origin. Deny node, wallet and public RPC egress, including host routes. Give Fusion its own network namespace. |
-| Ponder | Login `ponder` owns physical history. The fixture uses `PONDER_LOCAL_RPC_URL`, an independently checked 31337 factory anchor and a private SQL listener. No archive credentials in this fixture. |
+| Ponder | Login `ponder` owns physical history. The fixture uses `PONDER_LOCAL_RPC_URL`, an independently checked 31337 factory anchor and a private SQL listener. Only the bounded Base source receives an archive credential. |
 | Reader | Login `chain_reader` writes designated `chain_ops` records only. Require `EXPECTED_CHAIN_ID=31337`, `CHAIN_READER_RPC_URL=http://127.0.0.1:8545` and `FUSION_VALUATION_INTERVAL_MS` from 15000 to 120000. Read-only methods, no listener, signer, operation socket or arbitrary calls. |
 | Migration tool | Short-lived `migrator` login for app schemas and publication. No service inherits it. |
 | Fork launcher | No database access. Keep provider secrets, verifier signer and staging evidence here. Keep the internal queue on 8545 and raw Anvil on 18567 private. Only trusted chain clients may reach the queue. |
@@ -87,7 +100,7 @@ The integrated frontend calls Fusion directly on the private network or via stag
 
 ## Direct HTTP boundary
 
-The isolated [Fusion entry](../../backend/src/http/fusion.ts) accepts validated [HTTP settings](../../backend/src/config/fusion.ts) and injected indexed handlers. Existing launchers still use their current servers. The direct listener authenticates before accepting uploads, uses the local token in demo and dev and requires an allowlisted Preview in staging. It has no service RPC route. Identity publication and explicit registration require the configured public app origin. Registration requires a fresh capability for the current policy 1 deployment in dev or staging. Only staging can request approval evidence. Neither operation is available without its handler.
+The isolated [Fusion entry](../../backend/src/http/fusion.ts) accepts validated [HTTP settings](../../backend/src/config/fusion.ts) and injected indexed handlers. The direct listener authenticates before accepting uploads, uses the local token in demo and dev and requires an allowlisted Preview in staging. It has no service RPC route. Identity publication and explicit registration require the configured public app origin. Registration requires a fresh capability for the current policy 1 deployment in dev or staging. Only staging can request approval evidence. Neither operation is available without its handler.
 
 Run `npm run test:split` to exercise the [direct HTTP fixture](../../tests/integration/split-api.test.mts) with loopback TCP, temporary Unix mounts and local test keys. The fixture checks the bundled imports and exercises status reads with the launcher clients. It uses injected data and operations, without a live fork, external identity provider or Compose mounts.
 
@@ -106,7 +119,7 @@ Select the caller by listener. Reject all other methods, paths and queries. No p
 
 ## Restricted fork operations
 
-The API obtains current verifier readiness on the operations socket. The launcher independently verifies 31337, the pin, instance, manifest, factory, local executor implementation, policy 1 and configured verifier signer at the current head. Fusion compares the binding against its expected deployment. The reader has no launcher access. Its contract is a narrow read-only view of Fusion's latest successful observation containing only the fork binding, verifier, observation time and expiry. The view is separate from the reader's independent `chain_ops.active_head`. It carries no credential, command or registration intent. This observation view and the operation transport are not installed by the fixture migration.
+The API obtains current verifier readiness on the operations socket. The launcher independently verifies 31337, the pin, instance, manifest, factory, local executor implementation, policy 1 and configured verifier signer at the current head. Fusion compares the binding against its expected deployment. The reader has no launcher access. Its contract is a narrow read-only view of Fusion's latest successful observation containing only the fork binding, verifier, observation time and expiry. The view is separate from the reader's independent `chain_ops.active_head`. It carries no credential, command or registration intent. The [route migration](../../packages/indexer/db/004-routes.sql) defines the jobs and verifier observations. The launcher owns the operations listener.
 
 Withdraw the observation on signer or socket failure. Invalidate on expiry, a new head or a changed binding. Check freshness again when serving a previously visible choice. A matching row permits only a read-only registration simulation from the verifier address. Hide candidates needing registration on failure. Existing canonical registrations still require current route checks.
 
