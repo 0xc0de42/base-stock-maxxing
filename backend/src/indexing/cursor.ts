@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import { err, none, ok, some, type Option } from "@fusion/catalog-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { accountPage, saveAccountingAnchor } from "./contributions.js";
 import { consumerKey, transaction, type Store } from "./database.js";
 import {
-  address,
   hash,
   sameScope,
   uint,
@@ -117,6 +117,11 @@ async function rewind(db: PoolClient, head: Head, cursor: Cursor): Promise<Outco
     ...key,
     cutoff,
   ]);
+  await db.query(
+    `DELETE FROM fusion_app.trade_contribution
+       WHERE scope_id=$1 AND generation_id=$2 AND stream_id='local' AND block_number > $3`,
+    [...key, cutoff],
+  );
   // Cancel every effect above the common prefix. Replaying a previously
   // cancelled canonical event will explicitly restore or reschedule it.
   await db.query(
@@ -198,21 +203,8 @@ export async function reconcileCursor(
   });
 }
 
-const eventProof = z.object({
-  event_id: hash,
-  emitter: address,
-  block_hash: hash,
-  kind: z.string(),
-  transaction_index: z.int(),
-  log_index: z.int(),
-  seed_id: hash.nullable(),
-  vault: address.nullable(),
-});
-
-// Compare the actual next keyset prefix with the fetched page. A matching
-// count alone cannot detect skipped events or a truncated transaction.
-async function verifyPage(db: PoolClient, cursor: Cursor, page: Page): Promise<Outcome<void>> {
-  const { target: c, logs, partial } = page;
+async function verifyTarget(db: PoolClient, page: Page): Promise<Outcome<void>> {
+  const { target: c } = page;
   const key = [c.scopeId, c.generationId, c.throughBlock];
   const verified = await db.query(
     `SELECT 1 FROM chain_v1.checkpoint c JOIN chain_v1.stream_head h USING (scope_id,generation_id,stream_id)
@@ -227,52 +219,6 @@ async function verifyPage(db: PoolClient, cursor: Cursor, page: Page): Promise<O
     [...key, c.throughHash, c.throughTimestamp, c.previousHash, c.logCount, JSON.stringify(c.sourceCounts)],
   );
   if (verified.rowCount !== 1) return err({ code: "STALE_BATCH" });
-  const after = cursor.partial.kind === "some" ? cursor.partial.value : null;
-  const proof = await db.query(
-    `SELECT l.event_id,l.emitter,l.block_hash,l.kind,l.transaction_index,l.log_index,s.event_id AS seed_id,s.vault
-     FROM chain_v1.event_log l
-     LEFT JOIN chain_v1.portfolio p ON p.scope_id=l.scope_id AND p.generation_id=l.generation_id AND p.stream_id=l.stream_id
-       AND p.creation_event_id=l.event_id AND p.factory=l.emitter AND p.source_id=l.source_id AND p.vault=p.token
-     LEFT JOIN chain_v1.settlement s ON s.scope_id=p.scope_id AND s.generation_id=p.generation_id AND s.stream_id=p.stream_id
-       AND s.event_id=p.seed_event_id AND s.vault=p.vault AND s.kind='Deposited'
-       AND s.shares=p.initial_shares AND s.quote=p.initial_spend AND s.actor=p.creator
-     WHERE l.scope_id=$1 AND l.generation_id=$2 AND l.stream_id='local' AND l.block_number=$3
-       AND (l.transaction_index, l.log_index) > ($4, $5)
-     ORDER BY l.transaction_index,l.log_index LIMIT $6`,
-    [...key, after?.transactionIndex ?? -1, after?.logIndex ?? -1, logs.length + 1],
-  );
-  const rows = z.array(eventProof).safeParse(proof.rows);
-  const expected = logs.length + (partial.kind === "some" ? 1 : 0);
-  if (!rows.success || rows.data.length !== expected) return err({ code: "COVERAGE_GAP" });
-  const seeds = new Map<string, { transaction: number; emitter: string }>();
-  for (const [i, log] of logs.entries()) {
-    const row = rows.data[i];
-    if (
-      row.event_id !== log.eventId ||
-      row.emitter !== log.emitter ||
-      row.block_hash !== c.throughHash ||
-      row.kind !== log.kind ||
-      row.transaction_index !== log.transactionIndex ||
-      row.log_index !== log.logIndex
-    ) {
-      return err({ code: "COVERAGE_GAP" });
-    }
-    if (log.kind === "Deposited") {
-      seeds.set(log.eventId, { transaction: log.transactionIndex, emitter: log.emitter });
-      continue;
-    }
-    if (row.seed_id === null) return err({ code: "INVALID_PAGE" });
-    const seed = seeds.get(row.seed_id);
-    if (!seed || seed.transaction !== log.transactionIndex || seed.emitter !== row.vault)
-      return err({ code: "INVALID_PAGE" });
-    seeds.delete(row.seed_id);
-  }
-  if (
-    seeds.size ||
-    (partial.kind === "some" && rows.data[logs.length].transaction_index === partial.value.transactionIndex)
-  ) {
-    return err({ code: "INVALID_PAGE" });
-  }
   return ok(undefined);
 }
 
@@ -294,8 +240,10 @@ export async function commitPage(
     const current = await lockedCursor(db, store);
     if (current.kind === "error") return current;
     if (!isDeepStrictEqual(current.value, prior)) return err({ code: "STALE_BATCH" });
-    const verified = await verifyPage(db, prior, page);
+    const verified = await verifyTarget(db, page);
     if (verified.kind === "error") return verified;
+    const counted = await accountPage(db, prior, page);
+    if (counted.kind === "error") return counted;
     const through = { block: page.target.throughBlock, hash: page.target.throughHash };
     if (ids.length) {
       await db.query(
@@ -314,11 +262,8 @@ export async function commitPage(
       );
     }
     if (page.partial.kind === "none") {
-      await db.query(
-        `INSERT INTO fusion_app.consumer_anchor(scope_id,generation_id,stream_id,consumer,through_block,through_hash)
-         VALUES ($1,$2,'local','fusion',$3,$4)`,
-        [...key, through.block, through.hash],
-      );
+      const saved = await saveAccountingAnchor(db, page.target, counted.value);
+      if (saved.kind === "error") return saved;
     }
     const next: Cursor = {
       through: page.partial.kind === "some" ? prior.through : some(through),

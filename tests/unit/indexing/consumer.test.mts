@@ -131,7 +131,6 @@ test("one-row HTTP pages finish a transaction, retain partial progress and resum
 test("incomplete groups, altered identities and target changes cannot produce a committable page", async () => {
   const [seed, creation] = group(1);
   for (const rows of [
-    [seed],
     [creation],
     [creation, seed],
     [seed, { ...creation, transactionIndex: 2 }],
@@ -151,4 +150,26 @@ test("incomplete groups, altered identities and target changes cannot produce a 
     checkpoint: async () => (++count === 1 ? target : ok({ ...target.value, throughHash: hex("ff") })),
   };
   assert.deepEqual(await readPage(changing, head, initial, 1, 2), err({ code: "STALE_BATCH" }));
+});
+
+test("a standalone settlement and multiple active source counts share one checkpoint", async () => {
+  const first = group(1)[0];
+  const other = { ...group(2)[0], sourceId: hex("bc", 20), kind: "Redeemed" } as const;
+  const reader = history([first, other]);
+  const target = await reader.checkpoint();
+  assert.equal(target.kind, "ok");
+  const sourceCounts = { [factory]: 1, [other.sourceId]: 1, [hex("ef", 20)]: 0 };
+  const checkpoint = async () => ok({ ...target.value, sourceCounts });
+  const page = await readPage({ ...reader, checkpoint }, head, initial, 10, 10);
+  assert.equal(page.kind, "ok");
+  assert.deepEqual(page.value.logs, [first, other]);
+  let attempts = 0;
+  const changed = async () =>
+    ++attempts === 1
+      ? checkpoint()
+      : ok({ ...target.value, sourceCounts: { ...sourceCounts, [other.sourceId]: 0, [hex("ef", 20)]: 1 } });
+  assert.deepEqual(
+    await readPage({ ...reader, checkpoint: changed }, head, initial, 10, 10),
+    err({ code: "STALE_BATCH" }),
+  );
 });

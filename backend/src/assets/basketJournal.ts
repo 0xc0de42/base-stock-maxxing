@@ -1,35 +1,20 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import {
-  addressSchema,
-  basketSnapshotSchema,
-  err,
-  hashSchema,
-  ok,
-  optionSchema,
-  timestampSchema,
-  type Result,
-} from "@fusion/catalog-contracts";
+import { err, hashSchema, ok, timestampSchema, type Result } from "@fusion/catalog-contracts";
+import { markSchema, type Mark } from "./basketPerformance";
 import { tradeLog, tradeTopics } from "./basketTrades";
 import type { BlockRef } from "../../../packages/fusion-read/src/types";
 
 const header = z.object({ number: timestampSchema, hash: hashSchema, timestamp: timestampSchema });
-const mark = z.object({
-  address: addressSchema,
-  factory: addressSchema,
-  basket: basketSnapshotSchema,
-  method: z.literal("stored-route-spot-backing"),
-  backing: optionSchema(z.object({ n: z.string().regex(/^\d+$/), d: z.string().regex(/^[1-9]\d*$/) })),
-});
 const windowSchema = z.object({
   start: timestampSchema,
   head: header,
   logs: z.array(tradeLog),
   blocks: z.array(header),
-  marks: z.array(mark),
+  marks: z.array(markSchema),
 });
 type HistoryWindow = z.infer<typeof windowSchema>;
-export type Mark = z.infer<typeof mark>;
+export type { Mark } from "./basketPerformance";
 export interface HistorySource {
   block(height: number): Promise<unknown>;
   logs(from: number, to: number, topics: string[]): Promise<unknown>;

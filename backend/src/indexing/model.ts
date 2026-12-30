@@ -17,6 +17,9 @@ export type ConsumerError =
         | "INVALID_PAGE"
         | "GROUP_TOO_LARGE"
         | "COVERAGE_GAP"
+        | "INVALID_TRADE_HISTORY"
+        | "CLOCK_REGRESSION"
+        | "INVALID_MARK"
         | "INVALID_CURSOR"
         | "INVALID_JOB"
         | "STALE_BATCH"
@@ -55,8 +58,11 @@ export const checkpoint = boundary
   })
   .refine((row) => {
     const counts = Object.values(row.sourceCounts);
-    // This slice has one V5 factory and one checkpoint per local block.
-    return row.fromBlock === row.throughBlock && counts.length === 1 && counts[0] === row.logCount;
+    return (
+      row.fromBlock === row.throughBlock &&
+      counts.length > 0 &&
+      counts.reduce((total, count) => total + count, 0) === row.logCount
+    );
   });
 export type Checkpoint = z.output<typeof checkpoint>;
 
@@ -70,7 +76,19 @@ export const eventLog = stream.extend({
   transactionIndex: index,
   logIndex: index,
   emitter: address,
-  kind: z.enum(["PortfolioCreated", "Deposited"]),
+  kind: z.enum([
+    "PortfolioCreated",
+    "Deposited",
+    "Redeemed",
+    "CashReinvested",
+    "Transfer",
+    "Closed",
+    "FeeCharged",
+    "Credited",
+    "Claimed",
+    "CreatorRecipientUpdated",
+    "PortfolioLaunched",
+  ]),
   topics: z.array(hash).min(1).max(4),
   data: z.string().regex(/^0x(?:[0-9a-f]{2})*$/),
 });

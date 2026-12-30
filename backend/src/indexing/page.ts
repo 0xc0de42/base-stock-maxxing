@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { err, none, ok, some, type Option } from "@fusion/catalog-contracts";
 import { encodeAbiParameters, keccak256 } from "viem/utils";
 import {
@@ -22,8 +23,8 @@ function validIdentity(log: EventLog): boolean {
   return log.eventId === keccak256(encoded);
 }
 
-// The V5 slice stores only deposits from the creation receipt and their
-// factory logs. Projection links are also checked against the published view.
+// Ordinary deposits can occur without a creation. Only the projections in
+// the locked SQL snapshot identify which earlier deposit is a seed.
 function validateGroups(
   target: Checkpoint,
   logs: EventLog[],
@@ -33,14 +34,15 @@ function validateGroups(
   const seen = new Set<string>();
   let previous: EventLog | undefined;
   let size = 0;
-  let seeds = 0;
+  const deposits = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const log of logs) {
     if (
       !sameScope(log, target) ||
       log.blockNumber !== target.throughBlock ||
       log.blockTimestamp !== target.throughTimestamp ||
       log.blockHash !== target.throughHash ||
-      target.sourceCounts[log.sourceId] !== target.logCount ||
+      !Object.hasOwn(target.sourceCounts, log.sourceId) ||
       !validIdentity(log) ||
       (after.kind === "some" &&
         (log.transactionIndex <= after.value.transactionIndex || log.logIndex <= after.value.logIndex)) ||
@@ -49,17 +51,26 @@ function validateGroups(
       return err({ code: "INVALID_PAGE" });
 
     if (previous?.transactionIndex !== log.transactionIndex) {
-      if (seeds !== 0 || seen.has(log.transactionHash)) return err({ code: "INVALID_PAGE" });
+      deposits.clear();
+      if (seen.has(log.transactionHash)) return err({ code: "INVALID_PAGE" });
       seen.add(log.transactionHash);
       size = 0;
     } else if (previous.transactionHash !== log.transactionHash) return err({ code: "INVALID_PAGE" });
 
     if (++size > maxGroupSize) return err({ code: "GROUP_TOO_LARGE" });
-    if (log.kind === "Deposited") seeds++;
-    else if (--seeds < 0 || log.emitter !== log.sourceId) return err({ code: "INVALID_PAGE" });
+    const count = (counts.get(log.sourceId) ?? 0) + 1;
+    if (count > target.sourceCounts[log.sourceId]) return err({ code: "INVALID_PAGE" });
+    counts.set(log.sourceId, count);
+    const available = deposits.get(log.sourceId) ?? 0;
+    if (log.kind === "Deposited") deposits.set(log.sourceId, available + 1);
+    if (log.kind === "PortfolioCreated") {
+      if (!available || log.emitter !== log.sourceId) return err({ code: "INVALID_PAGE" });
+      deposits.set(log.sourceId, available - 1);
+    }
+    if (log.kind === "PortfolioLaunched" && log.emitter !== log.sourceId) return err({ code: "INVALID_PAGE" });
     previous = log;
   }
-  return seeds === 0 ? ok(undefined) : err({ code: "INVALID_PAGE" });
+  return ok(undefined);
 }
 
 async function readGroups(
@@ -129,7 +140,7 @@ export async function readPage(
     current.throughTimestamp !== target.throughTimestamp ||
     current.previousHash !== previous ||
     current.logCount !== target.logCount ||
-    Object.keys(current.sourceCounts)[0] !== Object.keys(target.sourceCounts)[0]
+    !isDeepStrictEqual(current.sourceCounts, target.sourceCounts)
   )
     return err({ code: "STALE_BATCH" });
 

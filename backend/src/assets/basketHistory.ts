@@ -1,74 +1,13 @@
-import { formatUnits, type JsonRpcProvider } from "ethers";
+import type { JsonRpcProvider } from "ethers";
 import { z } from "zod";
-import { hashSchema, none, some, type AssetRow, type BasketHistory } from "@fusion/catalog-contracts";
+import { hashSchema } from "@fusion/catalog-contracts";
 import { depositFactories, type ForkedVaultDeployment } from "./deployment";
 import type { FusionCollection } from "./fusion";
 import { accountTrades } from "./basketTrades";
-import { readWindows, type Mark, type HistorySource } from "./basketJournal";
-import { missing } from "./normalize";
-import { scale, usdc, type Fraction } from "./spotBacking";
+import { readWindows, type HistorySource } from "./basketJournal";
+import { applyBasketHistory, sampleMarks } from "./basketPerformance";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { Logger } from "../config/logger";
-
-const method = "stored-route-spot-backing";
-function nav(mark: Mark): Fraction | undefined {
-  const { supply } = mark.basket;
-  if (mark.backing.kind === "none" || supply.kind === "none" || !BigInt(supply.value)) return;
-  const { n, d } = mark.backing.value;
-  return scale({ n: BigInt(n), d: BigInt(d) }, 10n ** 18n, BigInt(supply.value));
-}
-function percent(start: Fraction, end: Fraction) {
-  const a = start.n * end.d,
-    b = end.n * start.d;
-  return formatUnits(((b - a) * 100n * 10n ** 18n) / a, 18);
-}
-type Series = { mark: Mark; atMs: number }[];
-function performance(series: Series, isolated: boolean, endMs: number, row: AssetRow) {
-  const primary = row.valuation.primary;
-  const last = series.at(-1);
-  const end = last?.atMs === endMs && primary.status === "available" ? nav(last.mark) : undefined;
-  const points: BasketHistory["points"] = [];
-  for (const { mark, atMs } of series) {
-    const value = nav(mark);
-    if (value) points.push({ block: mark.basket.block, atMs, navPerShareUsdc: usdc(value) });
-  }
-  function change(start?: Series[number]): BasketHistory["sinceLaunch"] {
-    if (!start || start.atMs >= endMs) return missing("insufficient-history");
-    const base = nav(start.mark);
-    if (!base || !end || !last || primary.status !== "available") return missing("incomplete-valuation");
-    if (!base.n) return { status: "unavailable", reason: "zero-starting-value" };
-    return {
-      status: "available",
-      context: {
-        ...primary.context,
-        derivation: { kind: "derived", method, inputs: [start.mark.basket.block.hash, last.mark.basket.block.hash] },
-      },
-      value: {
-        amount: percent(base, end),
-        unit: "percentage-points",
-        currency: "USDC",
-        basis: "nav-per-share",
-        valuationMethod: method,
-        interval: { startMs: start.atMs, endMs, coverage: "complete" },
-      },
-    };
-  }
-  function fixed(windowHours: 1 | 4 | 12 | 24 | 168): AssetRow["returns"]["1h"] {
-    const at = endMs - windowHours * 3600000;
-    const delta = change(series.findLast((s) => s.atMs <= at && at - s.atMs <= 300000));
-    if (delta.status !== "available") return delta.status === "unavailable" ? delta : missing("insufficient-history");
-    return {
-      ...delta,
-      value: { ...delta.value, windowHours, coverage: "complete", interval: some(delta.value.interval) },
-    };
-  }
-  return {
-    points,
-    sinceLaunch: change(isolated ? series[0] : undefined),
-    return7d: fixed(168),
-    returns: { "1h": fixed(1), "4h": fixed(4), "12h": fixed(12), "24h": fixed(24) },
-  };
-}
 
 /** Whose trades to read, from which block, and the file that keeps them. */
 interface HistoryScope {
@@ -87,24 +26,7 @@ export async function collectHistory(
   const head = collection.checkpoint;
   if (!head || head.number < start) return collection;
   const key = JSON.stringify([instance, collection.execution, factories, start]);
-  const marks: Mark[] = [];
-  for (const row of collection.rows) {
-    const e = row.extension,
-      address = row.identity.address.toLowerCase();
-    if (e.kind !== "fusion" || !e.factory || !e.basket || e.basket.block.hash !== head.hash) continue;
-    const value = collection.valuations?.get(address);
-    marks.push({
-      address,
-      factory: e.factory.toLowerCase(),
-      basket: e.basket,
-      method,
-      backing:
-        value && e.backing.status === "available" && e.backing.value.coverage === "complete"
-          ? some({ n: String(value.n), d: String(value.d) })
-          : none(),
-    });
-  }
-  const scan = await readWindows(source, { file, key, start, head, sampled: marks });
+  const scan = await readWindows(source, { file, key, start, head, sampled: sampleMarks(collection) });
   if (scan.kind === "error") {
     if (scan.error.code === "HISTORY_UNAVAILABLE") logger.warn("catalog.history.failed", { error: scan.error.cause });
     return collection;
@@ -118,81 +40,9 @@ export async function collectHistory(
     endMs,
   );
   if (ledger.kind === "error") return collection;
-  const { launches, platform, baskets } = ledger.value;
-  // A registered row without its creation log proves this scan is incomplete.
-  if (
-    collection.rows.some(
-      (row) =>
-        row.extension.kind !== "fusion" ||
-        !row.extension.factory ||
-        launches.get(row.identity.address.toLowerCase())?.factory !== row.extension.factory.toLowerCase(),
-    )
-  )
-    return collection;
-  const history = new Map<string, Series>();
-  for (const w of scan.value)
-    for (const mark of w.marks) {
-      const launch = launches.get(mark.address);
-      if (!launch || launch.factory !== mark.factory || w.head.number < launch.block) continue;
-      const series = history.get(mark.address) ?? [];
-      const atMs = w.head.timestamp * 1000;
-      // Fork restores can advance the height while moving the clock backwards.
-      while (series.length && series[series.length - 1].atMs >= atMs) series.pop();
-      series.push({ mark, atMs });
-      history.set(mark.address, series);
-    }
-  const rows = collection.rows.map((row): AssetRow => {
-    const id = row.identity.address.toLowerCase(),
-      e = row.extension;
-    const launch = launches.get(id),
-      volume = baskets.get(id),
-      series = history.get(id) ?? [];
-    if (e.kind !== "fusion" || !launch || launch.factory !== e.factory?.toLowerCase() || !volume) return row;
-    const supply = series[0]?.mark.basket.supply;
-    const isolated =
-      launch.isolated &&
-      series[0]?.mark.basket.block.number === String(launch.block) &&
-      supply.kind === "some" &&
-      BigInt(supply.value) === launch.supply;
-    const { returns, ...metrics } = performance(series, isolated, endMs, row);
-    const money = (v: bigint) => formatUnits(v, 6);
-    return {
-      ...row,
-      returns,
-      extension: {
-        ...e,
-        history: {
-          ...metrics,
-          volume24h: some({
-            directUsdc: money(volume.direct),
-            nestedUsdc: money(volume.nested),
-            internalUsdc: money(volume.internal),
-          }),
-        },
-      },
-      volume24h: {
-        status: "available",
-        value: {
-          amount: money(volume.direct + volume.nested),
-          currency: "USDC",
-          venues: ["Fusion"],
-          interval: { startMs: endMs - 86400000, endMs, coverage: "complete" },
-        },
-        context: {
-          source: "fusion",
-          fetchedAtMs: collection.fetchedAtMs,
-          measuredAtMs: some(endMs),
-          block: some({ number: String(head.number), hash: head.hash }),
-          derivation: {
-            kind: "derived",
-            method: "vault-settlements",
-            inputs: ["Deposited.spentQuote", "Redeemed.receivedQuote"],
-          },
-        },
-      },
-    };
-  });
-  return { ...collection, rows, platformVolume24hUsdc: formatUnits(platform, 6) };
+  const samples = scan.value.flatMap((w) => w.marks.map((mark) => ({ mark, atMs: w.head.timestamp * 1000 })));
+  const result = applyBasketHistory(collection, ledger.value, samples);
+  return result.kind === "ok" ? result.value : collection;
 }
 
 export async function projectBasketHistory(

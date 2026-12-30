@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { err, none, ok, some, type Result } from "@fusion/catalog-contracts";
-import { toSnakeCase } from "drizzle-orm/casing";
-import { getTableConfig } from "drizzle-orm/pg-core";
-import { Client, escapeIdentifier, Pool } from "pg";
+import { Client, Pool } from "pg";
 import { commitPage, reconcileCursor } from "../../backend/src/indexing/cursor.js";
+import { readHistory } from "../../backend/src/indexing/history.js";
 import type { EventLog, Head, Page } from "../../backend/src/indexing/model.js";
 import { finishMetadata, recoverJobs } from "../../backend/src/indexing/worker.js";
-import * as onchain from "../../packages/indexer/ponder.schema.js";
+import { createChainTables } from "../helpers/indexer-tables.mjs";
 import { startPostgres } from "../../scripts/indexer/postgres.mjs";
 
 function requireOk<T, E>(result: Result<T, E>): T {
@@ -22,13 +21,12 @@ const head: Head = { ...scope, fromBlock: 7n, throughBlock: 7n, throughHash: hex
 const target = { ...head, throughTimestamp: 100n, logCount: 4, previousHash: null, sourceCounts: { [factory]: 4 } };
 
 async function install(ponder: Client): Promise<EventLog[]> {
-  await ponder.query("CREATE SCHEMA ponder_g3");
-  for (const table of Object.values(onchain)) {
-    const { columns, name } = getTableConfig(table);
-    const fields = columns.map((column) => `${escapeIdentifier(toSnakeCase(column.name))} ${column.getSQLType()}`);
-    await ponder.query(`CREATE TABLE ponder_g3.${escapeIdentifier(name)} (${fields.join(", ")})`);
-  }
+  await createChainTables(ponder, "ponder_g3");
   const key = [scope.scopeId, scope.generationId, head.throughHash];
+  await ponder.query(
+    "INSERT INTO ponder_g3.source VALUES ($1,$2,'local',$4,'clanker-vault',5,$4,31337,31337,7,7,NULL,$3,'v5')",
+    [...key, factory],
+  );
   await ponder.query("INSERT INTO ponder_g3.stream_head VALUES ($1,$2,'local',7,7,$3,1)", key);
   await ponder.query("INSERT INTO ponder_g3.checkpoint VALUES ($1,$2,'local',7,7,$3,100,NULL,4,$4)", [
     ...key,
@@ -67,7 +65,7 @@ async function install(ponder: Client): Promise<EventLog[]> {
       values,
     );
     await ponder.query(
-      "INSERT INTO ponder_g3.portfolio VALUES ($1,$2,'local',$3,$5,$5,$5,$3,$6,$4,98,100,$7,' STOK ')",
+      "INSERT INTO ponder_g3.portfolio VALUES ($1,$2,'local',$3,$5,$5,$5,$3,$6,$4,98,100,$7,' STOK ',7,true)",
       [...values, creation, tx === 1 ? " Stock Basket " : ""],
     );
   }
@@ -97,6 +95,7 @@ test("durable partial cursor, rollback, metadata retry and replay on PostgreSQL"
     }),
   );
   const store = { ...scope, pool, signal: new AbortController().signal };
+  const read = () => readHistory(store, { block: 7n, hash: head.throughHash });
   const current = (head: Head) => reconcileCursor(store, head, async () => assert.fail("Unexpected rewind"));
   const initial = requireOk(await current(head));
   const first: Page = {
@@ -115,6 +114,7 @@ test("durable partial cursor, rollback, metadata retry and replay on PostgreSQL"
     );
     assert.equal((await pool.query("SELECT 1 FROM fusion_app.consumer_cursor")).rowCount, 0);
     assert.equal((await pool.query("SELECT 1 FROM fusion_app.job")).rowCount, 0);
+    assert.equal((await pool.query("SELECT 1 FROM fusion_app.trade_contribution")).rowCount, 0);
   });
   await t.test("partial groups resume exactly once and reject a stale competing writer", async () => {
     const contenders = await Promise.all([commitPage(store, initial, first), commitPage(store, initial, first)]);
@@ -126,10 +126,18 @@ test("durable partial cursor, rollback, metadata retry and replay on PostgreSQL"
     const partial = contenders.find((result) => result.kind === "ok")?.value;
     const restart = requireOk(await current(head));
     assert.deepEqual(restart, partial);
+    assert.equal((await pool.query("SELECT 1 FROM fusion_app.trade_contribution")).rowCount, 1);
+    assert.deepEqual(await read(), err({ code: "COVERAGE_GAP" }));
     assert.equal((await pool.query("SELECT 1 FROM fusion_app.consumer_anchor")).rowCount, 0);
     assert.deepEqual(await commitPage(store, initial, first), err({ code: "STALE_BATCH" }));
     const complete = requireOk(await commitPage(store, restart, second));
     assert.deepEqual(complete.through, some({ block: 7n, hash: head.throughHash }));
+    const history = requireOk(await read());
+    assert.equal(history.ledger.platform, 200n);
+    assert.deepEqual(
+      history.registry.deposits.map((d) => d.value.name),
+      [none(), some("Stock Basket")],
+    );
     assert.equal((await pool.query("SELECT 1 FROM fusion_app.consumer_anchor")).rowCount, 1);
   });
   const visible = async () =>
@@ -159,14 +167,17 @@ test("durable partial cursor, rollback, metadata retry and replay on PostgreSQL"
         await ponder.query("UPDATE ponder_g3.checkpoint SET through_hash=$1", [blockHash]);
       }
       await replace(replacement);
+      assert.deepEqual(await read(), err({ code: "COVERAGE_GAP" }));
       assert.deepEqual(await visible(), []);
       const changed = { ...head, throughHash: replacement };
       const rewind = requireOk(await reconcileCursor(store, changed, async () => ok(changed)));
       assert.equal(rewind.epoch, 1n);
+      assert.equal((await pool.query("SELECT 1 FROM fusion_app.trade_contribution")).rowCount, 0);
       assert.deepEqual(rewind.through, none());
       await replace(head.throughHash);
       const replay = requireOk(await commitPage(store, rewind, first));
       requireOk(await commitPage(store, replay, second));
+      assert.equal(requireOk(await read()).ledger.platform, 200n);
       assert.equal((await visible()).length, 2);
       assert.deepEqual((await pool.query("SELECT attempts FROM fusion_app.job ORDER BY event_id")).rows, [
         { attempts: 1 },
