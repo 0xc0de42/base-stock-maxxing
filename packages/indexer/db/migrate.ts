@@ -62,6 +62,7 @@ const migrations = [
   [1, "001-consumer.sql"],
   [2, "002-history.sql"],
   [3, "003-reader.sql"],
+  [4, "004-routes.sql"],
 ] as const;
 
 export async function migrateConsumer(migratorUrl: string): Promise<MigrationResult> {
@@ -92,6 +93,8 @@ export type ChainPublication = z.infer<typeof publication>;
 // Ponder table must not silently expand the direct-SQL contract.
 const columns = {
   ...projectionColumns,
+  factory_binding:
+    "source_id, version, settlement_token, binding_block, binding_hash, executor, route_policy_version, fork_instance, pin_block, pin_hash, implementation",
   source: "source_id, family, version, emitter, deployment_block, start_block, end_block, anchor_hash, abi_revision",
   native_registration: "event_id, factory, creator, vault, token, pool_id, outstanding_supply, creator_shares, venue",
   stream_head: "from_block, through_block, through_hash, revision",
@@ -167,6 +170,8 @@ export async function publishChainViews(
     `);
     await db.query("GRANT SELECT ON chain_ops.active_head, chain_ops.canonical_observation TO fusion");
     await db.query(await readFile(new URL("./canonical-enrichment.sql", import.meta.url), "utf8"));
+
+    await db.query(await readFile(new URL("./canonical-routes.sql", import.meta.url), "utf8"));
 
     // Compare the caller's HTTP boundary with the candidate in this same
     // transaction. A progressing head is fine. A missing or replaced target
