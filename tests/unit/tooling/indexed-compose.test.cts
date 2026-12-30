@@ -31,7 +31,7 @@ const configuration = z.object({
 });
 
 function render(index: "0" | "1" = "1") {
-  const parsed = presetSettings({ ...example, CLANKER_INDEX_ENABLED: index, APP_ENV: "stage", OTHER_SECRET: "private" });
+  const parsed = presetSettings({ ...example, CLANKER_INDEX_ENABLED: index, CLANKER_BACKFILL_HOURS: "3", APP_ENV: "stage", OTHER_SECRET: "private" });
   assert.equal(parsed.kind, "ok");
   const env = parsed.value;
   assert(!("APP_ENV" in env || "OTHER_SECRET" in env));
@@ -90,14 +90,17 @@ test("root demo separates role credentials and can run stock-only with no Ponder
   }
   assert.deepEqual(owners("https://archive.invalid"), ["anvil"]);
   assert.deepEqual(owners("https://read-only-archive.invalid"), ["ponder"]);
-  assert.deepEqual(owners("CLANKER_BACKFILL_HOURS"), ["ponder"]);
+  assert.deepEqual(owners("CLANKER_BACKFILL_HOURS"), ["anvil", "ponder"]);
+  for (const role of ["anvil", "ponder"]) assert.equal(services[role].environment.CLANKER_BACKFILL_HOURS, "3");
   assert.deepEqual(owners(secret(1)), ["db-bootstrap", "postgres"]);
   assert.deepEqual(owners(secret(2)), ["db-bootstrap", "migrate", "publish"]);
   assert.deepEqual(owners(secret(3)), ["db-bootstrap", "ponder", "publish"]);
   assert.deepEqual(owners(secret(4)), ["db-bootstrap", "reader"]);
   assert.deepEqual(owners(secret(5)), ["backend", "db-bootstrap"]);
   assert.deepEqual(owners(secret(6)), ["backend", "frontend"]);
-  const disabled = render("0").services.ponder.environment;
+  const stockOnly = render("0").services;
+  assert.equal(stockOnly.anvil.environment.CLANKER_BACKFILL_HOURS ?? null, null);
+  const disabled = stockOnly.ponder.environment;
   assert.equal(disabled.CLANKER_INDEX_ENABLED, "0");
   assert.equal(disabled.PONDER_BASE_RPC_URL ?? null, null);
   assert.equal(disabled.CLANKER_BACKFILL_HOURS ?? null, null);
