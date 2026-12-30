@@ -3,12 +3,7 @@ import { test } from "node:test";
 import { readBounded } from "../../../backend/src/http/body.ts";
 import { parseJson } from "../../../backend/src/decode.ts";
 import { setBounded } from "../../../backend/src/boundedMap.ts";
-import { requestedLaunchTokens } from "../../../backend/src/http/routes/assetLoad.ts";
-
 const encoder = new TextEncoder();
-const scope = { chainId: 8453, deploymentId: "base" };
-const token = "0x" + "ab".repeat(20);
-
 test("a bounded read accepts a body at its limit and stops reading past it", async () => {
   const body = new Response("1234").body;
   assert(body);
@@ -46,16 +41,4 @@ test("a bounded map evicts its oldest insertion only to admit a new key", () => 
   assert.deepEqual([...map], [["a", 10], ["b", 2]]);
   setBounded(map, "c", 3, 2);
   assert.deepEqual([...map], [["b", 2], ["c", 3]]);
-});
-
-test("loads name launch tokens only through a lookup or a Clanker address search", () => {
-  const query = (search: string, sources: string[]) =>
-    ({ scope, view: "picker", filters: { search, sources }, sort: "interleaved-discovery" });
-  assert.deepEqual(requestedLaunchTokens({ version: 2, kind: "lookup", scope, addresses: [token] }), [token]);
-  assert.deepEqual(requestedLaunchTokens({ version: 2, kind: "query", query: query(` ${token} `, ["clanker"]) }), [token]);
-  assert.deepEqual(requestedLaunchTokens({ kind: "initial", query: query(token, ["clanker", "stocks"]) }), [token]);
-  assert.deepEqual(requestedLaunchTokens({ version: 2, kind: "query", query: query(token, ["stocks"]) }), []);
-  assert.deepEqual(requestedLaunchTokens({ version: 2, kind: "query", query: query("clank", ["clanker"]) }), []);
-  assert.deepEqual(requestedLaunchTokens({ version: 2, kind: "bootstrap", scope }), []);
-  assert.deepEqual(requestedLaunchTokens({ unrelated: true }), []);
 });

@@ -3,7 +3,6 @@
   "files": [
     "aggregation.test",
     "approved-launches.test",
-    "approved-vault-assets.test",
     "asset-contracts.test",
     "asset-load-v2.test",
     "asset-load.test",
@@ -23,7 +22,6 @@
     "gateway-config.test",
     "identity-store.test",
     "index-start.test",
-    "indexed-pages.test",
     "launch-hints.test",
     "launch-pairs.test",
     "logger.test",
@@ -85,13 +83,6 @@
     {
       "file": "aggregation.test",
       "name": "an exhausted valuation budget is not logged as a failure",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "approved Clanker identities remain selectable when the provider fails without creating a market mark or rank",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -259,7 +250,7 @@
     },
     {
       "file": "aggregation.test",
-      "name": "V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
+      "name": "V5 registry and nested NAV use their owning factories and the indexed fork",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -295,34 +286,6 @@
     {
       "file": "approved-launches.test",
       "name": "the index lists an approved launch below its start block and still rejects every other one there",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 approved identities remain available with partial coverage during a Clanker outage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 exact lookup checks only the requested approved identity and never fabricates market data",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 vault discovery excludes non-Clanker routes, unregistered tokens and replaced blocks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 vault discovery fills a Clanker gap without altering provider observations or Trending",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -966,13 +929,6 @@
     },
     {
       "file": "bounded-io.test",
-      "name": "loads name launch tokens only through a lookup or a Clanker address search",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bounded-io.test",
       "name": "malformed JSON is absence, not an exception",
       "nesting": 0,
       "skip": false,
@@ -1485,62 +1441,6 @@
     {
       "file": "index-start.test",
       "name": "the same coverage under the default start block still backfills the earlier history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "All interleaves unique owners, uses ranked observations and preserves approved identities and Trending",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "fork pagination pins successful probes, rejects a stale cursor, then enumerates the new head exactly once",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "fork picker joins current probes to verified compatible launches on every listing path",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "indexed lookup works during outages and failed continuations can retry without skipping a page",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "indexed v2 pages pin 100,000 launches, search past 20,000 and recover a deep anchor after restart",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "picker rows and lookups carry the stored pair and omit one that has not been read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "recent route candidates lead discovery once without overriding explicit sorts, search or eligibility",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "stocks that can't be bought come after every indexed launch",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2065,13 +1965,6 @@
     },
     {
       "file": "route-discovery.test",
-      "name": "probe failures remove a verified token from fork browse, search and lookup until liquidity recovers",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-discovery.test",
       "name": "sale failures and zero net proceeds differ from RPC outages, post-fork assets and replaced blocks",
       "nesting": 0,
       "skip": false,
@@ -2191,7 +2084,7 @@
     },
     {
       "file": "standalone-http.test",
-      "name": "a load indexes the launch tokens it names before its handler runs, and hands the body on unchanged",
+      "name": "a load passes exact tokens to the handler unchanged without discovery",
       "nesting": 0,
       "skip": false,
       "todo": false

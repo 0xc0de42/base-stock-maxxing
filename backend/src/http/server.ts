@@ -5,7 +5,6 @@ import type { PublicRuntime } from "../../../packages/fusion-read/src/publicRunt
 import type { CollectionRead } from "../assets/collection";
 import { createConfiguredCollection } from "../assets/configured";
 import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "../assets/http";
-import type { AssetLaunchIndex } from "../assets/indexedPages";
 import { createAssetLoadService } from "../assets/load";
 import { createAssetLoadServiceV2 } from "../assets/loadV2";
 import { createProviderReader } from "../catalog/providers";
@@ -47,20 +46,9 @@ const LOAD_PATH = "/api/v1/load";
 const TRENDING_PATH = "/api/v1/assets/trending";
 const ROUTE_CHECK_PATH = "/api/v1/assets/route-check";
 
-/** The launch index as the asset load services read it. */
-function launchIndex(index: IndexedCatalog): AssetLaunchIndex {
-  return {
-    ...index.reader,
-    eligibleRoutes: index.eligibleRoutes,
-    preferredAddresses: (deploymentId: string) => index.routeCandidates?.(deploymentId).addresses ?? [],
-    prioritizeRoutes: index.prioritizeRoutes,
-  };
-}
-
 /** Handlers not supplied by the caller. Load and Trending share one configured collection. */
 function defaultHandlers(config: BackendEnv, pin: BasePin, logger: Logger, options: CatalogServerOptions) {
   const { index } = options;
-  const picker = index && launchIndex(index);
   let collection: CollectionRead | undefined;
   const configured = () => (collection ??= createConfiguredCollection(config, pin, logger));
   const routes = index?.eligibleRoutes;
@@ -78,12 +66,11 @@ function defaultHandlers(config: BackendEnv, pin: BasePin, logger: Logger, optio
       options.load ??
       createAssetLoadHandler({
         mode: "load",
-        v1: createAssetLoadService(configured(), Date.now, picker),
-        v2: createAssetLoadServiceV2(configured(), { logger, index: picker }),
+        v1: createAssetLoadService(configured()),
+        v2: createAssetLoadServiceV2(configured(), { logger }),
       }),
     trending:
-      options.trending ??
-      createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(configured(), Date.now, picker) }),
+      options.trending ?? createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(configured()) }),
     nested: createNestedHandler(config, pin, logger),
   };
 }
@@ -120,7 +107,7 @@ export function createCatalogServer(
     }
     if (url.pathname === ROUTE_CHECK_PATH) return serveRouteCheck(request, response, body.value, index);
     const handler = url.pathname === TRENDING_PATH ? handlers.trending : handlers.load;
-    return serveAssetLoad(response, { url, body: body.value, handler, index });
+    return serveAssetLoad(response, { url, body: body.value, handler });
   }
 
   function failUnexpected(response: ServerResponse, error: unknown): void {

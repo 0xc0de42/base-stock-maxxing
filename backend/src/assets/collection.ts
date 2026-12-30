@@ -26,8 +26,8 @@ import { BASE_CHAIN_ID } from "../config/constants";
 import type { Logger } from "../config/logger";
 import type { StockRoutes } from "./stockRoutes";
 export interface AssetCollection {
-  requiresRouteProbe?: boolean;
-  approvedClankerAddresses?: string[];
+  /** A change invalidates every continuation for this source set. */
+  eligibilityRevision?: string;
   launchHints?: LaunchHint[];
   clankerRanking?: string[];
   registrationPositions?: RegistrationPositions;
@@ -45,8 +45,6 @@ interface CollectionDeployment {
   fusionFreshnessMs?: number;
   /** True once every block is verified. A check that fails logs why and resolves false; it never rejects. */
   validateFusion?: (collection: FusionCollection, requireHead?: boolean) => Promise<boolean>;
-  requiresRouteProbe?: boolean;
-  approvedClanker?: (address?: string) => Promise<AssetRow[]>;
   stockRoutes?: StockRoutes;
 }
 export interface RegistryRequest {
@@ -59,8 +57,6 @@ interface CollectionRequest {
   sources?: AssetSource[];
   /** Return only these tokens, in this order. */
   addresses?: string[];
-  /** Answer even when every source is unavailable, as long as Clanker was requested. */
-  allowMissingClanker?: boolean;
   registry?: RegistryRequest;
 }
 export type CollectionRead = (request: CollectionRequest) => Promise<Result<AssetCollection, AssetLoadError>>;
@@ -78,7 +74,6 @@ interface CollectionOptions {
 type Slice = {
   rows: AssetRow[];
   health: AssetSourceHealth;
-  approvedClankerAddresses?: string[];
   launchHints?: LaunchHint[];
   fusion?: FusionCollection;
   clankerRanking?: string[];
@@ -149,17 +144,6 @@ export function createAssetCollection(
     deployment: CollectionDeployment,
     { source, scan, deadline, search = "" }: ExternalRead,
   ): Promise<Slice> {
-    const approved =
-      source === "clanker" && deployment.approvedClanker
-        ? withinDeadline(
-            deployment.approvedClanker(search || undefined).catch((error: unknown) => {
-              logger.warn("catalog.approved.failed", { error });
-              return [];
-            }),
-            deadline,
-            [],
-          )
-        : Promise.resolve([]);
     const visited = new Set<string>(),
       candidates: Candidate[] = [];
     let cursor = none<string>(),
@@ -219,15 +203,10 @@ export function createAssetCollection(
       logger.warn("catalog.rows.invalid", { source, count: invalid.length, error: invalid[0] });
     }
     const clankerRanking = source === "clanker" ? rows.map((row) => row.identity.address.toLowerCase()) : undefined;
-    const listed = new Set(clankerRanking);
-    const approvedRows = await approved;
-    const approvedClankerAddresses = approvedRows.map((row) => row.identity.address.toLowerCase());
-    rows.push(...approvedRows.filter((row) => !listed.has(row.identity.address.toLowerCase())));
     return {
       rows,
       launchHints,
       clankerRanking,
-      approvedClankerAddresses,
       health: {
         source,
         status: failure.kind === "some" ? (rows.length ? "stale" : "unavailable") : "healthy",
@@ -336,7 +315,7 @@ export function createAssetCollection(
     return operation;
   }
 
-  return async ({ scope, sources: requested = all, addresses, allowMissingClanker = false, registry }) => {
+  return async ({ scope, sources: requested = all, addresses, registry }) => {
     const deployment = deployments.find((d) => d.deploymentId === scope.deploymentId && d.chainId === scope.chainId);
     if (!deployment) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const selected = all.filter((source) => requested.includes(source));
@@ -373,7 +352,6 @@ export function createAssetCollection(
         if (failed && rows.length) health.status = "stale";
         return {
           rows,
-          approvedClankerAddresses: slices.flatMap((slice) => slice.approvedClankerAddresses ?? []),
           launchHints: slices.flatMap((slice) => slice.launchHints ?? []),
           health,
           clankerRanking: slices.flatMap((slice) => slice.clankerRanking ?? []),
@@ -384,8 +362,7 @@ export function createAssetCollection(
     const existing = views.get(view);
     // Requalify observations even inside a source cache TTL; time can make a cached mark stale.
     const sources = parts.map((s) => s.health).sort((a, b) => a.source.localeCompare(b.source));
-    if (!(allowMissingClanker && selected.includes("clanker")) && sources.every((s) => s.status === "unavailable"))
-      return err({ code: "ASSETS_UNAVAILABLE", sources });
+    if (sources.every((s) => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
     const rows = parts
       .flatMap((part) => part.rows)
       .filter((row) => !keys || keys.includes(row.identity.address.toLowerCase()));
@@ -413,8 +390,6 @@ export function createAssetCollection(
       .update(JSON.stringify({ scope, execution, rows: normalized, health, clankerRanking }))
       .digest("hex");
     const value: AssetCollection = {
-      requiresRouteProbe: deployment.requiresRouteProbe,
-      approvedClankerAddresses: parts.flatMap((s) => s.approvedClankerAddresses ?? []),
       clankerRanking,
       registrationPositions,
       dataRevision,

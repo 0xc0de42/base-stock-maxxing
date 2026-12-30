@@ -456,7 +456,6 @@ test("an origin check that throws logs its cause and publishes nothing", async (
 test("a source that rejects is unavailable, logs its cause and leaves the other sources alone", async () => {
   const { logger, lines } = recordedLog();
   const read = createAssetCollection([{ ...scope, execution,
-    approvedClanker: async () => { throw new Error("approved read failed"); },
     fusion: async () => { throw new Error("registry defect"); },
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: 20 }), { logger, now: () => 20 });
   const all = await read({ scope });
@@ -465,7 +464,6 @@ test("a source that rejects is unavailable, logs its cause and leaves the other 
     { clanker: "healthy", fusion: "unavailable", stocks: "healthy" });
   assert.deepEqual(lines.map(causes).sort(), [
     ["error", "catalog.source.failed", "registry defect"],
-    ["warn", "catalog.approved.failed", "approved read failed"],
   ]);
   assert.equal(lines.find(line => line.level === "error")?.source, "fusion");
 });
@@ -594,7 +592,7 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
     assert.equal(initial.kind, "ok");
     height++;
     const visible = [toBeHex(1, 20)];
-    const cached = await read({ scope, sources: ["fusion"], allowMissingClanker: false, registry: { visible } });
+    const cached = await read({ scope, sources: ["fusion"], registry: { visible } });
     assert.equal(cached.kind === "ok" && cached.value.rows.length, 1);
     const { createAssetLoadServiceV2 } = await import("../../../backend/src/assets/loadV2.js");
     const load = createAssetLoadServiceV2(read, { logger: silentLogger });
@@ -605,7 +603,7 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
     gate.resolve();
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.deepEqual(priorities[1], [toBeHex(2, 20), ...visible]);
-    await read({ scope, sources: ["fusion"], allowMissingClanker: false, registry: { requireHead: true } });
+    await read({ scope, sources: ["fusion"], registry: { requireHead: true } });
     assert.equal(priorities.length, 2);
     height++;
     const lookup = await load({ version: 2, kind: "lookup", scope, addresses: [toBeHex(height, 20)] });

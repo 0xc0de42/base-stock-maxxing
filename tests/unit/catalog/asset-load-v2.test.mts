@@ -638,16 +638,13 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
 
 test("a destination completing during eligibility checks retains a usable hydration token", async () => {
   const delayed = Promise.withResolvers<Awaited<ReturnType<CollectionRead>>>();
-  const service = createAssetLoadServiceV2(async ({ sources }) => {
+  const service = createAssetLoadServiceV2(async ({ sources, registry }) => {
     if (sources?.includes("clanker")) return delayed.promise;
-    return ok({
-      ...data([row(1, "fusion")]),
-      async stillEligible() {
-        delayed.resolve(ok(data([row(2)])));
-        await new Promise<void>(resolve => setImmediate(resolve));
-        return true;
-      },
-    });
+    if (!registry?.requireHead) {
+      delayed.resolve(ok(data([row(2)])));
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    return ok({ ...data([row(1, "fusion")]), eligibilityRevision: "verified" });
   }, { ...fixedClock, budgets: { readinessMs: 10, deadlineMs: 2_000 } });
   const initial = await load(service, bootstrap);
   if (initial.kind !== "bootstrap" || initial.hydration.kind !== "some") assert.fail();

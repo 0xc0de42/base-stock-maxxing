@@ -19,9 +19,6 @@ import {
   type AssetSource,
 } from "@fusion/catalog-contracts";
 import type { AssetCollection, CollectionRead, RegistryRequest } from "./collection";
-import { type AssetLaunchIndex, blockedStock, indexedView, type IndexedPages } from "./indexedPages";
-import { eligibleCollection, type CheckedCollection } from "./eligible";
-import { newestRegistration } from "./registry";
 import { unavailableSource } from "./sourceHealth";
 import { setBounded } from "../boundedMap";
 
@@ -29,7 +26,7 @@ export const SNAPSHOT_TTL_MS = 300_000;
 export const SNAPSHOT_LIMIT = 32;
 const sorts = ["interleaved-discovery", "newest", "name"] as const;
 export interface Snapshot {
-  stillEligible?: () => Promise<boolean>;
+  eligibilityRevision?: string;
   response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">;
   rows: AssetRow[];
   cursors: string[];
@@ -49,7 +46,10 @@ export function isTrendingPickerQuery({ view, sort, filters: { sources } }: Asse
   );
 }
 
-function orderedRows(
+const blockedStock = (row: AssetRow) =>
+  row.classification === "stock-token" && row.capabilities.status === "unavailable";
+
+export function orderedRows(
   { rows, clankerRanking = [], registrationPositions }: AssetCollection,
   query: AssetLoadQuery,
 ): AssetRow[] {
@@ -95,7 +95,13 @@ function orderedRows(
     if (query.sort === "newest") {
       const first = registrationPositions?.get(a.identity.address.toLowerCase());
       const second = registrationPositions?.get(b.identity.address.toLowerCase());
-      if (first && second) return newestRegistration(first, second) || compare(identity(a), identity(b));
+      if (first && second)
+        return (
+          second.blockNumber - first.blockNumber ||
+          second.transactionIndex - first.transactionIndex ||
+          second.logIndex - first.logIndex ||
+          compare(identity(a), identity(b))
+        );
       const left = a.metadata.createdAtMs,
         right = b.metadata.createdAtMs;
       const time = (right.kind === "some" ? right.value : -1) - (left.kind === "some" ? left.value : -1);
@@ -109,7 +115,22 @@ function orderedRows(
   const sources: AssetSource[] = ["fusion", "clanker", "stocks"];
   const queues = sources
     .filter((source) => query.filters.sources.includes(source))
-    .map((source) => open.filter((row) => row.provenance.includes(source)));
+    .map((source) => {
+      const queue = open.filter((row) => row.provenance.includes(source));
+      if (source !== "clanker" || !registrationPositions) return queue;
+      const positions = registrationPositions;
+      return queue.sort((a, b) => {
+        const first = positions.get(a.identity.address.toLowerCase());
+        const second = positions.get(b.identity.address.toLowerCase());
+        if (!first || !second) return Number(!!second) - Number(!!first);
+        return (
+          second.blockNumber - first.blockNumber ||
+          second.transactionIndex - first.transactionIndex ||
+          second.logIndex - first.logIndex ||
+          compare(identity(a), identity(b))
+        );
+      });
+    });
   return [...interleave(queues), ...blocked];
 }
 
@@ -153,8 +174,7 @@ export interface AssetView {
   rows: AssetRow[];
   sources: AssetLoadResponse["sources"];
   dataRevision: string;
-  indexed?: IndexedPages;
-  stillEligible?: () => Promise<boolean>;
+  eligibilityRevision?: string;
 }
 export function invalidData(sources: AssetView["sources"]): AssetLoadError {
   return {
@@ -163,44 +183,34 @@ export function invalidData(sources: AssetView["sources"]): AssetLoadError {
   };
 }
 
-/** Same ordering and coverage rules on both sides of the migration. */
+/** Read an already admitted collection before filtering, ranking and counting. */
 export async function readAssetView(
   read: CollectionRead,
   query: AssetLoadQuery,
-  reader?: AssetLaunchIndex,
   registry?: RegistryRequest,
 ): Promise<Result<AssetView, AssetLoadError>> {
   const trending = query.sort === "provider-trending";
   if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
-  const picker = query.view === "picker" && query.filters.sources.includes("clanker");
-  let index = picker && !trending ? reader : undefined;
   const collection = await read({
     scope: query.scope,
     sources: query.filters.sources,
-    allowMissingClanker: !!index,
     registry,
   });
   if (collection.kind === "error") return collection;
-  let data: CheckedCollection = collection.value;
-  if (picker && (data.requiresRouteProbe || (reader && data.execution.kind === "fork"))) {
-    const { deploymentId } = query.scope;
-    data = await eligibleCollection(data, { reader, deploymentId, search: query.filters.search });
-    index = undefined;
-  }
-  const { execution, clankerRanking, dataRevision, stillEligible } = data;
+  const data = collection.value;
+  const { execution, clankerRanking, dataRevision, eligibilityRevision } = data;
   const sources = query.filters.sources.map(
     (source) =>
       data.sources.find((health) => health.source === source) ?? unavailableSource(source, "integration-missing"),
   );
-  if (!index && sources.every((s) => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
+  if (sources.every((s) => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
   if (
     trending &&
     clankerRanking === undefined &&
     sources.some((s) => s.source === "clanker" && s.status !== "unavailable")
   )
     return err({ code: "UNSUPPORTED_SORT" });
-  // Keep observations available even if only the canonical launch name matches.
-  const rows = orderedRows(data, index ? { ...query, filters: { ...query.filters, search: "" } } : query);
+  const rows = orderedRows(data, query);
   if (
     new Set(rows.map(identity)).size !== rows.length ||
     rows.some(
@@ -211,23 +221,18 @@ export async function readAssetView(
     )
   )
     return err(invalidData(sources));
-  const view = { query, execution, dataRevision, rows, sources, stillEligible };
-  if (!index) return ok(view);
-  const result = indexedView(index, view, collection.value);
-  if (
-    result.kind === "ok" ||
-    result.error.code !== "ASSETS_UNAVAILABLE" ||
-    result.error.sources.every((source) => source.status === "unavailable")
-  )
-    return result;
-  // A new mixed view can still show its other sources. Existing continuations
-  // must instead retry the exact same pinned query when the store recovers.
-  const surviving = query.filters.sources.filter((source) => source !== "clanker");
-  return ok({
-    ...view,
-    sources: result.error.sources,
-    rows: orderedRows(data, { ...query, filters: { ...query.filters, sources: surviving } }),
-  });
+  return ok({ query, execution, dataRevision, rows, sources, eligibilityRevision });
+}
+
+/** Re-read using the caller's current verified context, never a saved request or aborted signal. */
+export async function stillEligible(
+  snapshot: Pick<Snapshot, "eligibilityRevision" | "response">,
+  read: CollectionRead,
+): Promise<boolean> {
+  if (snapshot.eligibilityRevision === undefined) return true;
+  const { scope, filters } = snapshot.response.query;
+  const current = await read({ scope, sources: filters.sources });
+  return current.kind === "ok" && current.value.eligibilityRevision === snapshot.eligibilityRevision;
 }
 
 export function snapshotHeader(view: AssetView, createdAtMs: number): Snapshot["response"] {
@@ -241,7 +246,7 @@ export function snapshotHeader(view: AssetView, createdAtMs: number): Snapshot["
     expiresAtMs: createdAtMs + SNAPSHOT_TTL_MS,
     policy: { pageSize: ASSET_PAGE_SIZE, bufferPages: ASSET_BUFFER_PAGES },
     total: sources.every((source) => source.enumeration === "complete" && source.status !== "unavailable")
-      ? some(view.indexed?.length ?? rows.length)
+      ? some(rows.length)
       : none(),
     capabilities: {
       supportedSorts: query.sort === "provider-trending" ? ["provider-trending"] : [...sorts],
@@ -253,15 +258,18 @@ export function snapshotHeader(view: AssetView, createdAtMs: number): Snapshot["
 
 function createSnapshot(view: AssetView, createdAtMs: number): Snapshot {
   return {
-    stillEligible: view.stillEligible,
+    eligibilityRevision: view.eligibilityRevision,
     rows: structuredClone(view.rows),
     cursors: Array.from({ length: Math.max(1, Math.ceil(view.rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
     response: snapshotHeader(view, createdAtMs),
   };
 }
 /** Snapshot membership and observations are immutable; cursors are server-owned random capabilities. */
-export function createAssetLoadService(read: CollectionRead, now: () => number = Date.now, reader?: AssetLaunchIndex) {
-  const snapshots = new Map<string, Snapshot>();
+export function createAssetLoadService(
+  read: CollectionRead,
+  now: () => number = Date.now,
+  snapshots = new Map<string, Snapshot>(),
+) {
   const pageResponse = (snapshot: Snapshot, start: number, count: number): AssetLoadHttpResponse => {
     const end = Math.min(snapshot.cursors.length, start + count);
     const pages = snapshot.cursors.slice(start, end).map((cursor, offset) => ({
@@ -281,15 +289,15 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
     if (request.kind === "continue") {
       const snapshot = snapshots.get(request.snapshotId);
       const index = snapshot?.cursors.indexOf(request.cursor) ?? -1;
-      return snapshot && index >= 0 && (!snapshot.stillEligible || (await snapshot.stillEligible()))
+      return snapshot &&
+        index >= 0 &&
+        (await stillEligible(snapshot, read)) &&
+        snapshots.get(request.snapshotId) === snapshot &&
+        snapshot.response.expiresAtMs > now()
         ? pageResponse(snapshot, index, 1)
         : failure({ code: "STALE_CURSOR" });
     }
-    const view = await readAssetView(
-      ({ scope }) => read({ scope }),
-      request.query,
-      reader?.eligibleRoutes ? reader : undefined,
-    );
+    const view = await readAssetView(read, request.query);
     if (view.kind === "error") return failure(view.error);
     const snapshot = createSnapshot(view.value, now());
     const { snapshotId, sources } = snapshot.response;

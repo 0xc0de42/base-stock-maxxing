@@ -15,7 +15,6 @@ import { createImageReader } from "./images";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { publicRegistry } from "./registration";
-import { approvedVaultClankerAssets } from "./approvedVaultAssets";
 import { verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring";
 import { createStockRoutes } from "./stockRoutes";
 
@@ -219,18 +218,14 @@ function configuredReader(
       deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"
         ? deployment.manifest
         : undefined;
-    const approvedClanker = vault && approvedVaultClankerAssets(vault, execution, provider);
     const stockRoutes = vault && createStockRoutes(provider, vault.contracts.executor, { logger, timeoutMs });
-    const requiresRouteProbe = vault?.routePolicyVersion === 1;
     return createAssetCollection(
       [
         {
-          requiresRouteProbe,
           deploymentId,
           chainId: BASE_CHAIN_ID,
           execution,
           validateFusion,
-          approvedClanker,
           stockRoutes,
           fusionFreshnessMs: intervalMs + 20_000,
           fusion: publicRegistry(sampled, validateFusion, { logger, intervalMs }),

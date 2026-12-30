@@ -9,7 +9,6 @@ import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts"
 import { normalizeCatalog, decimal, mergeAssets } from "../../../backend/src/assets/normalize.ts";
 import { projectFusion, sumBacking } from "../../../backend/src/assets/fusion.ts";
 import { decodeDepositDeployment } from "../../../backend/src/assets/deployment.ts";
-import { approvedVaultClankerAssets } from "../../../backend/src/assets/approvedVaultAssets.ts";
 import { pinnedBlock } from "../../../backend/src/assets/indexedFork.ts";
 import { VaultWiringError, verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
@@ -46,25 +45,6 @@ test("provider normalization retains zero volume and unpriced launch absence", (
   const unpriced = normalizeCatalog(launchCandidate(null).row, scope.deploymentId, execution);
   assert.equal(unpriced.valuation.primary.status, "unavailable"); assert.equal(unpriced.volume24h.status, "unavailable");
   assert.equal(decimal(1e-18), "0.000000000000000001"); assert.equal(decimal(1e21), "1000000000000000000000");
-});
-test("approved Clanker identities remain selectable when the provider fails without creating a market mark or rank", async () => {
-  const unpriced = normalizeCatalog(launchCandidate(null).row, scope.deploymentId, execution);
-  const approved = assetRowSchema.parse({ ...unpriced, provenance: ["clanker"], metadata: { ...unpriced.metadata, symbol: "APPROVED" } });
-  const collection = createAssetCollection([{
-    ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
-    approvedClanker: async requested => !requested || requested === address ? [approved] : [],
-  }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), { logger: silentLogger, now: () => 100_000 });
-  for (const requested of [undefined, [address]]) {
-    const result = await collection({ scope, sources: ["clanker"], addresses: requested });
-    assert.equal(result.kind, "ok");
-    assert.deepEqual(result.value.rows.map(row => row.metadata.symbol), ["APPROVED"]);
-    assert.equal(result.value.rows[0].valuation.primary.status, "unavailable");
-    assert.equal(result.value.sources[0].status, "stale");
-    assert.equal(result.value.sources[0].enumeration, "partial");
-    assert.deepEqual(result.value.clankerRanking, []);
-  }
-  const stocks = await collection({ scope, sources: ["stocks"] });
-  assert.equal(stocks.kind, "error");
 });
 function stockRow(fetchedAtMs: number): CatalogRow {
   const identity = { chainId: 8453, address };
@@ -677,8 +657,8 @@ test("a vault deployment names its preview exactly when it uses the indexed rout
   assert.throws(() => parseIndexDeployment({ ...manifest, routePolicyVersion: undefined }), /requires the local indexed vault factory/);
 });
 
-test(`V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork`, async () => {
-  const { provider, manifest, state, oldFactory, oldShare, clanker } = vaultFixture();
+test(`V5 registry and nested NAV use their owning factories and the indexed fork`, async () => {
+  const { provider, manifest, state, oldFactory, oldShare } = vaultFixture();
   const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000 });
   const registered = await read(undefined, "registry");
   assert.equal(registered.kind, "ok");
@@ -692,8 +672,6 @@ test(`V5 registry, approved Clanker identities and nested NAV use their owning f
       ? oldFactory : manifest.contracts.factory.toLowerCase());
     assert.equal(row.valuation.primary.status, "unavailable");
   }
-  const approved = approvedVaultClankerAssets(manifest, execution, provider);
-  assert.deepEqual((await approved()).map(row => row.identity.address), [clanker]);
   const valued = await read(undefined, "metrics");
   assert.equal(valued.kind, "ok");
   assert.equal(valued.value.enumeration, "complete");

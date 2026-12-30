@@ -21,10 +21,9 @@ import { snapshotHeader, invalidData, SNAPSHOT_LIMIT, type AssetView, type Snaps
 import { setBounded } from "../boundedMap";
 
 interface Retained {
-  stillEligible?: () => Promise<boolean>;
+  eligibilityRevision?: string;
   response: Snapshot["response"];
   rows: AssetRow[];
-  indexed?: AssetView["indexed"];
   cursorKey: Buffer;
   execution: ExecutionContext;
   orderRevision: string;
@@ -36,7 +35,6 @@ export interface SavedSnapshot {
 }
 
 export function orderRevision(view: AssetView): string {
-  if (view.indexed) return view.indexed.orderRevision;
   const digest = createHash("sha256");
   for (const row of view.rows) digest.update(row.identity.address.toLowerCase());
   return digest.digest("hex");
@@ -150,6 +148,7 @@ export function createSnapshotStore(now: () => number) {
     // Share the same immutable revision across simultaneous visits without extending its expiry.
     for (const [id, previous] of retained) {
       if (
+        previous.eligibilityRevision === view.eligibilityRevision &&
         previous.response.dataRevision === view.dataRevision &&
         previous.orderRevision === order &&
         isDeepStrictEqual(previous.response.query, view.query) &&
@@ -167,10 +166,9 @@ export function createSnapshotStore(now: () => number) {
       retained,
       response.snapshotId,
       {
-        stillEligible: view.stillEligible,
+        eligibilityRevision: view.eligibilityRevision,
         response,
         rows: structuredClone(view.rows),
-        indexed: view.indexed,
         cursorKey: randomBytes(32),
         execution: structuredClone(view.execution),
         orderRevision: order,
@@ -227,22 +225,17 @@ export function pages(
   snapshot: Retained,
   { start, count, dictionary, sources = snapshot.response.sources }: PageRequest,
 ): Result<AssetWireSnapshotV2, AssetLoadError> {
-  const { response, execution, orderRevision, rows, indexed } = snapshot;
-  const length = indexed?.length ?? rows.length;
+  const { response, execution, orderRevision, rows } = snapshot;
+  const length = rows.length;
   const pageCount = Math.max(1, Math.ceil(length / ASSET_PAGE_SIZE));
   if (start >= pageCount) return err(stale);
   const end = Math.min(pageCount, start + count);
   const from = start * ASSET_PAGE_SIZE,
     to = Math.min(length, end * ASSET_PAGE_SIZE);
-  const batch = indexed ? indexed.range(from, to) : ok(rows.slice(from, to));
-  if (batch.kind === "error") return batch;
+  const batch = rows.slice(from, to);
   const pages = Array.from({ length: end - start }, (_, offset) => {
     const index = start + offset;
-    const refs = rowRefs(
-      snapshot,
-      batch.value.slice(offset * ASSET_PAGE_SIZE, (offset + 1) * ASSET_PAGE_SIZE),
-      dictionary,
-    );
+    const refs = rowRefs(snapshot, batch.slice(offset * ASSET_PAGE_SIZE, (offset + 1) * ASSET_PAGE_SIZE), dictionary);
     return { index, cursor: cursor(snapshot, index), refs };
   });
   return ok({
@@ -264,11 +257,7 @@ export function pages(
 }
 
 /** The client supplies the leading identity, surviving successors, then predecessors in preference order. */
-export function anchorPage({ rows, indexed }: Retained, anchors: string[]): Result<number, AssetLoadError> {
-  if (indexed) {
-    const rank = indexed.anchor(anchors);
-    return rank.kind === "error" ? rank : ok(Math.floor(rank.value / ASSET_PAGE_SIZE));
-  }
+export function anchorPage({ rows }: Retained, anchors: string[]): Result<number, AssetLoadError> {
   const positions = new Map(rows.map((row, index) => [row.identity.address.toLowerCase(), index]));
   for (const address of anchors) {
     const index = positions.get(address.toLowerCase());
