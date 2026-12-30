@@ -1,23 +1,88 @@
-# Local basket history
+# Indexed basket history
 
-The registry of the active vault deployment, if it has the indexed route policy, samples spot metrics during its demand-driven valuation pass (60 s by default, also triggered by new registrations). Markets requests sample the same canonical head before pagination. Repeated reads of one block merge marks. The history covers the baskets of earlier factories too, so their own registries record none. No reads run on a timer when the registry is inactive. An unobserved launch block remains a gap. Restoring an archival snapshot or equivalent verified same-block observations would be required for backfill. Receipts alone cannot supply a spot price.
+Ponder indexes configured deposit factories from deployment. For each
+authenticated creation, the receipt provides the seed deposit and earlier
+vault and escrow events in that transaction. A seed contributes once.
+Native registrations use a separate registry. The
+[balance projections](INDEXER-BALANCES.md) cover share transfers,
+collateral, cash, fees and claims. Historical prices require independent
+observations at the relevant block.
 
-The SQLite journal lives at `FUSION_HISTORY_FILE`, defaulting to `CLANKER_INDEX_FILE` plus `.history.sqlite` or `~/.fusion-history.sqlite`. Keep it on durable local storage. Each scope includes Anvil instance, execution identity, factory list and deployment height. The journal retains raw mined logs, event block times, head hashes, per-vault holdings, child shares, cash, position values and quantities, supply, owning factory and exact complete backing fractions in USDC base units. A missing backing fraction indicates incomplete valuation. Prices of nonzero positions follow from position value and quantity. Journal entries span contiguous block ranges. Each restart checks the latest checkpoint hash, rewinds replaced ranges and replays from a surviving ancestor or deployment. The current implementation retains and replays all samples and targets the local preset.
+## Settlements and volume
 
-## Markets contract
+The [Fusion consumer](../../backend/src/indexing/contributions.ts)
+classifies complete transactions in canonical order. It commits
+`fusion_app.trade_contribution`, scheduled work and cursor movement
+together. Each completed anchor records the accounting version and
+counts. A rewind removes contributions beyond the common anchor.
+A generation without the required accounting evidence needs replay.
 
-- Existing `returns` fields and `extension.history.return7d` measure percentage-point changes in USDC NAV per share. Use the actual measured interval. The baseline must be at or up to five minutes before the requested boundary. An incomplete mark, missing supply, zero supply or zero starting NAV cannot support a return. Calculations use exact fractions until decimal serialization at 18 places.
-- `extension.history.sinceLaunch` requires the funded creation block with matching seed shares, no additional settlement in that vault on that block and a later complete endpoint. `points` are observed spot marks in ascending block time. A missing launch baseline does not prevent later independently covered windows. Never extend the chart backwards from the first available point.
-- `platformVolume24hUsdc` covers the entire configured factory set before filtering and paging. `volume24h` on a basket adds direct and nested settlements. `extension.history.volume24h` splits direct, nested and separate internal USDC. Internal reinvestment is excluded from both totals. All use the trailing 24 h ending at the observed head, start exclusive. Missing history or platform volume indicates unavailable data. Covered zero is a decimal string.
-- Canonical logs exclude simulations and reverted calls. A configured factory creation authenticates the vault emitter and must match its seed deposit. The deposit contributes once. Count spentQuote after refunds on buys and receivedQuote after fees on sales. For a registered holder, match a subsequent same-transaction, same-factory parent settlement in the corresponding direction. A cash reinvestment and its child buys are internal. Keys include deployment instance, block hash, transaction hash, emitter and log index.
-- Invalid scans, failed instance verification and event timestamps beyond the current head suppress history. An unrelated provider price or a prior fork's observations must never fill these gaps.
+For a registered child holder, match the later parent settlement by
+transaction, factory, holder and direction. Count actual spend after
+refunds for deposits and net proceeds after fees for redemptions.
+A cash reinvestment and its child purchases are internal. Simulations
+and reverted transactions supply no settlements.
 
-## PostgreSQL history in the isolated indexer
+The [volume query](../../backend/src/indexing/volume.ts) sums
+`(headTime − 24 hours, headTime]` over all configured deposit factories
+before filtering or pagination. It joins each contribution back to the
+canonical event, settlement and checkpoint and checks counts against
+the anchors. A missing range or a settlement timestamp beyond the head
+makes volume unavailable. Covered inactivity yields a decimal zero.
 
-The deployed journal above remains in use. The indexer fixture uses `readRegistry`, `readHistory` and `indexedBasketHistory` in `backend/src/indexing/`. Each read takes a scope, generation and block/hash and uses one repeatable-read snapshot of the published `chain_v1` views. Native registrations stay separate from deposit vaults. Missing labels leave an authenticated registration visible.
+| Field | Amount in USDC |
+| --- | --- |
+| `platformVolume24hUsdc` | Direct spend and proceeds only |
+| Basket `volume24h` | Direct plus nested amounts |
+| `extension.history.volume24h` | Separate direct, nested and internal amounts |
 
-The Fusion consumer commits classified settlements, jobs and cursor movement together. A completed anchor records the accounting version, settlement count and cumulative registration counts. Earlier anchors without accounting evidence need replay in a fresh generation. A rewind deletes contributions above the common anchor. Reads verify canonical event and seed identities, compare counts and reject gaps before returning totals. Chart selection never narrows the volume calculation.
+A parent purchase spending 100 USDC with a 40 USDC child fill contributes
+100 to platform volume and 40 to the child's nested volume. Reinvesting
+10 USDC through the child adds zero to platform volume.
 
-`saveMarks` records reader-verified observations even when the event index lags. A partial observation cannot overwrite a complete fraction. Reads match the vault, factory, height, hash and timestamp before using a mark. Unsampled blocks remain gaps.
+## Valuation and returns
 
-Run `npm run test:indexer:db` with the disposable PostgreSQL 16 fixture. With 2,000 and 20,000 expired trades, the volume plan read eight recent entries in a single `trade_window` index scan at each size. The registry and volume queries use bounded event lookups because an unrestricted join can scan every historical settlement before applying the time filter. The test reports local execution times and checks both plans for full event or settlement scans.
+The [reader](INDEXER-RUNTIME.md#independent-chain-reader) records raw
+observations even while the event index lags. Fusion
+[processes pending samples](../../backend/src/indexing/valuation.ts)
+one block at a time using immutable bindings and observations at that
+hash. It merges the raw basket and optional exact backing fraction into
+`fusion_app.valuation_mark` by scope, vault, block hash and method.
+A partial observation cannot replace a complete fraction. Conflicting
+complete evidence fails validation.
+
+The [basket read](../../backend/src/indexing/baskets.ts) combines registry,
+holdings, fees, volume and marks in a repeatable-read snapshot. Match a
+mark to the canonical factory, vault, launch, height, hash and timestamp.
+A complete sample at the current head can be shown before the background
+writer commits it. Requests do not write valuation marks.
+
+- [Performance](../../backend/src/assets/basketPerformance.ts) uses USDC NAV
+  per share. Keep exact fractions until decimal serialization. Missing or
+  zero supply, incomplete valuation and a zero starting NAV cannot produce
+  a return.
+- For 1, 4, 12 and 24 hours and `extension.history.return7d`, use a
+  baseline at or up to five minutes before the boundary. Report actual
+  covered intervals and percentage-point changes.
+- `sinceLaunch` requires the creation block, matching seed supply, no
+  additional settlement in that vault on that block and a complete later
+  endpoint. A missing launch mark leaves later windows independent.
+- Process samples in height order. When a block clock repeats or moves
+  backwards, discard preceding samples at or after the new timestamp.
+  Expose complete NAV points in increasing time order. Never extend a
+  chart backwards or reconstruct missing prices from receipts.
+
+## Recovery and verification
+
+For the first migration only, follow the [offline valuation handoff](VALUATION-IMPORT.md)
+to reconcile observed marks against the inactive generation. A clean
+installation skips import. For later recovery, restore matching PostgreSQL
+and fork checkpoints, then verify canonical evidence before publishing.
+Pruned state cannot supply missing historical observations.
+
+Run `npm run test:indexer:db` with the [disposable PostgreSQL fixture](INDEXER-RUNTIME.md).
+The [history tests](../../tests/integration/indexer-history.test.mts)
+compare the bounded volume query to full replay and inspect registry and
+volume plans with 2,000 and 20,000 expired trades. Run
+`npm run test:indexer:replay` for pruned restart and balance reconciliation.
+The populated staging restore remains a separate operator check.

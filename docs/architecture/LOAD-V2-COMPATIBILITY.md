@@ -1,7 +1,7 @@
 # Public asset loading and compatibility
 
 Discover, All, Clanker and Fusion open in newest-first order. Stocks opens
-in name order. Trending keeps its provider blend and Selected follows draft
+in name order. Trending alternates eligible launches with stocks and Selected follows draft
 order. The v2 bootstrap and interactive reads use the same query keys.
 Explicit `interleaved-discovery` queries remain supported for existing clients.
 
@@ -53,7 +53,7 @@ every registered portfolio, plus the seven largest by direct backing. It covers 
 whole registry, not the loaded pages. A portfolio counts only what it holds directly,
 so shares it owns in another portfolio are not counted twice. Volume counts the outer
 trade only. `complete` is false when a portfolio has no complete USDC value or the
-registry scan is partial. A total with nothing counted is absent, never zero. The
+registry is partial. A verified empty registry yields zero. If no values are available for a nonempty registry, totals are absent. The
 request is a separate kind, so existing requests and responses are unchanged. An older
 catalog answers it with `INVALID_QUERY`, and the page then shows the total as
 unavailable. Upgrade the catalog before the frontend.
@@ -73,13 +73,15 @@ together because existing clients validate exact bootstrap query bindings.
 | Entry point | Current consumers and compatibility |
 | --- | --- |
 | `POST /api/v1/load` | Unified asset data modules and Clanker launch hints; supports unversioned rollback callers and v2 callers concurrently. |
-| `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker and provider-trending sort are required. Clanker-only requests preserve rank. Clanker plus Stocks alternates ranked tokens with alphabetical cStocks. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
+| `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker and provider-trending sort are required. Clanker-only requests use newest eligible launches. Mixed requests alternate them with cStocks in ticker order and leave disabled rows last. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
 | `GET /api/v1/assets` | Documented standalone catalog API and proxy/contract tests; retained. |
-| `POST /api/v1/assets/route-check` | [Local route registration](CLANKER-VAULT-EXECUTION.md#on-demand-registration) on the indexed demo. |
+| `POST /api/v1/assets/route-check` | Read-only status, including `registration_required`. |
+| `POST /api/v1/assets/route-register` | [Explicit selection](CLANKER-VAULT-EXECUTION.md#on-demand-registration) on a capable fork. |
 
 The Next-only `GET /api/assets` was removed. It requested Clanker from the
 frontend server, and the page used it only to locate V0/V1 launches. A v2
-`lookup` now returns that locator as `launchHints`.
+`lookup` returns `launchHints` only for eligible requested tokens. A lost
+eligibility revision invalidates old snapshots with `409 STALE_CURSOR`.
 
 These routes remain available while frontend migration proceeds. Protocol tests
 exercise a real Node listener through the Next proxy function with fake collection

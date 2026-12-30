@@ -36,9 +36,12 @@ unknown. The storage layout and source hashes are documented in
 
 ## Clanker token data
 
-Only the backend requests `https://www.clanker.world`. The frontend, in the browser and on its server, reads tokens through `/api/v1`. The launch picker gets its rows, order and metadata from [the asset load API](../../docs/architecture/UNIFIED-ASSET-DATA.md). A unit test rejects any use of the Clanker address in frontend runtime code other than a link the visitor can open.
-
-Clanker V2 and later register each launch onchain. V0 and V1 do not, so the backend proves them from the launch transaction. The Clanker answer only locates that receipt. The receipt on the selected chain must still show the known factory, its creation event, the token and the position ID.
+The picker reads the [asset load API](../../docs/architecture/UNIFIED-ASSET-DATA.md).
+Ponder authenticates launches in the bounded Base window. Fusion lists only
+tokens with current two-way route evidence. Exact lookups never widen that
+window. Route checks are read-only. Only explicit selection may request
+[registration](../../docs/architecture/CLANKER-VAULT-EXECUTION.md#on-demand-registration)
+on a capable fork.
 
 Fusion portfolios are discovered from the configured Fusion factory events and registry, never from Clanker.
 
@@ -50,5 +53,6 @@ switches unmount in-flight UI scopes and cannot apply their completion to anothe
 account.
 
 The Node server holds no signing key. Its routes read deployment configuration,
-proxy bounded read RPC and store local identities. Deploy it as a Node
+send bounded reads to the restricted wallet listener and forward identity
+requests to Fusion in indexed deployments. Deploy it as a Node
 application; a static HTML export cannot serve these endpoints.

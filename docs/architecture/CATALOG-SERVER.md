@@ -1,156 +1,99 @@
-# Catalog HTTP server
+# Fusion catalog HTTP server
 
-The catalog runs in a dedicated TypeScript Node.js process under `backend/src/`.
-The server owns [load and Trending](LOAD-V2-COMPATIBILITY.md), the standalone
-catalog, [local route checks](CLANKER-VAULT-EXECUTION.md#on-demand-registration)
-and health reporting. This process owns aggregation, provider transport,
-caches and cursor checkpoints.
-`packages/catalog-domain/src/` contains pure provider identity checks and Base
-Clanker deployment metadata shared with legacy venue adapters; it does not import
-frontend code. Shared response contracts remain in `packages/catalog-contracts`.
+The [Fusion API](../../backend/src/indexing/main.ts) owns product requests,
+catalog ordering, transaction review coordination and application state.
+The frontend server calls Fusion directly at `BACKEND_URL`. PostgreSQL 16
+holds indexed chain facts, reader observations and Fusion data. Ponder's
+private SQL endpoint and SSE stream support catch-up and reconciliation.
+The API has no blockchain RPC client, signer or node credentials.
 
-The browser still requests same-origin `/api/v1/assets`. Next routes forward to
-the required `CATALOG_BACKEND_URL`.
-The proxy forwards only the query and an Accept header, rejects redirects, enforces
-a 45-second deadline and two-megabyte response limit, validates catalog responses,
-and translates unavailable/malformed backend responses to 503 `CATALOG_UNAVAILABLE`.
-Legacy API routes, wallet flows, the read-only RPC proxy and metadata remain in Next.
+## Request boundary
 
-`npm run dev` supervises both processes; `npm run build` builds the backend bundle
-and Next; `npm run start` supervises both production processes. Backend-only commands
-are `dev:backend`, `build:backend`, `start:backend`, `typecheck:backend`,
-`format:check:backend` (Prettier with `backend/.prettierrc.json`), and `lint:backend`
-(ESLint with the `backend/src` rules in `eslint.config.mjs`). Dependencies
-are installed through the existing root setup, with no separate backend install.
-Set `CATALOG_PORT` and `CATALOG_HOST` explicitly as described in the [fork runtime guide](FORK-RUNTIME.md). Ports must differ from
-the frontend and fork ports. Standalone backend commands receive exported environment
-variables; the root workflow also loads the root `.env`. `main.ts` checks its settings with
-`loadBackendEnv` in `backend/src/config/env.ts` before it opens a file or contacts the fork.
-It passes the typed result to `createCatalogServer` and `startIndexedCatalog`, which hand it to
-the deployment loader, the fork readers, the stock supply read, the launch index's RPC client and
-route registration. `verifyRuntime` in `backend/src/startup.ts` then checks the pin file, the
-deployment files and the fork, and returns the verified pin. `main.ts` passes that pin to the same
-two functions. No module reads the pin file when it is imported.
+The browser calls same-origin Next routes. The [service client](../../frontend/src/fusion/catalog/service.ts)
+adds the local service credential in development or a Preview identity in
+staging. Fusion [authenticates](../../backend/src/http/auth.ts) a single
+Bearer credential before reading a body. Preview validation requires the
+configured issuer and audience, RS256, expiry, issue time, subject, owner,
+project, Preview environment and an authorized deployment ID. In staging
+Caddy exposes only the issuer's public keys on its private interface.
 
-Compose adds a separate `backend` service sharing the existing Anvil network namespace.
-It reads the demo manifest and metadata from read-only mounts. The optional
-indexed configuration adds a writable catalog volume. No backend port is published.
-Frontend startup waits for backend health, and its server-side proxy uses loopback in
-that namespace. Rebuild/recreate backend and frontend without replacing Anvil or
-rerunning bootstrap/populate to retain the current seeded state. The backend can be
-restarted independently, though its process-local cursors become stale.
+The [product router](../../backend/src/http/routes/product.ts) accepts the
+following operations. It rejects cross-site requests and conflicting origins.
+Identity uploads and registration require an exact `PUBLIC_APP_ORIGIN`.
+Invalid credentials return 401. Invalid origins return 403. Other routes or
+methods return 404. POST requires JSON and accepts up to 16 KiB except for
+identity uploads. The listener applies a 45-second deadline and disables
+downstream caching.
 
-`GET /api/v1/health` rechecks the local fork and reports catalog protocol version 1. Failed preflight returns HTTP 503.
-An error that no check has a code for is `UNEXPECTED` with its `cause` in `verifyRuntime`'s result. Health, runtime and
-identity then log that cause as `catalog.http.unexpected` and return the generic 500.
-With indexing enabled, `clankerIndex` reports local
-[coverage and gaps](CLANKER-INDEX.md#canonical-coverage) or an index error.
-Readiness alone cannot establish full coverage. Next proxies this response. Both endpoints
-disable downstream HTTP caches. Unsupported methods return 405; unknown backend
-paths return 404. Unexpected defects are logged at the Node request boundary and
-return a generic 500; expected provider/input failures retain the shared contract.
-Root supervision terminates the sibling process if either exits.
+| Method and path | Responsibility |
+| --- | --- |
+| `GET /api/v1/runtime` | Public manifest, fork pin, runtime and index generations, coverage and capabilities |
+| `GET /api/v1/health` | Readiness and protocol version, scheduling progress, job failures and route counts |
+| `GET /api/v1/assets` | [Standalone catalog](#standalone-get-apiv1assets) for Clanker and stock identities |
+| `POST /api/v1/load` | [Asset queries](UNIFIED-ASSET-DATA.md), including load v2 bootstrap, hydration, lookup and revision checks |
+| `POST /api/v1/assets/trending` | Unversioned picker query with its own cursor store |
+| `POST /api/v1/assets/route-check` | Read-only status for a saved Clanker path. The strict request includes `readOnly: true`. |
+| `POST /api/v1/assets/route-register` | Explicit selection on a capable fork. The launcher alone can submit a verifier transaction. |
+| `POST /api/v1/nested/catalog` | Indexed child candidates and draft-specific admission checks |
+| `POST /api/v1/nested/simulate` | Read-only, account-bound review of a specific basket action |
+| `POST /api/v1/identity` and `GET /api/v1/identity/<sha256>` | Publish and retrieve a validated, content-addressed identity |
+| `GET /api/v1/approval-removal/<hash>` | Staging-only proof from the launcher. Missing evidence returns 404, a mismatch 409 and an outage 503. |
+
+See [fork operations](INDEXER-RUNTIME.md#restricted-fork-operations) and
+[transaction recovery](TRANSACTION-RECOVERY.md) for signer checks and
+uncertain submissions. Neither route status nor registration authorizes a
+user's funded transaction.
 
 ## Start, shutdown and crash policy
 
-Both backend processes start through `bootstrap` in `backend/src/bootstrap.ts`. It takes the loaded settings, creates
-the logger, installs the process handlers and starts the service. Each entry point says how to build its service.
+Use the [fork launcher](FORK-RUNTIME.md) or [split dev guide](SPLIT-RUNTIME.md)
+for the integrated stack. A provision job validates the actual deployment
+and writes the binding. Each service receives its own protected environment.
+The API uses `CATALOG_HOST` and `CATALOG_PORT` (3001 in Compose), a writable
+identity directory, PostgreSQL role `fusion`, `PONDER_SQL_URL`, the expected
+scope and generation and the sanitized binding. Invalid settings, inaccessible
+identity storage or a failed public bind stop startup. An inaccessible
+private socket disables that caller's capability.
 
-| What happens | Log event | Result |
-| --- | --- | --- |
-| A setting is missing or invalid | `config.invalid` | Exit 1 before listening |
-| A startup check fails | `catalog.start.failed` | Exit 1 before listening |
-| A port can't be opened | `catalog.listen.failed` or `gateway.listen.failed` | Shutdown, then exit 1 |
-| A catalog request fails unexpectedly | `catalog.http.unexpected` | That request answers 500 and the server keeps running |
-| A gateway request fails unexpectedly | `gateway.upstream` | That request answers 502 and the gateway keeps running |
-| An unhandled rejection or uncaught exception | `process.fatal`, with its `source` and `error` | Shutdown, then exit 1 |
-| SIGTERM or SIGINT | None | Shutdown, then exit 0 |
-| The launch index fails to stop | `catalog.shutdown.failed` | Exit 1 |
+The [application](../../backend/src/indexing/application.ts) binds the
+listener before starting workers. A listening socket alone does not establish
+readiness. [Health checks](../../backend/src/indexing/health.ts) require
+a fresh reader head bound to the expected pin, deployment, manifest,
+instance and profile. The published local stream and the fully reconciled
+consumer cursor must match its height and hash. Base coverage can lag
+independently. Inspect `coverage.base` and `routes` separately even after
+a successful health response.
 
-`catalog.start.failed` has the `code` of the check that failed. If a start fails in another way, such as an RPC
-connection lost halfway or a configured path that is a directory, the line has only the error's `name`.
-The launch index and route registration check their own setup after `verifyRuntime`, and add these codes:
-
-| Code | What is wrong |
+| 503 code | Operator check |
 | --- | --- |
-| `INDEX_OPEN_FAILED` | The launch index's database can't be opened. `catalog.index.open.failed`, on the line before, has the `error` |
-| `ROUTE_RPC_NOT_LOCAL` | Route registration is on, but `RPC_URL` isn't `http://127.0.0.1` with a port |
-| `ROUTE_DEPLOYMENT_UNSUPPORTED` | The deployment isn't a Clanker vault with route policy version 1 |
-| `ROUTE_FORK_MISMATCH` | The RPC isn't an Anvil fork of Base at the verified pin |
-| `ROUTE_DEPLOYMENT_BLOCK_MISSING` | The fork doesn't have the deployment's block |
-| `ROUTE_DEPLOYMENT_UNVERIFIED` | The contracts on the fork couldn't be checked, or don't match the deployment file |
+| `FORK_UNAVAILABLE` | Check the reader lease, instance, deployment, factory binding and canonical hash. |
+| `INDEXING` | Compare execution, local and scheduled progress. Wait for the verified boundary before retrying. |
+| `INDEX_UNAVAILABLE` | Inspect database access, published generation, query failures and worker health. |
 
-If a request fails after its response headers were sent, the server closes that connection instead of answering 500
-or 502, so the client sees a broken response rather than a complete one.
-
-An unhandled rejection or uncaught exception is a defect, and the process can't trust its state after one. On stage,
-Compose starts it again (`restart: unless-stopped` in `deploy/compose.stage.yaml`). The other launchers don't.
-
-A shutdown runs once, whatever asks for it first. It stops accepting connections, waits for the open requests, then
-stops the launch index and closes its database. `CATALOG_SHUTDOWN_TIMEOUT_MS` limits all of this for the catalog.
-The gateway's limit is fixed at 50 seconds (`GATEWAY_SHUTDOWN_TIMEOUT_MS` in `config/constants.ts`). At the limit
-the process exits without waiting further. A second signal of the same kind ends it at once.
+SIGTERM and SIGINT close listeners, cancel active work, stop workers and
+close the pool within `CATALOG_SHUTDOWN_TIMEOUT_MS`. An unexpected HTTP
+defect returns a generic 500. A fatal process defect or failed shutdown exits
+with status 1. Restart loses in-memory browser cursors. Durable consumer
+progress resumes from PostgreSQL.
 
 ## Logging
 
-Both backend processes log through `createLogger` in `backend/src/config/logger.ts`. `bootstrap.ts`
-creates it and passes it down; no other backend module writes to `console`. Each event is one JSON line with `time`,
-`level`, `event` and the event's own fields, such as `code`. An `error` field holds the error's `name`,
-`message` and `stack`. For an ethers error it holds the short message, because the full one repeats the request with
-the RPC URL. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` is `debug`, `info`
-(the default), `warn` or `error`. Never put a secret or a setting's value in a field.
-
-Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion history RPC unavailable`,
-`Fusion valuation failed` and the `catalog.*` names, for example `catalog.start.failed` and
-`catalog.index.retry`. The gateway uses `config.invalid` and `gateway.*` names such as
-`gateway.upstream`. Shared service authentication logs rejected OIDC tokens as `fusion.oidc.reject`.
-Both log a defect as `process.fatal`.
-`catalog.provider.http` appears only at `debug`.
-
-A failed read inside the asset collection doesn't fail the request. The answer leaves out what couldn't be read, and
-the cause is logged:
-
-| Log event | What failed | Result |
-| --- | --- | --- |
-| `catalog.origin.failed` | The check that the RPC still serves the same fork | Every source is unavailable until a check passes |
-| `catalog.validation.failed` | The check that cached rows belong to canonical blocks | The rows count as not verified |
-| `catalog.approved.failed` | The read of approved Clanker assets | Those assets are left out |
-| `catalog.stocks.failed` | The read of which stocks the deployed executor accepts | No stock is ruled out. The check before launch still decides |
-| `catalog.fusion.failed` | The read of a factory's registry or indexes | The Fusion source is stale or unavailable. If only an earlier factory failed, its indexes are left out |
-| `catalog.fusion.partial` | One or more index reads or prices in a valuation, with a `count` and the first `vault` and error | An index that can't be read is left out. One without a quantity or price has a partial value |
-| `catalog.history.failed` | The read of an index's trades and past values, from the RPC or the history database | The indexes have no history, volume or returns in this answer |
-| `catalog.image.failed` (`debug`) | The read of an index's image | The index has no image |
-| `identity.io` | The read of a local identity file for an index's image, with the file system's `code`. A missing file isn't logged | The index has no image |
-| `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
-| `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
-| `catalog.source.failed` | A source, through a defect | That source is unavailable |
-| `catalog.collection.failed` | The whole read for a version 2 load request, through a defect | Every requested source is unavailable |
-| `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
-
-Pricing a Clanker V0 or V1 constituent asks Clanker's public index for its launch transaction. If that request fails,
-the constituent has no price, and its error in `catalog.fusion.partial` reads `Launch locator failed:` with a code:
-`REQUEST_FAILED`, `HTTP_ERROR`, `BODY_TOO_LARGE` or `INVALID_RESPONSE`.
-
-The nested basket catalog logs its own reads:
-
-| Log event | What failed | Result |
-| --- | --- | --- |
-| `catalog.admission.partial` | One or more eligibility checks for the picker, with a `count` and the first `vault` and error | Those baskets are `unknown` and the page is partial |
-| `catalog.nested.failed` | The page, with its `kind` | The request answers 503 `UNAVAILABLE` |
-
-The launch index's background jobs log `catalog.index.retry` with a `code` and the job as `source`: `history`,
-`approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job, and `STORAGE` is a failure
-of the index's database. Both lines also have the `error`, and so does `RPC_FAILURE` when the launch provider's request
-threw. The job runs again later. The same code from the same job is logged at most once a minute.
-
-`catalog.route.read.failed` has the `error` of a failed route read and its name as `read`. After `registered`,
-already registered routes aren't checked first. After `onChain`, the saved route checks aren't used in this run.
-After `probe`, the launch's route couldn't be checked: a request answers `retry`, and the background job tries again.
+The [logger](../../backend/src/config/logger.ts) writes structured events.
+Use `LOG_LEVEL` of `debug`, `info` (default), `warn` or `error`. Look for
+`fusion.settings`, `fusion.start`, `fusion.listening`, `fusion.status.disabled`,
+`fusion.index.worker`, `fusion.index.pool`, `fusion.oidc.reject`,
+`fusion.http.unexpected`, `fusion.shutdown` and `fusion.unexpected`.
+Staging consumes `fusion.preview.reloaded` after an atomic ID file update
+and SIGHUP. `fusion.preview.rejected` leaves the previous validated list
+active. Keep tokens, SQL parameters, credentials and operator records
+out of logs.
 
 ## Read-only POST /api/rpc
 
-Next sends allowlisted JSON-RPC 2.0 reads and simulations to the configured
-execution RPC. The wallet submits transactions directly. The proxy rejects
+The [Next.js adapter](../../frontend/src/fusion/live/server/rpcProxy.ts)
+sends allowlisted JSON-RPC 2.0 reads and simulations directly to the restricted
+wallet origin in indexed deployments. It omits service credentials and browser
+cookies. The wallet submits transactions directly. The proxy rejects
 writes, Anvil administration and transaction-pool methods, including in mixed
 batches. It checks the Origin header when present and accepts up to 256 KiB of
 JSON with 1–80 calls, distinct IDs and array parameters. `eth_getLogs` requires
@@ -166,10 +109,13 @@ also aborts the fetch. This setting is independent of the catalog deadline,
 | HTTP status | Code | Cause |
 | --- | --- | --- |
 | 400 | `INVALID_REQUEST` | Invalid origin, body, method or batch |
-| 429 | `RPC_CAPACITY` | 12 requests already in flight, per-process read budget exceeded (configured via `RPC_READS_PER_MINUTE`), or upstream 429 |
+| 429 | `RPC_CAPACITY` | The frontend in-flight limit (`RPC_MAX_IN_FLIGHT`) or the shared wallet budget was reached, or upstream returned 429 |
 | 502 | `RPC_UNAVAILABLE` | Configuration failure, connection loss, redirect, other upstream HTTP failure or invalid reply |
 | 504 | `RPC_TIMEOUT` | Proxy deadline, transport timeout or upstream HTTP 408/504 |
 
+The [wallet listener](../../scripts/demo/wallet-listener.cts) allows 12 concurrent
+requests and 600 operations in a rolling minute. Each batch member counts.
+Both frontend reads and direct wallet submissions use this budget.
 Responses use `Cache-Control: no-store`. Every request ID must have exactly one
 reply, in any order, with either a result or a JSON-RPC error. Valid replies
 preserve simulation revert data and null receipts. A timeout or null receipt
@@ -178,55 +124,46 @@ leaves the transaction outcome unresolved. Follow
 
 ## Standalone GET /api/v1/assets
 
+The [query parser](../../packages/catalog-domain/src/query.ts) normalizes
+sources and rejects unknown or repeated parameters, duplicate sources and
+unsupported sort combinations with 400 `INVALID_QUERY`.
+
 | Parameter | Default | Contract |
 | --- | --- | --- |
-| `q` | empty | Trimmed search, up to 200 characters; case-insensitive substring of name, symbol, address, or stock category |
-| `sources` | `clanker,stocks` | Comma-separated unique nonempty subset in normalized Clanker, Stocks order |
-| `sort` | `interleaved-discovery` | `provider-ranking`, `newest`, or `interleaved-discovery` |
+| `q` | empty | Trimmed, up to 200 characters. Match a full address exactly or search literal substrings of address, name, symbol or the stock category. |
+| `sources` | `clanker,stocks` | Comma-separated nonempty subset |
+| `sort` | `interleaved-discovery` | Also `newest` or single-source `provider-ranking` |
 | `limit` | 20 | Integer 1–100 |
 | `cursor` | absent | Opaque continuation, up to 4096 characters |
 
-Unknown/repeated parameters, duplicate sources and unsupported sort values return
-400 `INVALID_QUERY`. Provider ranking uses a single source, either Clanker trending
-rank or the bundled cStock directory order. Blended discovery rotates the source
-order across small pages and interleaves each source's fetched rows. Newest orders
-available candidates by reported launch time, placing unknown times last. Neither
-newest nor discovery promises a market-wide ranking: coverage is limited to the
-requested public feeds and fetched windows. Stocks have no launch timestamp in the
-current adapter. A sorted feed is not a portfolio registry.
+The [catalog adapter](../../backend/src/indexing/catalog.ts) projects the
+same eligible inventory as the picker. Clanker ranking follows the newest
+eligible launches. Stock ranking uses ticker order. Unsupported stocks stay
+visible at the end. Missing creator, price, volume, change and supply-value
+observations remain absent. Stock supply can be present when the reader
+verified it at the current block. No request expands launch coverage.
 
-The adapter fetches batches of at most 20 launch rows. The bundled list has a 5,000-contract limit.
-The server checks matching itself and scans up to four provider pages when a batch
-has no matching, unseen rows. A non-exhausted bounded scan reports a source failure,
-not a successful no-match result. A response may contain fewer rows than `limit`;
-follow `nextCursor` until absent. Source `complete` means this source read succeeded,
-not that the entire upstream universe was downloaded. `nextCursor` describes more
-work. Provider `partial`/`incomplete` flags and malformed pages are failed coverage,
-never a fabricated complete result.
-
-Rows merge by source chain and lowercase address, never symbol. For duplicates,
-the issuer directory takes precedence for stock metadata.
-Other sources can fill missing metrics and add provenance.
-Each metric retains its own source and timestamps. Already-emitted identities are
-suppressed on later pages. Late provider duplicates do not rewrite earlier pages.
+Follow `nextCursor` until absent. Each process keeps up to 32 cursor records
+for five minutes. A record binds the normalized query, page size, next
+offset and original data revision. Continuation re-reads the inventory.
+Changed bindings or revision, expiry, restart and eviction require a new
+search after 409 `STALE_CURSOR`. A healthy empty search succeeds. A usable
+source can return partial coverage when another fails. Losing all requested
+sources returns 503 `CATALOG_UNAVAILABLE` on a new search.
 
 ## Coinbase cStocks
 
-Three files and one contract answer three different questions about a stock:
+The bundled [Base listing](../../backend/src/catalog/cstockListing.json)
+and [issuer snapshot](../../backend/src/catalog/cstocks.json) identify 136
+stocks by contract. The [pool list](../../backend/src/catalog/cstockPools.json)
+contains 41 reviewed markets. The [stock projection](../../backend/src/indexing/stocks.ts)
+requires a reviewed entry and an executor `assetKind` observation of Stock
+at this head to allow selection. That row still needs transaction review.
+Missing evidence disables selection and degrades source health. A confirmed
+unsupported stock stays visible as `route-unavailable`. Execution support can
+vary with the deployment and pin. Stock selection never registers a route.
 
-| Question | Decided by | Count on 24 December 2026 |
-| --- | --- | --- |
-| Is it listed? | `cstockListing.json`, from [Base's page](https://www.base.org/markets/stocks), joined to the issuer's `cstocks.json` by contract | 136 |
-| Does it have a reviewed market? | `cstockPools.json` | 41 |
-| Can it be bought here? | `assetKind` on the deployed executor | 38 on a new deployment at the pinned fork |
-
-The IQQc, IVVc and SOXXc pools are newer than the pinned block, so deployment leaves them out.
-An executor's stocks are fixed when it is deployed: an older deployment keeps its 14.
-The backend reads the executor every 30 seconds. A stock it doesn't accept is listed last with
-`route-unavailable`, and the picker doesn't let anyone select it. If the executor can't be read,
-rows stay `unverified` and the check before launch decides.
-
-Stocks, Trending, All and selection lookups share this source. These are the original 14 markets;
+These are the original 14 markets;
 the other 27 are in `cstockPools.json`.
 
 | Symbol | Stock contract | Aero CL10 pool |
@@ -255,38 +192,6 @@ reported the expected factory, token0 USDC and token1 stock, and each had positi
 in-range liquidity. Repeat those checks before changing a binding. Trading or
 redemption still requires independent deployment and transaction checks.
 
-### Market data
-
-The backend embeds the selected issuer identities from `backend/src/catalog/cstocks.json`.
-The Coinbase directory is read only during manual refresh. [DEX Screener pairs requests](https://docs.dexscreener.com/api/reference), at most 30 pools each,
-use the comma-separated pool addresses at `/latest/dex/pairs/base/{pairIds}`.
-Only matching chain, venue, unique pool address, stock contract and USDC quote
-are admitted. Name and ticker come from the issuer. Neither pool order nor
-symbol controls identity.
-
-| Picker column | Observation |
-| --- | --- |
-| Asset | Local issuer name, ticker, Base address and content-addressed icon |
-| Unit value | Pool-specific `priceUsd` |
-| 24h | `priceChange.h24` in percentage points |
-| Volume 24h | The pool’s `volume.h24` in USD, counted once |
-| Supply value | Raw Base token `totalSupply()` divided by 10^8, multiplied by the pool price in USD |
-
-The provider reports h24 windows without a completeness guarantee. The table
-shows “coverage unknown” for those windows. Missing fields stay unavailable,
-and a returned zero remains valid. The USD mark describes one token. The
-issuer’s UI multiplier only affects the display of share equivalents. The supply
-value describes the cStock issuance on Base and differs from the public company's
-market capitalization, pool liquidity and provider circulating supply estimates.
-
-The supply reader uses `RPC_URL`. It selects the local head, then queries Multicall3 at its canonical hash for chain 31337 and raw token supplies. Historical timestamps are preserved independently of the wall clock and live price observations. A failed supply read leaves the other three metrics available.
-
-The stock reader coalesces requests and caches successful windows for 30 seconds.
-The unified load collection can reuse qualified stale fields for up to five
-minutes during an outage. A partial window prompts a five-second retry. A cold
-outage still leaves searchable identity rows. The Stocks tab keeps alphabetical
-order.
-
 ### Maintenance and tests
 
 Run `npm run refresh:cstocks` to update identity metadata manually.
@@ -302,96 +207,6 @@ CL10 USDC pools with in-range liquidity and at least 50,000 USDC. After reviewin
 `A3StockPools.sol` with the contracts package's export script, update the accepted preview hash in
 `vaultWiring.ts`, and redeploy.
 
-Run `npm run test:catalog` and `npm run build`. Against a configured running app,
-`npm run test:cstocks` checks the real provider logic, picker, exact market
-bindings and selection flow with deterministic upstream responses.
-
-## Continuations and bounds
-
-Random server-held cursor IDs bind normalized search, sources, sort and page size.
-Immutable checkpoints retain every unconsumed row, source continuation, visited
-continuation and emitted identity; no merged overflow is dropped. Reusing a cursor
-replays its page during its response-cache TTL and otherwise reads from the same
-checkpoint. Changed bindings, expired/evicted/restarted checkpoints and traversal
-limits return 409 `STALE_CURSOR`; clients should start a fresh search.
-
-An outgoing cursor requires buffered rows or a viable provider continuation. A
-failed source alone cannot sustain pagination; exhausted healthy sources plus an
-unavailable source terminate with partial coverage, even when the page is empty.
-Refresh starts a new read and can recover that source. The bounded matching scan
-may continue when it advances through valid upstream cursors without matches.
-
-Before reusing a response, the server validates its outgoing checkpoint's existence,
-binding and lifetime. If that checkpoint has been evicted or expired, the page is
-regenerated. If regeneration fails for every source, the five-minute stale fallback
-preserves rows, observation timestamps and original coverage but removes the dead
-cursor. Its cached freshness and current failures still require refresh for recovery.
-
-The process retains at most 64 checkpoints for five minutes, 128 response pages,
-128 provider bodies and 24 in-flight provider URLs. At most eight distinct catalog
-queries run simultaneously; excess queries return 429 with a one-second retry
-time. Identical queries and provider URLs coalesce. Sessions permit at most 10,000
-emitted identities or 500 provider continuations per source; reaching that bound
-keeps an opaque continuation whose next read returns `STALE_CURSOR`, rather than
-silently presenting a truncated feed as exhausted. Checkpoints are process-local:
-multiple replicas require sticky routing or a future shared checkpoint store.
-
-Snapshot IDs hash the normalized request including cursor. Revisions increase
-within the process. There is no WebSocket upgrade server in this slice: a future
-subscription service must own durable revisions, upgrades and reconnect history;
-the standalone HTTP listener reserves a viable future upgrade boundary, but no WebSocket
-endpoint or reconnect implementation exists yet.
-
-## Freshness and failures
-
-A successful page is reused for ten seconds. After refresh failure from every
-requested source, its exact query/page cache remains usable for five minutes from
-its original storage time. The cached response preserves the original rows,
-observation contexts and source coverage, reports all current failures separately,
-and never extends the cache's lifetime on failure. Mixed success/failure returns
-200 partial even when successful sources found no matches; all failed without a
-usable page returns 503 `CATALOG_UNAVAILABLE`. Healthy empty reads return 200 complete.
-
-Provider requests use fixed public origins, omitted credentials, rejected redirects,
-ten-second timeouts and a two-megabyte body cap. HTTP caching honors `no-store`,
-`no-cache`, `private`, `max-age` and `Age`, capped at sixty seconds with a ten-second
-default. This provider-body policy is separate from the ten-second application
-snapshot policy. Retry-After seconds/dates become absolute retry timestamps and
-pause that source until the advertised time. There are no automatic retries of
-failed network requests; the maximum four-page matching scan is pagination, not
-retry. Transport logs (`catalog.provider.http`, at `debug`) record source, outcome, cache/coalescing state, latency and
-age without request search terms or payloads.
-
-Clanker identity validation reuses the existing Base deployment/type checks.
-Structurally valid unsupported factory/type rows are skipped while retaining admitted
-rows and the upstream continuation; malformed identities or market data fail the page.
-Clanker's reported `marketCap` maps to `supplyValueUsd` with its own measurement
-time. Observations older than two minutes are marked stale. The Stocks adapter
-validates the issuer snapshot and enriches identities from the 41 reviewed pools.
-Market values preserve zero and report missing fields as unavailable. Cached
-provider bodies retain their original fetch time. Reported 24-hour statistics
-carry unknown historical completeness, or partial
-coverage beginning at a known recent launch; they never claim a verified full
-historical interval. No catalog observation grants transaction capability.
-
-Identity and market values currently share one provider payload cache because the
-public endpoints return them together. A separate long-lived static identity cache
-would not avoid these fetches; detail/on-chain enrichment can introduce that cache
-when it has an independent read path. The tests exercise fixed provider payloads
-and handler/shared decoder round trips, with no live-provider dependency.
-
-The compatibility frontend catalog hook polls every 30 seconds while the document is visible;
-its optional third argument configures the interval (minimum one second). Hiding
-the tab clears the timer, and returning starts a fresh interval. Polling skips
-an active initial read, pagination, or refresh. It replays a new cursor chain to
-the previously loaded page count, sequentially, then swaps all pages atomically.
-Rows and coverage remain visible during the replay. A failure retains the entire
-previous chain and exposes a refresh failure; a genuinely exhausted new chain may
-contain fewer rows. Explicit refresh starts over at page one. Scope changes and
-unmount abort pending reads and invalidate late responses and continuation work.
-
-The unified H0/L2 asset data modules use the newer
-[load-v2 protocol](LOAD-V2-COMPATIBILITY.md) and
-[independent source refresh policy](SOURCE-REFRESH.md). Their persistent catalogs,
-revision checks and buffered pages replace this compatibility hook's page replay
-for those screens. The compatibility API and hook remain available to existing callers.
+Run `npm run test:catalog` and `npm run build:backend` for the contract and
+bundle. Run `npm run test:indexer:launches` with the [isolated fixture](INDEXER-RUNTIME.md)
+for the full inventory, query and eligibility regressions.

@@ -54,7 +54,7 @@ The app lists all 136 stocks on [Base's list](https://www.base.org/markets/stock
 
 ## An index inside an index
 
-The browser demo combines **AAPLc**, **AX1** and shares of a Fusion vault
+A historical browser run combined **AAPLc**, **AX1** and shares of a Fusion vault
 holding **NVDAc**. The parent vault owns the child shares. The child vault
 holds the NVDAc.
 
@@ -73,7 +73,7 @@ flowchart TD
     class community social
 ```
 
-In a recorded browser run, the creator launched the mixed index. A second
+The creator launched the mixed index in that run. A second
 wallet bought shares and then sold half its position. Amounts below come
 from the local fork receipts, with shares rounded to six decimal places.
 
@@ -163,7 +163,10 @@ vault enforces the user's spending cap or minimum proceeds on-chain.
 
 ```mermaid
 flowchart TD
-    app["Next.js · Markets and Launch"] <-->|Asset data| catalog["Catalog service · Index and prices"]
+    app["Next.js · Markets and Launch"] <-->|Asset data| catalog["Fusion API"]
+    catalog <-->|Indexed data| database["PostgreSQL 16"]
+    ponder["Ponder"] -->|Chain events| database
+    reader["Private reader"] -->|Observations and previews| database
     app -->|Review| wallet["User wallet"]
     wallet -->|Create| factory["Factory"]
     factory -->|Deploy and seed| vault["Fusion vault · ERC-20 shares"]
@@ -177,8 +180,8 @@ flowchart TD
     class vault,nested core
 ```
 
-- **Discovery.** The backend combines the Clanker index, approved cStock pools
-  and registered Fusion vaults. The browser checks route eligibility separately
+- **Discovery.** The [indexed backend](docs/architecture/INDEXER-RUNTIME.md) combines eligible Clanker launches,
+  listed cStocks and registered Fusion vaults. The browser checks route eligibility separately
   from displayed prices.
 - **Execution.** The vault buys exact asset quantities and refunds unused USDC.
   It settles child vault shares directly in USDC. If a required trade fails or
@@ -199,9 +202,9 @@ before following these steps.
 
 1. **Open Markets.** Select an index and inspect its assets and any child
    vaults to see what backs one share.
-2. **Build a basket.** In **Launch**, combine AAPLc, the Clanker token AX1 and
-   the seeded Fusion index that holds NVDAc. The parent will hold shares of the
-   NVDAc index alongside its direct assets.
+2. **Build a basket.** In **Launch**, combine AAPLc and the seeded Chipmakers
+   index (D0001). The parent holds child shares alongside its direct assets.
+   The historical AX1 example above requires a separately eligible launch.
 3. **Set the tax.** Choose buy and sell rates independently. To follow the
    example above, set both to 2% and assign 70% to the basket and 30% to the creator.
 4. **Review the launch.** Check the assets, fee weights, wallet, network and
@@ -213,23 +216,19 @@ before following these steps.
 
 ### Local environment
 
-Use Node.js 22, npm, Docker with a Linux amd64 engine and Compose, curl and tar.
-The fork needs access to historical Base state. Run the commands below from
-the repository root.
+Use Node.js 22.12+ or 24, npm, Linux amd64 Docker with current Compose,
+curl and tar. Run `npm run setup` from the repository root. Configure the
+[fork settings](docs/architecture/FORK-RUNTIME.md) from [.env.example](.env.example)
+without overwriting existing credentials. Supply an archive URL for Anvil
+and a separate read-only archive URL for Ponder, or set
+`CLANKER_INDEX_ENABLED=0` to omit the Base launch source.
 
-```sh
-npm run setup
-npm run demo:preset -- resume
-npm run demo:preset -- curated-plan
-```
-
-Configure the [explicit fork settings](docs/architecture/FORK-RUNTIME.md) before launching. Use `resume` for an existing saved demo. On a new installation use
-`FORK_MODE=fresh npm run demo:preset` instead. Fresh startup archives
-the previous chain and seeds 96 original portfolios followed by 36
-Fusion Curated slots through direct vault contract calls. For the three end-to-end
-cases, use `npm run demo:smoke` in a separate project with the
-[smoke configuration](docs/architecture/FORK-RUNTIME.md#performance-checks). Set `DEMO_CURATED=0` to omit the curated phase
-on a fresh start.
+Use `FORK_MODE=fresh npm run demo:preset` on a new project. The default
+showcase seeds 96 original portfolios and 17 curated portfolios using
+stocks and child vaults. No Clanker launches are required. Use
+`npm run demo:preset -- resume` for saved indexed projects. Keep the generated
+`.demo-local/<project>.env` private with the matching volumes. Follow the
+[fork guide](docs/architecture/FORK-RUNTIME.md) for older deployments.
 
 Fast population checks the selected routes before the first portfolio mint.
 It groups independent transactions into local Anvil blocks. Keep other writers
@@ -247,7 +246,7 @@ without minting again. The original snapshot remains available. Restore requires
 a [matching preset fingerprint](docs/architecture/FORK-RUNTIME.md#reusable-snapshots).
 Older snapshots without a fingerprint require their original launcher.
 
-On a resumed preset, inspect the read-only plan above. To add the
+On a resumed preset, inspect `npm run demo:preset -- curated-plan`. To add the
 collection to that deployment and verify it, run
 
 ```sh
@@ -255,14 +254,14 @@ npm run demo:preset -- curated-add
 npm run demo:preset -- curated-verify
 ```
 
-Search Markets for `FC @`, `@memelab` or `FCZOO`. If a launch is
+Search Markets for `AI Overlords`. If a launch is
 blocked, keep the saved journal and follow the
 [collection recovery guide](docs/architecture/CLANKER-VAULT-DEMO.md#fusion-curated).
 
 | Service | Local address |
 | --- | --- |
 | Indexed browser | [127.0.0.1:3000](http://127.0.0.1:3000) |
-| Wallet RPC | `http://127.0.0.1:8545` on chain 31337 |
+| Wallet RPC | `http://127.0.0.1:8546` on chain 31337 |
 
 > [!WARNING]
 > Use test funds only. The local accounts have publicly known keys. Check the
@@ -272,13 +271,13 @@ blocked, keep the saved journal and follow the
 
 ## Development and checks
 
-For a local deployment use the [fork runtime guide](docs/architecture/FORK-RUNTIME.md). Set `RPC_URL` and all required settings explicitly. Run `npm run dev` to start both servers. Run `npm run test:fork-startup` to check the startup contract.
+For a local deployment use the [fork runtime guide](docs/architecture/FORK-RUNTIME.md). Run `npm run demo:local` for the foreground stack. Run `npm run test:fork-startup` to check the startup contract.
 
 | Command | Coverage |
 | --- | --- |
 | `npm run repo:check` | Repository layout, entry points, documentation links and ignore rules |
 | `npm run typecheck:tools` | TypeScript tooling |
-| `npm run test:unit` | Catalog, frontend, demo and tooling suites |
+| `npm run test:unit` | Catalog, indexer, baseline, frontend, demo and tooling suites |
 | `npm --prefix contracts run validate` | Solidity compilation, exports, tests and contract size limits |
 | `npm run validate` | Broader validation including local chain integration and build |
 
