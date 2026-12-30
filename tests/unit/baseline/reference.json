@@ -1,0 +1,1088 @@
+{
+  "version": 1,
+  "source": "offline-fixture",
+  "evidence": {
+    "stocks": {
+      "pages": [
+        50,
+        50,
+        36
+      ],
+      "total": 136,
+      "rows": [
+        {
+          "address": "0xb20000000000000000000034533ed3961f222cd4",
+          "symbol": "ADBEc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000000d8ce462e99ee7a47b",
+          "symbol": "AMDc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000002d0ba3164cc74f58b7",
+          "symbol": "GOOGLc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000d9192b6b456483c2e8",
+          "symbol": "AMZNc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000016e38fd364d271ba28",
+          "symbol": "ANTc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000c2e324d24d7eecd1fb",
+          "symbol": "AAPLc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000cf36d05963a3e2205c",
+          "symbol": "AAOIc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000024170488e788cbbcb4",
+          "symbol": "BRK.Bc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000016f9dfe862feba122b",
+          "symbol": "BEc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000fc737aea6196ab5a4c",
+          "symbol": "AVGOc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000019f6e7c675b73c2e4d",
+          "symbol": "CRCLc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000f111184a74720787e6",
+          "symbol": "CRWVc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000f1a0f91e34892e4718",
+          "symbol": "LLYc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000007790ed6e48e06ed935",
+          "symbol": "GMEc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000043a599976181bcf336",
+          "symbol": "HIMSc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000004aff16039ba04bdfbc",
+          "symbol": "INTCc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000edd89a22daa6fc7810",
+          "symbol": "IVVc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000054e32549296d805cb2",
+          "symbol": "IQQc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000efd976d1442314ec82",
+          "symbol": "SOXXc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000eda6c2c6f11e0f838f",
+          "symbol": "LITEc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000ec3c4c7395cc609813",
+          "symbol": "MRVLc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000d2f4cf2f7debb244bb",
+          "symbol": "MCDc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000008bc8786b856e61707c",
+          "symbol": "METAc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000fd2f87532b90095211",
+          "symbol": "MUc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000ab99cfa739e253872b",
+          "symbol": "MSFTc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000e215e9b76ecba02468",
+          "symbol": "MRNAc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000058b8c947e44011dfe6",
+          "symbol": "NFLXc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000078ee7ce2fe4908108c",
+          "symbol": "NVDAc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000347afba223d7b6b63c",
+          "symbol": "ORCLc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000007d16372840df4dabbe",
+          "symbol": "PLTRc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000006f944897540579d3f2",
+          "symbol": "HOODc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000397293cb8cda9a10c5",
+          "symbol": "SNDKc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb20000000000000000000082cd2c7801305808df",
+          "symbol": "NOWc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000004acdc9a922fcfbcc7f",
+          "symbol": "SNOWc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000007b9fcbd005511acbd5",
+          "symbol": "SPCXc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000004884b426556b92883d",
+          "symbol": "MSTRc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000f720c26062bc3067da",
+          "symbol": "TTWOc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000001e800a7f5189430cd0",
+          "symbol": "TSLAc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000ffef181db6dc5ed6a3",
+          "symbol": "KOc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb200000000000000000000cae20cb1446462e24c",
+          "symbol": "UBERc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000008fde21a1f5c69fec0b",
+          "symbol": "WDCc",
+          "purchase": "unverified"
+        },
+        {
+          "address": "0xb2000000000000000000008a494d531d88cf55d6",
+          "symbol": "ACHRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000072b5c2b2d18ee8a2a5",
+          "symbol": "AIc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000476c5a355abe1a2794",
+          "symbol": "ALABc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000009c1a6794874ddab197",
+          "symbol": "AMATc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000049d38a179c97e33381",
+          "symbol": "AMGNc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000002c8b0e3d7ff26f81a0",
+          "symbol": "AMKRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000019641b253b3e2c8a24",
+          "symbol": "ANFc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000007cbdf8fa3861e51721",
+          "symbol": "APLDc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000cf62d7125cc77d2f96",
+          "symbol": "AURc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000004cc3e96ceb78541d33",
+          "symbol": "AXONc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000003e5e2892158e25dd7b",
+          "symbol": "BOOTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000001b6e407239eb31edcf",
+          "symbol": "CAVAc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000da9874b62b55e791b5",
+          "symbol": "CEGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000004161b4168d03841511",
+          "symbol": "CELHc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000008258e8647cea5f4a19",
+          "symbol": "CIENc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000bf75a42183508f2614",
+          "symbol": "CLFc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000055e63c4c1cdc6b7a36",
+          "symbol": "CLOVc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000a8c925f62e6d194715",
+          "symbol": "COHRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000a1d16a625a68f38811",
+          "symbol": "COMPc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000ec622942b76a2d3b21",
+          "symbol": "COPc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000001aaa9010cd65f82c5e",
+          "symbol": "CORZc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000002c99976e240ed773e6",
+          "symbol": "DDOGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000050fe6d1ef35b02e8fd",
+          "symbol": "DELLc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000005c41b0018612629072",
+          "symbol": "DNUTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000808e9cca9ed8e4da61",
+          "symbol": "EATc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000fcd9c2a4ee4a2b5481",
+          "symbol": "EMRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000007a90b2d9ed101035a8",
+          "symbol": "ENPHc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000ce4f8fc7ba5ca0359b",
+          "symbol": "Fc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000003fa80315bfd87efed8",
+          "symbol": "FIGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000005a41bef59807119850",
+          "symbol": "FIGRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000ee6fd7de967ea1a0dc",
+          "symbol": "FIZZc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000695b10dd3e1b0ea070",
+          "symbol": "FLNCc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000004fc7a0c25178a0d633",
+          "symbol": "FLYc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000000199ae48796c61909e",
+          "symbol": "FUNc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000008c06c1b3e7590ac982",
+          "symbol": "GLWc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000006de7888c3fffd803ac",
+          "symbol": "GLXYc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000001faa7fa5ef4184ede5",
+          "symbol": "HOGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000d8aeccf70906ab125d",
+          "symbol": "HPEc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000fbc17101e786511a5e",
+          "symbol": "HYMCc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000077d13d6c79b6c11c5a",
+          "symbol": "IBRXc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000b387255897c96fa9b1",
+          "symbol": "INFQc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000042cbbae483635c3774",
+          "symbol": "ITc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000dba9e310296c1066c0",
+          "symbol": "KLACc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000a63e35e673e3776b88",
+          "symbol": "KODKc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000a70e43dff7acc203b0",
+          "symbol": "KRMNc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000674e1325dbdf06b309",
+          "symbol": "LUNRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000086fffb23cbfbb1f1d8",
+          "symbol": "MDBc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000054a4a3659b55272125",
+          "symbol": "NTLAc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000002a0ec8f8861ce98983",
+          "symbol": "NVTSc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000009188edfd2fcc8cc81e",
+          "symbol": "OKLOc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000002570652530a5e0f771",
+          "symbol": "OKTAc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000314b9f5f580168766a",
+          "symbol": "OUSTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000006d02167c4864e72bd2",
+          "symbol": "PATHc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000cb6b2f4e33f0471556",
+          "symbol": "PLc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000011b20aebe0bd567f1c",
+          "symbol": "PLNTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000c6dbae193c95c4e056",
+          "symbol": "PLUGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000e1b0b17fd671771813",
+          "symbol": "PUMPc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000065ca0f772a5502e976",
+          "symbol": "PURRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000068987dacde1db79cd4",
+          "symbol": "PZZAc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000000d46361d597f543d06",
+          "symbol": "QBTSc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000003963c3beaa3eba9bfc",
+          "symbol": "QNTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000bd938fa95e3e20c5a1",
+          "symbol": "QSc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000000cd31253817b36f88a",
+          "symbol": "QXOc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000cd7dfaef0423f1f103",
+          "symbol": "RDWc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000006377b3c06a3e3e9ae5",
+          "symbol": "REGNc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000c22fff2785bb27b39a",
+          "symbol": "RGTIc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000252c42b75f49dacf59",
+          "symbol": "ROKc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000e6eb8a05d09d73dad5",
+          "symbol": "RTXc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000000f28146eb28ea2835b",
+          "symbol": "RUMc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000b1b9200405fb52a8cf",
+          "symbol": "RUNc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000501ef81f911eb57656",
+          "symbol": "RXRXc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000559ec0bedaacf436ea",
+          "symbol": "SBETc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000c3de197eac6faa1e64",
+          "symbol": "SBUXc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000b57f99acec3a7490d0",
+          "symbol": "SGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000065f11d53a1e442bb84",
+          "symbol": "SMCIc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000001409f816682b7772b7",
+          "symbol": "SMPLc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000978546fe604b8dcbc6",
+          "symbol": "SMRc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000003f265ab1f74dd89ac0",
+          "symbol": "SNAPc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000964b7f3f335d7e70b5",
+          "symbol": "SRPTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000001ac12227a8ae0ef3ac",
+          "symbol": "STZc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000003fe90a64263b7f9e74",
+          "symbol": "SWBIc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000004217b9b4f6f6acb7b8",
+          "symbol": "TEAMc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000d033253abb1104107b",
+          "symbol": "TEMc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000006bc65af32d24870a2d",
+          "symbol": "TERc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000c715439d0cc5a8c67d",
+          "symbol": "TGTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000008baf7bb82e4c37743f",
+          "symbol": "TTDc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000879a74c76c73a27d71",
+          "symbol": "UAAc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000007a8a3ab2d3b319036d",
+          "symbol": "UPSTc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000979ef4dd6a001b58b1",
+          "symbol": "VKTXc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000004f13a2441d3c82ee54",
+          "symbol": "VOYGc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000089bc72c3e637a02adb",
+          "symbol": "Wc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb2000000000000000000008df9bc22db1d7da2a5",
+          "symbol": "WOLFc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000b5e07d13b2d68d60dd",
+          "symbol": "WOOFc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb200000000000000000000613c15f118df2b189b",
+          "symbol": "YETIc",
+          "purchase": "route-unavailable"
+        },
+        {
+          "address": "0xb20000000000000000000076a288b15b61ec78f6",
+          "symbol": "ZSc",
+          "purchase": "route-unavailable"
+        }
+      ],
+      "search": {
+        "unverified": "0xb20000000000000000000034533ed3961f222cd4",
+        "unavailable": "0xb2000000000000000000008a494d531d88cf55d6"
+      }
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "catalogProtocolVersion": 1
+      }
+    },
+    "errors": {
+      "offline": {
+        "status": 503,
+        "body": {
+          "status": "unavailable",
+          "code": "FORK_UNAVAILABLE"
+        }
+      },
+      "invalid": {
+        "status": 400,
+        "body": {
+          "code": "INVALID_QUERY"
+        }
+      },
+      "stale": {
+        "status": 409,
+        "body": {
+          "code": "STALE_CURSOR"
+        }
+      }
+    },
+    "scope": {
+      "chainId": 31337,
+      "upstreamChainId": 8453,
+      "pin": {
+        "number": 68001374,
+        "hash": "0xe59d9b04b4044d250b012a37c1dced71be412a66dd88cffae37cea3e5636d9a4"
+      },
+      "head": {
+        "number": 68001378,
+        "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62",
+        "timestamp": 1800000000
+      },
+      "factories": [
+        {
+          "address": "0x0000000000000000000000000000000000000064",
+          "start": {
+            "number": 68001375,
+            "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e5f"
+          }
+        },
+        {
+          "address": "0x000000000000000000000000000000000000006f",
+          "start": {
+            "number": 68001375,
+            "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e5f"
+          }
+        }
+      ]
+    },
+    "clanker": {
+      "pin": {
+        "number": 31526724,
+        "hash": "0x3a5446087579d061b3405029d5ebf839d45040350d86a2f4781c2845a68e18e8",
+        "timestamp": 1749842795
+      },
+      "cutoffExclusive": 1749839195,
+      "sample": {
+        "number": 31526724,
+        "hash": "0x3a5446087579d061b3405029d5ebf839d45040350d86a2f4781c2845a68e18e8",
+        "timestamp": 1749842795
+      },
+      "passed": {
+        "exact": true,
+        "text": true,
+        "probes": 1
+      },
+      "saleFailed": {
+        "exact": false,
+        "text": false,
+        "probes": 1
+      },
+      "outside": {
+        "exact": false,
+        "probes": 0
+      }
+    },
+    "funderSettlementRaw": {
+      "kind": "some",
+      "value": "10000000"
+    },
+    "platformVolume24hUsdc": {
+      "kind": "some",
+      "value": "3.0"
+    },
+    "vaults": [
+      {
+        "factory": "0x0000000000000000000000000000000000000064",
+        "address": "0x000000000000000000000000000000000000006a",
+        "supply": {
+          "kind": "some",
+          "value": "2000000000000000000"
+        },
+        "holdings": [
+          {
+            "kind": "token",
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "quantity": {
+              "kind": "some",
+              "value": "7000000"
+            }
+          },
+          {
+            "kind": "cash",
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "quantity": {
+              "kind": "some",
+              "value": "1000000"
+            }
+          }
+        ],
+        "mark": {
+          "block": {
+            "number": 68001378,
+            "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62"
+          },
+          "method": "stored-route-spot-backing",
+          "backing": {
+            "kind": "some",
+            "value": {
+              "n": "8000000",
+              "d": "1"
+            }
+          }
+        },
+        "volume24h": {
+          "kind": "some",
+          "value": {
+            "directUsdc": "1.0",
+            "nestedUsdc": "0.0",
+            "internalUsdc": "0.0"
+          }
+        },
+        "points": [
+          {
+            "block": {
+              "number": "68001378",
+              "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62"
+            },
+            "atMs": 1800000000000,
+            "navPerShareUsdc": "4.0"
+          }
+        ],
+        "returns": {
+          "1h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "4h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "12h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "24h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "7d": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "sinceLaunch": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          }
+        }
+      },
+      {
+        "factory": "0x0000000000000000000000000000000000000064",
+        "address": "0x000000000000000000000000000000000000006b",
+        "supply": {
+          "kind": "some",
+          "value": "2000000000000000000"
+        },
+        "holdings": [
+          {
+            "kind": "token",
+            "address": "0x000000000000000000000000000000000000006c",
+            "quantity": {
+              "kind": "some",
+              "value": "3000000"
+            }
+          },
+          {
+            "kind": "child",
+            "address": "0x000000000000000000000000000000000000006a",
+            "quantity": {
+              "kind": "some",
+              "value": "1000000000000000000"
+            }
+          },
+          {
+            "kind": "cash",
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "quantity": {
+              "kind": "some",
+              "value": "500000"
+            }
+          }
+        ],
+        "mark": {
+          "block": {
+            "number": 68001378,
+            "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62"
+          },
+          "method": "stored-route-spot-backing",
+          "backing": {
+            "kind": "some",
+            "value": {
+              "n": "179589321195221350588868792244176857455320990880890880000000000000000000000000",
+              "d": "23945242826029513411849172299223580994042798784118784000000000000000000"
+            }
+          }
+        },
+        "volume24h": {
+          "kind": "some",
+          "value": {
+            "directUsdc": "1.0",
+            "nestedUsdc": "0.0",
+            "internalUsdc": "0.0"
+          }
+        },
+        "points": [
+          {
+            "block": {
+              "number": "68001378",
+              "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62"
+            },
+            "atMs": 1800000000000,
+            "navPerShareUsdc": "3.75"
+          }
+        ],
+        "returns": {
+          "1h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "4h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "12h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "24h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "7d": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "sinceLaunch": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          }
+        }
+      },
+      {
+        "factory": "0x000000000000000000000000000000000000006f",
+        "address": "0x0000000000000000000000000000000000000070",
+        "supply": {
+          "kind": "some",
+          "value": "2000000000000000000"
+        },
+        "holdings": [
+          {
+            "kind": "token",
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "quantity": {
+              "kind": "some",
+              "value": "7000000"
+            }
+          },
+          {
+            "kind": "cash",
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "quantity": {
+              "kind": "some",
+              "value": "1000000"
+            }
+          }
+        ],
+        "mark": {
+          "block": {
+            "number": 68001378,
+            "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62"
+          },
+          "method": "stored-route-spot-backing",
+          "backing": {
+            "kind": "some",
+            "value": {
+              "n": "8000000",
+              "d": "1"
+            }
+          }
+        },
+        "volume24h": {
+          "kind": "some",
+          "value": {
+            "directUsdc": "1.0",
+            "nestedUsdc": "0.0",
+            "internalUsdc": "0.0"
+          }
+        },
+        "points": [
+          {
+            "block": {
+              "number": "68001378",
+              "hash": "0x00000000000000000000000000000000000000000000000000000000040d9e62"
+            },
+            "atMs": 1800000000000,
+            "navPerShareUsdc": "4.0"
+          }
+        ],
+        "returns": {
+          "1h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "4h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "12h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "24h": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "7d": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          },
+          "sinceLaunch": {
+            "status": "unavailable",
+            "reason": "insufficient-history"
+          }
+        }
+      }
+    ]
+  },
+  "metrics": {
+    "stockLoad": {
+      "coldMs": 32.73483900000019,
+      "warmMs": [
+        16.729645000000346,
+        16.130679999999757,
+        19.23520499999995,
+        11.481419999999616,
+        10.911089000000175,
+        11.061811999999918,
+        13.086968999999954,
+        13.28681400000005,
+        12.914303000000018,
+        19.765540999999757,
+        9.50698999999986,
+        9.322852999999668,
+        10.414995999999974,
+        9.422931000000062,
+        9.189142000000174,
+        10.364090000000033,
+        16.427527000000282,
+        9.347510000000057,
+        9.094764000000396,
+        9.82718100000011
+      ]
+    },
+    "providerCalls": {
+      "getNetwork": 2,
+      "getBlock": 16,
+      "getLogs": 3,
+      "call": 72,
+      "send": 2
+    }
+  }
+}
