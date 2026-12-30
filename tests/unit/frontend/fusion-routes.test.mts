@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
+import { createVaultRoute } from "../../../frontend/src/fusion/index/server/vaultRoute.ts";
 import { createIdentityRead } from "../../../frontend/src/fusion/index/server/identityRead.ts";
 import { createIdentityUpload } from "../../../frontend/src/fusion/index/server/identityUpload.ts";
 import { createApprovalRemoval } from "../../../frontend/src/fusion/live/server/approvalRemoval.ts";
@@ -38,8 +40,8 @@ const removal = (signal?: AbortSignal) =>
   createApprovalRemoval(settingsFrom(stageEnvironment))(new Request(
     stageOrigin + "/api/local-approval-repair?hash=" + txHash, { headers: { ...cookies, "sec-fetch-site": "same-origin" }, signal }));
 
-/** Stands in for the gateway. The runtime, which an upload asks for first, is always there and is not recorded. */
-function gateway(t: TestContext) {
+/** Stands in for Fusion. The runtime, which an upload asks for first, is always there and is not recorded. */
+function fusion(t: TestContext) {
   const state = {
     sent: new Array<{ url: string; init: RequestInit }>(),
     reply: (): Response => assert.fail("no reply was set"),
@@ -61,7 +63,7 @@ function vercelToken(t: TestContext): string {
   t.after(() => Reflect.deleteProperty(globalThis, context));
   return token;
 }
-/** The gateway's time limit has passed. The runtime, which an upload reads first, still arrives in time. */
+/** Fusion's time limit has passed. The runtime, which an upload reads first, still arrives in time. */
 function expire(t: TestContext, before: number) {
   let calls = 0;
   t.mock.method(AbortSignal, "timeout", () =>
@@ -86,9 +88,9 @@ function assertPrivate(init: RequestInit, token: string) {
 }
 const offline = () => { throw new TypeError("fetch failed"); };
 
-test("identity read: the gateway is asked once for at most 25 seconds, and its text is passed on as it is", async (t) => {
+test("identity read: Fusion is asked once for at most 25 seconds, and its text is passed on as it is", async (t) => {
   const timeout = t.mock.method(AbortSignal, "timeout");
-  const service = gateway(t);
+  const service = fusion(t);
   const text = '{ "name":"B\\u00e4sket", "name":"Bäsket" }';
   service.reply = () => new Response(text, { headers: { "x-internal": "1" } });
   const response = await read();
@@ -102,7 +104,7 @@ test("identity read: the gateway is asked once for at most 25 seconds, and its t
 });
 
 test("identity read: a refusal keeps its status without its text, and no answer is 503", async (t) => {
-  const service = gateway(t);
+  const service = fusion(t);
   for (const status of [401, 404, 429, 502, 503]) {
     service.reply = () => Response.json({ code: "PRIVATE" }, { status });
     const response = await read();
@@ -124,7 +126,7 @@ test("identity read: a refusal keeps its status without its text, and no answer 
 
 test("identity upload: the document is sent once with the app's origin, and only its address comes back", async (t) => {
   const timeout = t.mock.method(AbortSignal, "timeout");
-  const service = gateway(t);
+  const service = fusion(t);
   service.reply = () => Response.json({ ...stored, internal: "private" });
   const response = await upload();
   assert.equal(response.status, 200);
@@ -141,8 +143,8 @@ test("identity upload: the document is sent once with the app's origin, and only
   assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[25_000], [25_000]]);
 });
 
-test("identity upload: every failure of the gateway keeps its own status and code, and nothing is sent twice", async (t) => {
-  const service = gateway(t);
+test("identity upload: every failure of Fusion keeps its own status and code, and nothing is sent twice", async (t) => {
+  const service = fusion(t);
   const failed = async (status: number, code: string, message: string, signal?: AbortSignal) => {
     service.sent.length = 0;
     const response = await upload(signal);
@@ -179,10 +181,10 @@ test("identity upload: every failure of the gateway keeps its own status and cod
   await failed(503, "IDENTITY_UNAVAILABLE", "timed out");
 });
 
-test("approval proof: the gateway is asked once for at most 14 seconds, with the token from Vercel", async (t) => {
+test("approval proof: Fusion is asked once for at most 14 seconds, with the token from Vercel", async (t) => {
   const token = vercelToken(t);
   const timeout = t.mock.method(AbortSignal, "timeout");
-  const service = gateway(t);
+  const service = fusion(t);
   service.reply = () => Response.json(proof);
   const response = await removal();
   assert.equal(response.status, 200);
@@ -196,7 +198,7 @@ test("approval proof: the gateway is asked once for at most 14 seconds, with the
 
 test("approval proof: nothing but the proof of this approval releases it", async (t) => {
   vercelToken(t);
-  const service = gateway(t);
+  const service = fusion(t);
   const refused = async (status: number, message: string) => {
     const response = await removal();
     assert.equal(response.status, status, message);
@@ -226,7 +228,7 @@ test("approval proof: nothing but the proof of this approval releases it", async
 
 test("a reply over the route's size limit is refused, and the largest one is read to the last byte", async (t) => {
   vercelToken(t);
-  const service = gateway(t);
+  const service = fusion(t);
   for (const [call, body, limit] of [[read, identity, 8_000_000], [upload, stored, 16_384], [removal, proof, 16_384]] as const) {
     service.reply = () => new Response(JSON.stringify(body).padEnd(limit));
     const largest = await call();
@@ -238,7 +240,7 @@ test("a reply over the route's size limit is refused, and the largest one is rea
 });
 
 test("identity read: a document that breaks off is 503 instead of half a document", async (t) => {
-  const service = gateway(t);
+  const service = fusion(t);
   service.reply = () => brokenReply();
   const response = await read();
   assert.equal(response.status, 503);
@@ -246,9 +248,83 @@ test("identity read: a document that breaks off is 503 instead of half a documen
 });
 
 test("approval proof: without a token from Vercel nothing is sent",async (t) => {
-  const service = gateway(t);
+  const service = fusion(t);
   // Vercel's library would otherwise look for a developer's own project near this folder.
   t.mock.method(process, "cwd", () => "/");
   assert.equal((await removal()).status, 503);
   assert.deepEqual(service.sent, []);
+});
+
+const selection = { chainId: 31337, factory: address("11"), executor: address("22"), token: address("33") };
+const required = { status: "registration_required" };
+const assetPost = (body: unknown, headers: Record<string, string> = {}) =>
+  new Request("http://internal-host/assets", {
+    method: "POST", headers: { ...cookies, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+  });
+
+test("automatic checks reject the legacy shape and send a marker a legacy write handler cannot accept", async t => {
+  const service = fusion(t);
+  service.reply = () => Response.json(required);
+  const check = createVaultRoute("route-check", settingsFrom(splitEnvironment));
+  for (const value of [selection, { ...selection, readOnly: false }, { ...selection, readOnly: true, path: [] }])
+    assert.equal((await check(assetPost(value))).status, 400);
+  const read = { ...selection, readOnly: true };
+  assert.equal((await check(assetPost(read, { origin: "https://other.example" }))).status, 403);
+  assert.equal(service.sent.length, 0);
+  assert.deepEqual(await (await check(assetPost(read))).json(), required);
+  assert.equal(service.sent.length, 1);
+  const { url, init } = service.sent[0];
+  assert.equal(url, splitEnvironment.BACKEND_URL + "/api/v1/assets/route-check");
+  const sent: unknown = JSON.parse(String(init.body));
+  assert.deepEqual(sent, read);
+  assert.equal(routeRequestSchema.safeParse(sent).success, false);
+  assert.equal(routeStatusSchema.safeParse({ ...required, block: 1, hash: txHash }).success, false);
+  assertPrivate(init, String(splitEnvironment.BACKEND_SERVICE_TOKEN));
+});
+
+test("only same-origin registrations with strict identities are forwarded to authenticated Fusion", async t => {
+  const service = fusion(t);
+  const stageToken = vercelToken(t);
+  const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", BACKEND_URL: "http://127.0.0.1:3001" };
+  service.reply = () => Response.json({ status: "retry", reason: "INDEXING" });
+  for (const env of [splitEnvironment, demo, stageEnvironment]) {
+    const origin = String(env.PUBLIC_APP_ORIGIN);
+    const register = createVaultRoute("route-register", settingsFrom(env));
+    const before = service.sent.length;
+    const invalidOrigins: Record<string, string>[] = [
+      {}, { origin: "https://other.example" }, { origin, "sec-fetch-site": "cross-site" },
+      { "x-forwarded-host": new URL(origin).host, host: new URL(origin).host },
+    ];
+    for (const headers of invalidOrigins)
+      assert.equal((await register(assetPost(selection, headers))).status, 403);
+    for (const extra of [
+      { signer: 16 }, { calldata: "0x01" }, { route: [] }, { readOnly: true },
+      { chainId: 8453 }, { token: address("00") }, { url: "https://node.invalid" },
+    ]) assert.equal((await register(assetPost({ ...selection, ...extra }, { origin }))).status, 400);
+    assert.equal(service.sent.length, before);
+    const response = await register(assetPost(selection, { origin }));
+    assert.deepEqual(await response.json(), { status: "retry", reason: "INDEXING" });
+    assert.equal(service.sent.length, before + 1);
+    const { url, init } = service.sent[before];
+    assert.equal(url, env.BACKEND_URL + "/api/v1/assets/route-register");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(String(init.body)), selection);
+    assert.equal(new Headers(init.headers).get("origin"), origin);
+    assertPrivate(init, env === stageEnvironment ? stageToken : String(splitEnvironment.BACKEND_SERVICE_TOKEN));
+  }
+});
+
+test("registration never retries or asserts no submission after a lost reply", async t => {
+  const service = fusion(t);
+  const register = createVaultRoute("route-register", settingsFrom(splitEnvironment));
+  const send = () => register(assetPost(selection, { origin: devOrigin }));
+  service.reply = () => new Response(null, { status: 404 });
+  assert.deepEqual(await (await send()).json(), { status: "unavailable", reason: "REGISTRATION_DISABLED" });
+  for (const reply of [offline, () => brokenReply(), () => Response.json({ status: "ready" }),
+    () => new Response(null, { status: 429 }), () => new Response(null, { status: 503 })]) {
+    service.reply = reply;
+    const before = service.sent.length;
+    assert.deepEqual(await (await send()).json(), { status: "retry", reason: "RPC_FAILURE" });
+    assert.equal(service.sent.length, before + 1);
+  }
 });

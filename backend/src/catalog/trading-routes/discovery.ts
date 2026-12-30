@@ -31,7 +31,7 @@ import { vaultMarketRatio } from "../../../../packages/fusion-read/src/vaultRout
 import type { ClankerLaunch } from "../indexer/contract";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 
-export type RouteFailure = Exclude<RouteStatus, { status: "ready" }>;
+export type RouteFailure = Extract<RouteStatus, { status: "retry" | "unavailable" }>;
 /** An RPC read that threw. It isn't a `RouteStatus`, so a caller has to handle the cause before it answers. */
 type ReadFailure = { status: "failed"; cause: unknown };
 type Discovery<T> = Result<T, RouteFailure | ReadFailure>;

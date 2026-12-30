@@ -166,7 +166,7 @@ test("identity uploads issue the canonical origin across browser host aliases an
   }
 });
 
-test("an identity upload with refused settings, or without a reachable gateway, is unavailable and stores nothing", async t => {
+test("an identity upload with refused settings, or without a reachable Fusion service, is unavailable and stores nothing", async t => {
   const sent: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: URL) => {
     sent.push(url.href);
@@ -180,7 +180,7 @@ test("an identity upload with refused settings, or without a reachable gateway, 
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { code: "IDENTITY_UNAVAILABLE" });
   }
-  assert.deepEqual(sent, ["http://gateway:8080/api/v1/runtime"]);
+  assert.deepEqual(sent, ["http://backend:3001/api/v1/runtime"]);
 });
 
 test("the local app serves a stored identity from the folder in its settings", async t => {
@@ -205,7 +205,7 @@ test("the local app serves a stored identity from the folder in its settings", a
   }
 });
 
-test("a split deployment reads an identity from the gateway, and refused settings read nothing", async t => {
+test("a split deployment reads an identity from Fusion, and refused settings read nothing", async t => {
   const sent: string[] = [];
   let reply = () => new Response('{"name":"Basket"}');
   t.mock.method(globalThis, "fetch", async (url: URL) => {
@@ -227,7 +227,7 @@ test("a split deployment reads an identity from the gateway, and refused setting
   assert.equal(await failed.text(), "");
   reply = () => { throw new Error("offline"); };
   assert.equal((await get(splitEnvironment, hash)).status, 503);
-  assert.deepEqual(sent, Array(3).fill("http://gateway:8080/api/v1/identity/" + hash));
+  assert.deepEqual(sent, Array(3).fill("http://backend:3001/api/v1/identity/" + hash));
   assert.equal((await get(splitEnvironment, "../runtime")).status, 404);
   assert.equal((await get({ ...localEnvironment, RPC_MAX_IN_FLIGHT: "0" }, hash)).status, 503);
   assert.equal(sent.length, 3);

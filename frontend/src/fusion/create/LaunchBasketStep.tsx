@@ -78,6 +78,12 @@ export function LaunchBasketStep({
                       {symbol}: {ui.t("launch.route.available")}
                     </li>
                   );
+                if (result?.status === "registration_required")
+                  return (
+                    <li key={asset} className="text-amber-300">
+                      {ui.t("launch.route.reselect", { symbol })}
+                    </li>
+                  );
                 if (result?.status !== "unavailable" && result?.status !== "error")
                   return (
                     <li key={asset} className="text-muted">

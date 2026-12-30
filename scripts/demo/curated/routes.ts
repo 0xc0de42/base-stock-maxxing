@@ -84,7 +84,7 @@ export async function routes(ctx: Runtime, origin: URL, width: number, mode: "pl
     }
     digests.set(key, digest);
   });
-  // Registrations share one verifier nonce. Refresh each digest before a write.
+  // Reconcile earlier registrations, but do not request new ones from a preset.
   for (const [key, token] of entries) {
     rpc.stop?.throwIfAborted();
     let digest = mode === "add" ? hashSchema.parse(await contract.routeDigest(token)) : digests.get(key);
@@ -94,40 +94,20 @@ export async function routes(ctx: Runtime, origin: URL, width: number, mode: "pl
       console.log(key, token, digest === ZeroHash ? "registration required" : "registered", digest);
       continue;
     }
-    // Only add may call the write-capable route service. A timeout on an
-    // unregistered asset leaves an explicit nonce claim for recovery.
-    const missing = digest === ZeroHash;
-    if (missing) {
-      const nonce = await rpc.getTransactionCount(verifier);
-      assert.equal(nonce, await rpc.getTransactionCount(verifier, "pending"));
-      run.registrations[key] = { nonce, start: await rpc.getBlockNumber(), asset: token };
-      ctx.save();
-    }
     const response = await fetch(new URL("/api/v1/assets/route-check", origin), {
       method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chainId: 31337, factory, executor, token }), signal: AbortSignal.timeout(50_000),
+      body: JSON.stringify({ chainId: 31337, factory, executor, token, readOnly: true }), signal: AbortSignal.timeout(50_000),
     });
     const result = routeStatusSchema.parse(await response.json());
     if (result.status !== "ready") {
-      if (missing) {
-        assert(safeToRelease(result) &&
-          await rpc.getTransactionCount(verifier, "pending") === run.registrations[key].nonce,
-          "Check registration nonce and receipt for " + key);
-        delete run.registrations[key];
-        ctx.save();
-      }
-      issues.set(key, result.reason);
-      console.warn(key, result.reason);
+      const reason = result.status === "registration_required" ? "REGISTRATION_REQUIRED" : result.reason;
+      issues.set(key, reason);
+      console.warn(key, reason);
       continue;
     }
     assert.equal((await rpc.getBlock(result.block))?.hash, result.hash);
     digest = hashSchema.parse(await contract.routeDigest(token));
     assert.notEqual(digest, ZeroHash);
-    if (missing) {
-      const record = run.registrations[key];
-      record.receipt = await registered(rpc, executor, verifier, record, digest);
-      ctx.save();
-    }
     const { route } = await client.route(token, await client.block());
     run.routes[key] = { token, digest, block: result.block, hash: result.hash, route, liquidity: "bidirectional_probe_passed" };
     ctx.save();

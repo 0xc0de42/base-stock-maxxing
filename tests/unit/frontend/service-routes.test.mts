@@ -65,7 +65,7 @@ const routes: Route[] = [
   },
   {
     name: "route check", path: "/api/v1/assets/route-check",
-    input: { chainId: 31337, factory: address("11"), executor: address("22"), token: address("33") },
+    input: { readOnly: true, chainId: 31337, factory: address("11"), executor: address("22"), token: address("33") },
     call: routeCheck,
     reply: { status: 200, body: { status: "unavailable", reason: "NO_LAUNCH" } }, replyBytes: 1_024, requestBytes: 1_024,
     failed: { status: 200, code: "RPC_FAILURE" },

@@ -50,7 +50,7 @@ export function serverSettings(settings: FrontendEnvSource = frontendEnv): Resul
   }
 }
 
-/** Why the gateway's runtime can't be read. */
+/** Why the Fusion runtime can't be read. */
 function runtimeFailure(error: HttpError): ConfigurationFailure {
   const code = "RUNTIME_UNAVAILABLE";
   switch (error.code) {
@@ -67,7 +67,7 @@ function runtimeFailure(error: HttpError): ConfigurationFailure {
   }
 }
 
-/** The deployment this process serves: from the gateway on a split deployment, from files in the local app. */
+/** The deployment this process serves: from Fusion on a split deployment, from files in the local app. */
 export async function loadApplicationConfiguration(
   config: FrontendEnv,
 ): Promise<Result<IndexDeployment, ConfigurationFailure>> {

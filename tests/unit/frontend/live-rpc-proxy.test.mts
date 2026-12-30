@@ -7,7 +7,7 @@ import path from "node:path";
 import test, { after, before, type TestContext } from "node:test";
 import { RPC_UPSTREAM_MAX_BYTES } from "../../../frontend/src/config/constants.ts";
 import { createRpcProxy } from "../../../frontend/src/fusion/live/server/rpcProxy.ts";
-import { localEnvironment, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
+import { localEnvironment, settingsFrom, splitEnvironment, stageEnvironment } from "../../helpers/frontend-settings.mts";
 
 const call = { jsonrpc: "2.0", id: 0, method: "eth_chainId", params: [] };
 const success = { jsonrpc: "2.0", id: 0, result: "0x7a69" };
@@ -157,20 +157,45 @@ test("refused settings answer 502 and nothing is sent", async t => {
   assert.equal(sent.mock.callCount(), 0);
 });
 
-test("a split deployment reads through the gateway and accepts only its own origin", async t => {
+test("each split deployment reads from the restricted wallet listener without service credentials", async t => {
   const targets: string[] = [];
   t.mock.method(globalThis, "fetch", async (target: string | URL | Request, options?: RequestInit) => {
     targets.push(String(target));
-    assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + splitEnvironment.BACKEND_SERVICE_TOKEN);
+    assert.deepEqual([...new Headers(options?.headers)], [["content-type", "application/json"]]);
+    assert.equal(options?.credentials, "omit");
     assert.deepEqual(JSON.parse(String(options?.body)), call);
     return Response.json(success);
   });
-  const split = createRpcProxy(settingsFrom(splitEnvironment));
-  const response = await post(call, splitEnvironment.PUBLIC_APP_ORIGIN, split);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), success);
-  await expectFailure(await post(call, "https://unrelated.example", split), 400, "INVALID_REQUEST");
-  assert.deepEqual(targets, ["http://gateway:8080/api/v1/rpc"]);
+  const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", BACKEND_URL: "http://127.0.0.1:3001" };
+  for (const config of [splitEnvironment, stageEnvironment, demo]) {
+    const split = createRpcProxy(settingsFrom(config));
+    const response = await split(new Request(origin + "/api/rpc", {
+      method: "POST", body: JSON.stringify(call),
+      headers: { origin: String(config.PUBLIC_APP_ORIGIN), "content-type": "application/json",
+        cookie: "session=private", authorization: "Bearer private" },
+    }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), success);
+    await expectFailure(await post(call, "https://unrelated.example", split), 400, "INVALID_REQUEST");
+    const write = { ...call, id: 1, method: "eth_sendRawTransaction" };
+    await expectFailure(await post(write, config.PUBLIC_APP_ORIGIN, split), 400, "INVALID_REQUEST");
+    await expectFailure(await post([call, write], config.PUBLIC_APP_ORIGIN, split), 400, "INVALID_REQUEST");
+  }
+  assert.deepEqual(targets, ["http://anvil:8546", stageEnvironment.WALLET_RPC_URL, "http://127.0.0.1:8546"]);
+});
+
+test("stage validates allowed batches, mismatched IDs and wallet throttling without retry", async t => {
+  const split = createRpcProxy(settingsFrom(stageEnvironment));
+  const batch = [call, { ...call, id: 1 }];
+  const send = () => post(batch, stageEnvironment.PUBLIC_APP_ORIGIN, split);
+  const replies = [success, { ...success, id: 1 }];
+  const sent = t.mock.method(globalThis, "fetch", async () => Response.json(replies));
+  assert.deepEqual(await (await send()).json(), replies);
+  sent.mock.mockImplementation(async () => Response.json([success, { ...success, id: 2 }]));
+  await expectFailure(await send(), 502, "RPC_UNAVAILABLE");
+  sent.mock.mockImplementation(async () => new Response(null, { status: 429 }));
+  await expectFailure(await send(), 429, "RPC_CAPACITY");
+  assert.equal(sent.mock.callCount(), 3);
 });
 
 test("the configured read budget counts every call of a batch", async t => {
@@ -191,7 +216,7 @@ test("a transport timeout before the proxy deadline also returns 504", async t =
   await expectFailure(await post(call), 504, "RPC_TIMEOUT");
 });
 
-test("the read request sent to the node and to the gateway keeps its options", async t => {
+test("the read request sent to the node and to the wallet listener keeps its options", async t => {
   env.RPC_URL = "http://127.0.0.1:1";
   const sent: { target: string; options: RequestInit }[] = [];
   t.mock.method(globalThis, "fetch", async (target: string | URL | Request, options: RequestInit = {}) => {
@@ -202,23 +227,19 @@ test("the read request sent to the node and to the gateway keeps its options", a
   const split = createRpcProxy(settingsFrom(splitEnvironment));
   assert.equal((await post(call, splitEnvironment.PUBLIC_APP_ORIGIN, split)).status, 200);
 
-  const [node, gateway] = sent;
-  assert(node && gateway && sent.length === 2);
+  const [node, wallet] = sent;
+  assert(node && wallet && sent.length === 2);
   assert.equal(new URL(node.target).href, "http://127.0.0.1:1/");
-  assert.equal(gateway.target, "http://gateway:8080/api/v1/rpc");
+  assert.equal(wallet.target, "http://anvil:8546");
   for (const { options } of sent) {
     assert.equal(options.method, "POST");
     assert.equal(options.body, JSON.stringify(call));
     assert.equal(options.cache, "no-store");
     assert.equal(options.redirect, "error");
     assert(options.signal instanceof AbortSignal);
+    assert.deepEqual([...new Headers(options.headers)], [["content-type", "application/json"]]);
+    assert.equal(options.credentials, "omit");
   }
-  assert.deepEqual([...new Headers(node.options.headers)], [["content-type", "application/json"]]);
-  assert.equal(node.options.credentials, undefined);
-  assert.deepEqual([...new Headers(gateway.options.headers)], [
-    ["authorization", "Bearer " + splitEnvironment.BACKEND_SERVICE_TOKEN], ["content-type", "application/json"],
-  ]);
-  assert.equal(gateway.options.credentials, "omit");
 });
 
 test("only a failure that is a timeout answers 504, before the reply and in the middle of it", async t => {

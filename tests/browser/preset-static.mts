@@ -57,7 +57,7 @@ async function run(roles: "default" | "acceptance") {
     assert(!hasIntent(directory, "control-approval"), "RECONCILE_APPROVAL_FIRST");
     const creator = await wallet(browser, fork, directory, "creator", stage, { videoDir });
     const { page } = creator;
-    await page.route("**/api/v1/assets/route-check", route => route.abort("blockedbyclient"));
+    await page.route("**/api/v1/assets/route-{check,register}", route => route.abort("blockedbyclient"));
     await page.goto(origin.href, { waitUntil: "domcontentloaded" });
     await page.locator("[data-live-block]").waitFor();
     const { review } = await reviewLaunch(page, directory, identity, "control", stage, "historical", symbol);

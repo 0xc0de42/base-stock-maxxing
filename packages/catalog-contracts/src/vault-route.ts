@@ -9,8 +9,13 @@ export const routeRequestSchema = z.strictObject({
   token: addressSchema,
 });
 export type RouteRequest = z.infer<typeof routeRequestSchema>;
+// Both legacy hops validate a strict identity. The extra literal makes a read fail closed
+// during a rolling update, even if the server handling the POST can still submit.
+export const routeCheckSchema = routeRequestSchema.extend({ readOnly: z.literal(true) });
+export type RouteCheck = z.infer<typeof routeCheckSchema>;
 export const routeStatusSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("ready"), block: z.number().int().nonnegative(), hash: hashSchema }),
+  z.strictObject({ status: z.literal("registration_required") }),
   z.strictObject({ status: z.literal("unavailable"), reason: z.enum([
     "INDEX_UNAVAILABLE", "REGISTRATION_DISABLED", "UNSUPPORTED_CURRENCY", "UNSUPPORTED_HOOK",
     "WRONG_DEPLOYMENT", "NOT_ON_FORK", "NO_LAUNCH", "UNSUPPORTED_POOL", "INSUFFICIENT_LIQUIDITY", "SALE_FAILED",

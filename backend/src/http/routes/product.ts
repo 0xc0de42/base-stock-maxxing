@@ -4,6 +4,7 @@ import {
   nestedActionSchema,
   nestedCatalogRequestSchema,
   ok,
+  routeCheckSchema,
   routeRequestSchema,
   type Option,
   type Result,
@@ -88,10 +89,15 @@ async function withRuntime(
 }
 
 async function route(target: string, input: unknown, handlers: FusionHandlers, signal: AbortSignal): Promise<Reply> {
+  if (target === checkPath) {
+    const check = routeCheckSchema.safeParse(input);
+    if (!check.success) return rejected(400, "INVALID_QUERY");
+    const { readOnly: _readOnly, ...request } = check.data;
+    return ok(Response.json(await handlers.check(request, signal)));
+  }
   const parsed = routeRequestSchema.safeParse(input);
   if (!parsed.success) return rejected(400, "INVALID_QUERY");
   const request = parsed.data;
-  if (target === checkPath) return ok(Response.json(await handlers.check(request, signal)));
   const { registration } = handlers;
   if (target !== registerPath || !registration) return rejected(404);
   return withRuntime(handlers, async (runtime) => {
@@ -198,7 +204,7 @@ export function productRoutes(
       return statusRead(target, handlers);
     }
 
-    const registration = target === registerPath && config.APP_ENV !== "demo" && handlers.registration;
+    const registration = target === registerPath && handlers.registration;
     if (method !== "POST" || (!postPaths.has(target) && !registration)) return rejected(404);
     if ((target === identityPath || registration) && headers.origin !== config.PUBLIC_APP_ORIGIN)
       return rejected(403, "INVALID_ORIGIN");

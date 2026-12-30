@@ -1,8 +1,9 @@
 import type { StageMaintenance } from "../maintenance";
-import { addressSchema, none, ok, some, type Option, type Result, type RouteStatus } from "@fusion/catalog-contracts";
+import { addressSchema, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import type { ClankerLaunch, ClankerReader, IndexError } from "../indexer/contract";
 import { approvedRoutes, type ApprovedRoutes } from "./approvedRoutes";
+import type { RouteFailure as Failure } from "./discovery";
 import { BASE_CHAIN_ID } from "../../config/constants";
 
 export interface RouteCandidates {
@@ -10,7 +11,6 @@ export interface RouteCandidates {
   addresses: readonly string[];
 }
 
-type Failure = Exclude<RouteStatus, { status: "ready" }>;
 export interface RouteReads {
   forkBlock: number;
   busy(): boolean;

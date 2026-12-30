@@ -16,7 +16,7 @@
     "deployment-choice.test",
     "fee-mechanisms.test",
     "frontend-env.test",
-    "gateway-routes.test",
+    "fusion-routes.test",
     "http-client.test",
     "identity-request.test",
     "index-basket-eligibility.test",
@@ -726,6 +726,13 @@
     },
     {
       "file": "frontend-env.test",
+      "name": "direct demo and dev bindings reject alternate services and private node ports",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
       "name": "refused settings answer 503 and send no service request",
       "nesting": 0,
       "skip": false,
@@ -760,64 +767,85 @@
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
+      "file": "fusion-routes.test",
       "name": "a reply over the route's size limit is refused, and the largest one is read to the last byte",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
+      "file": "fusion-routes.test",
+      "name": "approval proof: Fusion is asked once for at most 14 seconds, with the token from Vercel",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-routes.test",
       "name": "approval proof: nothing but the proof of this approval releases it",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
-      "name": "approval proof: the gateway is asked once for at most 14 seconds, with the token from Vercel",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-routes.test",
+      "file": "fusion-routes.test",
       "name": "approval proof: without a token from Vercel nothing is sent",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
+      "file": "fusion-routes.test",
+      "name": "automatic checks reject the legacy shape and send a marker a legacy write handler cannot accept",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-routes.test",
       "name": "identity read: a document that breaks off is 503 instead of half a document",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
+      "file": "fusion-routes.test",
       "name": "identity read: a refusal keeps its status without its text, and no answer is 503",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
-      "name": "identity read: the gateway is asked once for at most 25 seconds, and its text is passed on as it is",
+      "file": "fusion-routes.test",
+      "name": "identity read: Fusion is asked once for at most 25 seconds, and its text is passed on as it is",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
-      "name": "identity upload: every failure of the gateway keeps its own status and code, and nothing is sent twice",
+      "file": "fusion-routes.test",
+      "name": "identity upload: every failure of Fusion keeps its own status and code, and nothing is sent twice",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "gateway-routes.test",
+      "file": "fusion-routes.test",
       "name": "identity upload: the document is sent once with the app's origin, and only its address comes back",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-routes.test",
+      "name": "only same-origin registrations with strict identities are forwarded to authenticated Fusion",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-routes.test",
+      "name": "registration never retries or asserts no submission after a lost reply",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -901,6 +929,13 @@
     },
     {
       "file": "index-basket-eligibility.test",
+      "name": "a single registration needs a canonical receipt block and a fresh funded round trip before review",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
       "name": "an over-limit simulated debit must pass another full round trip at the reduced size",
       "nesting": 0,
       "skip": false,
@@ -937,6 +972,13 @@
     {
       "file": "index-basket-eligibility.test",
       "name": "only current leaf shares reach a simulated parent purchase at the two-pick size",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
+      "name": "repeated unregistered reads, other sources and a cancelled selection never register",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1230,14 +1272,14 @@
     },
     {
       "file": "live-index-identity.test",
-      "name": "a split deployment reads an identity from the gateway, and refused settings read nothing",
+      "name": "a split deployment reads an identity from Fusion, and refused settings read nothing",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-index-identity.test",
-      "name": "an identity upload with refused settings, or without a reachable gateway, is unavailable and stores nothing",
+      "name": "an identity upload with refused settings, or without a reachable Fusion service, is unavailable and stores nothing",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1972,13 +2014,6 @@
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "a split deployment reads through the gateway and accepts only its own origin",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-rpc-proxy.test",
       "name": "a stalled node exhausts capacity, times out before or after headers and releases all slots",
       "nesting": 0,
       "skip": false,
@@ -2001,6 +2036,13 @@
     {
       "file": "live-rpc-proxy.test",
       "name": "connection loss, upstream HTTP errors, throttling and timeouts retain distinct statuses",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "each split deployment reads from the restricted wallet listener without service credentials",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2042,6 +2084,13 @@
     },
     {
       "file": "live-rpc-proxy.test",
+      "name": "stage validates allowed batches, mismatched IDs and wallet throttling without retry",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
       "name": "the configured read budget counts every call of a batch",
       "nesting": 0,
       "skip": false,
@@ -2049,7 +2098,7 @@
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "the read request sent to the node and to the gateway keeps its options",
+      "name": "the read request sent to the node and to the wallet listener keeps its options",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2316,6 +2365,20 @@
     {
       "file": "page-requests.test",
       "name": "simulation: the page asks its own origin once, with the session, uncached and with its own time limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "single registration: each way to fail keeps its own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "single registration: the page asks its own origin once, with the session, uncached and with its own time limit",
       "nesting": 0,
       "skip": false,
       "todo": false

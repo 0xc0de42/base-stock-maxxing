@@ -7,7 +7,7 @@ import { id, Interface, keccak256, toQuantity } from "ethers";
 import { FEE_VAULT_FACTORY_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
 import fork from "../../../contracts/config/base-fork.json" with { type: "json" };
 import { repair, repairCli } from "../../../scripts/demo/approval-repair.cts";
-import { stageApproval } from "../../../backend/src/gateway/approval.ts";
+import { stageApproval } from "../../../scripts/demo/fork-ops-approval.cts";
 import { parseBasePin } from "../../../packages/fusion-read/src/baseFork.ts";
 import { publicRuntime } from "../../../packages/fusion-read/src/publicRuntime.ts";
 import { loadFrontendEnv } from "../../../frontend/src/config/env.ts";
@@ -164,11 +164,11 @@ test(`stage confirms a removed approval of a V5 vault only while its factory mat
   };
   const unverified = { kind: "error", error: "UNVERIFIED" };
   const current = runtime(indexed);
-  assert.deepEqual(await stageApproval(hash, evidence, current), { kind: "ok", value: removal });
+  assert.deepEqual(await stageApproval(hash, evidence, current, 8545), { kind: "ok", value: removal });
   const deposit = runtime({ ...manifest, issuanceModel: "deposit", executionVersion: 2 });
-  assert.deepEqual(await stageApproval(hash, evidence, deposit), unverified);
+  assert.deepEqual(await stageApproval(hash, evidence, deposit, 8545), unverified);
   onChain.implementation = factory;
-  assert.deepEqual(await stageApproval(hash, evidence, current), unverified);
+  assert.deepEqual(await stageApproval(hash, evidence, current, 8545), unverified);
 });
 
 test("the approval check answers by deployment, and refused settings release nothing", async t => {

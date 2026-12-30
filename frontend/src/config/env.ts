@@ -6,7 +6,7 @@ import { LOG_LEVELS, type LogLevel } from "./logger";
 
 /** The local app reads its own fork and files. It is the one without an `APP_ENV`. */
 export type LocalFrontendEnv = FrontendConfig & { APP_ENV?: undefined };
-/** The server's settings. Compare `APP_ENV` first: a split deployment has a gateway instead of a fork and files. */
+/** The server's settings. Compare `APP_ENV` first: a split deployment uses authenticated Fusion APIs. */
 export type FrontendEnv = (LocalFrontendEnv | SplitFrontend) & { LOG_LEVEL?: LogLevel };
 /** Where server code takes its settings from. Routes use `frontendEnv`, and a test passes its own. */
 export type FrontendEnvSource = () => Result<FrontendEnv, ConfigError>;

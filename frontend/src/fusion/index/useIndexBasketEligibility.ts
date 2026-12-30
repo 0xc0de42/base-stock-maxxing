@@ -1,9 +1,23 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { AssetRow } from "@fusion/catalog-contracts";
 import { logger } from "../../config/logger";
 import type { IndexClient } from "./client";
 import type { Address, BlockRef } from "../live/types";
-import { checkIndexBasketEligibility, type BasketEligibility } from "./basketEligibility";
+import { checkIndexBasketEligibility, type BasketEligibility, type Eligibility } from "./basketEligibility";
+import { selectBasketAsset } from "./routeSelection";
+
+interface Selection {
+  controller: AbortController;
+  block: BlockRef;
+  count: number;
+  result: Promise<Eligibility>;
+}
+
+function defect(error: unknown): Eligibility {
+  logger.error("basket.eligibility.defect", { error });
+  return { status: "error", reason: "Contract read or simulation failed" };
+}
 
 /** Limit concurrent picker checks and discard responses for stale selections. */
 export function useIndexBasketEligibility(
@@ -18,6 +32,35 @@ export function useIndexBasketEligibility(
     scope: string;
     results: Record<string, BasketEligibility>;
   }>({ scope: "", results: {} });
+  const selections = useRef(new Map<string, Selection>());
+  useEffect(() => {
+    const active = selections.current;
+    return () => {
+      for (const selection of active.values()) selection.controller.abort();
+      active.clear();
+    };
+  }, [client]);
+
+  const deselect = (token: Address) => {
+    const key = token.toLowerCase();
+    selections.current.get(key)?.controller.abort();
+    selections.current.delete(key);
+  };
+
+  // Start only from a picker event. The read effect below can join an in-flight result, never start one.
+  const select = (token: Address, row: AssetRow) => {
+    const key = token.toLowerCase();
+    if (!client || !block || selections.current.has(key) || row.classification !== "token") return;
+    const controller = new AbortController();
+    const count = tokens.length + 1;
+    const result = selectBasketAsset({ client, block, token, count, signal: controller.signal }, row)
+      .finally(() => {
+        if (selections.current.get(key)?.controller === controller) selections.current.delete(key);
+      })
+      .catch(defect);
+    selections.current.set(key, { controller, block, count, result });
+  };
+
   useEffect(() => {
     let active = true,
       next = 0;
@@ -34,14 +77,20 @@ export function useIndexBasketEligibility(
         setState({ client, scope, results: { ...results } });
         checkNext();
       };
-      checkIndexBasketEligibility({ client, block, token, count: tokens.length, signal: controller.signal }).then(
-        finish,
-        (error: unknown) => {
-          // The check answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.
-          finish({ status: "error", reason: "Contract read or simulation failed" });
-          logger.error("basket.eligibility.defect", { error });
-        },
-      );
+      const read = () =>
+        checkIndexBasketEligibility({ client, block, token, count: tokens.length, signal: controller.signal });
+      const selection = selections.current.get(token.toLowerCase());
+      const result = selection
+        ? selection.result.then((checked) =>
+            active &&
+            (selection.block.number !== block.number ||
+              selection.block.hash !== block.hash ||
+              selection.count !== tokens.length)
+              ? read()
+              : checked,
+          )
+        : read();
+      result.then(finish, (error: unknown) => finish(defect(error)));
     };
     // Two checks run at a time; each starts the next one when it ends.
     checkNext();
@@ -51,12 +100,11 @@ export function useIndexBasketEligibility(
       controller.abort();
     };
   }, [client, scope]);
-  return Object.fromEntries(
-    tokens.map((token) => [
-      token.toLowerCase(),
-      state.client === client && state.scope === scope
-        ? (state.results[token.toLowerCase()] ?? { status: "checking" })
-        : { status: "checking" },
-    ]),
-  ) as Record<string, BasketEligibility>;
+  const results: Record<string, BasketEligibility> = {};
+  for (const token of tokens) {
+    const key = token.toLowerCase();
+    const result = state.client === client && state.scope === scope ? state.results[key] : undefined;
+    results[key] = result ?? { status: "checking" };
+  }
+  return { results, select, deselect };
 }

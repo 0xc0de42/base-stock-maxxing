@@ -221,6 +221,10 @@ test("read-only checks never ask for registration, and only an explicit bound se
   let registrations = 0;
   const f = await fixture(t, {
     handlers: {
+      check: async (request) => {
+        assert.deepEqual(request, selection);
+        return { status: "registration_required" };
+      },
       runtime: async () => ok(ready ? some(verified) : none()),
       registration: async (current) => {
         probes++;
@@ -237,7 +241,13 @@ test("read-only checks never ask for registration, and only an explicit bound se
     },
   });
   const origin = { origin: dev.PUBLIC_APP_ORIGIN };
-  assert.deepEqual(await (await f.post(check, selection)).json(), { status: "retry", reason: "INDEXING" });
+  for (const body of [selection, { ...selection, readOnly: false }, { ...selection, readOnly: true, signer: 16 }])
+    assert.equal((await f.post(check, body)).status, 400);
+  const read = { ...selection, readOnly: true };
+  assert.deepEqual(await (await f.post(check, read)).json(), { status: "registration_required" });
+  assert.equal((await f.post(register, read, origin)).status, 400);
+  assert.equal(probes, 0);
+  assert.equal(registrations, 0);
   assert.equal((await f.get(removal)).status, 404);
   assert.equal((await f.post(register, selection)).status, 403);
   assert.equal((await f.post(register, selection, { origin: stage.PUBLIC_APP_ORIGIN })).status, 403);
@@ -261,6 +271,29 @@ test("read-only checks never ask for registration, and only an explicit bound se
   assert.equal((await f.post(register, selection, origin)).status, 200);
   assert.equal(registrations, 1);
   assert.equal(probes, 2);
+});
+
+test("a demo registration needs the same explicit capability and origin as dev", async (t) => {
+  const auth = { ...dev, APP_ENV: "demo" };
+  const origin = { origin: dev.PUBLIC_APP_ORIGIN };
+  const disabled = await fixture(t, { auth });
+  assert.equal((await disabled.post(register, selection, origin)).status, 404);
+  let registrations = 0;
+  const enabled = await fixture(t, {
+    auth,
+    handlers: {
+      registration: async () =>
+        some(async () => {
+          registrations++;
+          return { status: "retry", reason: "INDEXING" };
+        }),
+    },
+  });
+  assert.equal((await enabled.post(register, selection)).status, 403);
+  assert.equal((await enabled.post(check, { ...selection, readOnly: true })).status, 200);
+  assert.equal(registrations, 0);
+  assert.equal((await enabled.post(register, selection, origin)).status, 200);
+  assert.equal(registrations, 1);
 });
 
 test("Preview authentication binds the allowlisted release and staging-only approval evidence", async (t) => {

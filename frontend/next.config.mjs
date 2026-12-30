@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 export default function config(phase) {
   const serving = phase === "phase-development-server" || phase === "phase-production-server";
   // Split requests verify the remote runtime. Vercel does not run the local launcher.
-  const split = process.env.APP_ENV === "dev" || process.env.APP_ENV === "stage";
+  const split = ["dev", "stage", "demo"].includes(process.env.APP_ENV);
   if (serving && !split && (!process.env.RPC_URL || process.env.FUSION_PREFLIGHT_COMPLETE !== "1")) {
     throw new Error("Run the validated frontend launcher with RPC_URL configured.");
   }

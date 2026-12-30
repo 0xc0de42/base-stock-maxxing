@@ -22,7 +22,7 @@ test("the server settings of the local app are typed and leave the publishing se
 test("any APP_ENV asks for a split deployment, which refuses the local app's settings", () => {
   const loaded = loadFrontendEnv(splitEnvironment);
   assert(loaded.kind === "ok" && loaded.value.APP_ENV === "dev");
-  assert.equal(loaded.value.BACKEND_URL, "http://gateway:8080");
+  assert.equal(loaded.value.BACKEND_URL, "http://backend:3001");
   assert.deepEqual(loadFrontendEnv({ ...localEnvironment, APP_ENV: "dev" }), refused("INVALID_SETTING", "RPC_URL"));
   for (const APP_ENV of ["", "prod"])
     assert.deepEqual(loadFrontendEnv({ ...splitEnvironment, APP_ENV }), refused("INVALID_SETTING", "APP_ENV"));
@@ -109,4 +109,19 @@ test("a service request that can't be prepared is a failed request, and nothing 
   assert.deepEqual(await http.send({ url: "/api/v1/health", ...limits }), failed);
   assert.deepEqual(await http.read({ url: "/api/v1/health", ...limits }, z.unknown()), failed);
   assert.equal(sent, 0);
+});
+
+test("direct demo and dev bindings reject alternate services and private node ports", () => {
+  const demo = { ...splitEnvironment, APP_ENV: "demo", APP_HOST: "127.0.0.1", BACKEND_URL: "http://127.0.0.1:3001" };
+  const loaded = loadFrontendEnv(demo);
+  assert(loaded.kind === "ok" && loaded.value.APP_ENV === "demo");
+  assert.equal(loaded.value.BACKEND_AUTH_MODE, "token");
+  assert.equal(loaded.value.WALLET_RPC_URL, "http://127.0.0.1:8546");
+  for (const env of [demo, splitEnvironment]) {
+    for (const BACKEND_URL of ["http://gateway:8080", "http://other:3001"])
+      assert.deepEqual(loadFrontendEnv({ ...env, BACKEND_URL }), refused("INVALID_SETTING", "BACKEND_URL"));
+    for (const WALLET_RPC_URL of ["http://127.0.0.1:8545", "http://127.0.0.1:18567", "http://anvil:8545"])
+      assert.deepEqual(loadFrontendEnv({ ...env, WALLET_RPC_URL }), refused("INVALID_SETTING", "WALLET_RPC_URL"));
+    assert.deepEqual(loadFrontendEnv({ ...env, BACKEND_SERVICE_TOKEN: "" }), refused("INVALID_SETTING", "BACKEND_SERVICE_TOKEN"));
+  }
 });

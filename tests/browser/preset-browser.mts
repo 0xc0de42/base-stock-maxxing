@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethers";
-import { routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
+import { routeCheckSchema, routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
 import { localV4Markets } from "../../packages/catalog-domain/src/local-clanker-markets.js";
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
 import { prunedRegistration, save } from "../helpers/preset-evidence.mts";
@@ -93,11 +93,11 @@ async function browse(page: Page) {
   await capture(page, directory, "discovery");
   if (mode === "register") {
     const [response] = await Promise.all([
-      page.waitForResponse(new URL("/api/v1/assets/route-check", origin).href), pick.click(),
+      page.waitForResponse(new URL("/api/v1/assets/route-register", origin).href), pick.click(),
     ]);
     const status = routeStatusSchema.parse(await response.json());
     save(directory + "/route-response.json", status);
-    if (status.status !== "ready") assert.fail(status.reason);
+    if (status.status !== "ready") assert.fail(status.status === "registration_required" ? "REGISTRATION_REQUIRED" : status.reason);
     await expect(pick).toHaveAttribute("aria-selected", "true", { timeout: 90_000 });
     await expect(page.getByLabel("Selected asset funding routes")).toContainText(": Ready", { timeout: 90_000 });
     await capture(page, directory, "registered");
@@ -123,7 +123,11 @@ async function run(browser: Browser, fork: PresetFork) {
   const { page } = creator;
   monitor(page);
   let requests = 0;
-  await page.route("**/api/v1/assets/route-check", async route => {
+  await page.route("**/api/v1/assets/route-check", route => {
+    const parsed = routeCheckSchema.safeParse(route.request().postDataJSON());
+    return parsed.success ? route.continue() : route.abort("blockedbyclient");
+  });
+  await page.route("**/api/v1/assets/route-register", async route => {
     const parsed = routeRequestSchema.safeParse(route.request().postDataJSON());
     if (mode !== "register" || !parsed.success || getAddress(parsed.data.token) !== token ||
       getAddress(parsed.data.factory) !== registry || getAddress(parsed.data.executor) !== executor || requests++ !== 0)
