@@ -168,10 +168,13 @@ test("PostgreSQL 16 bootstrap, migration, publication and teardown", async (t) =
     await denied(ponder, "CREATE OR REPLACE VIEW chain_v1.stream_head AS SELECT 1");
 
     await reader.query(
-      `INSERT INTO chain_ops.verified_head VALUES
-      ('dev:fork-1', 'runtime', 7, $1, now(), now() + interval '1 minute'),
-      ('other', 'runtime', 7, $1, now(), now() + interval '1 minute')`,
-      [hash],
+      `INSERT INTO chain_ops.verified_head
+        (scope_id,runtime_generation,block_number,block_hash,verified_at,expires_at,generation_id,
+         chain_id,profile,instance_id,deployment_hash,manifest_hash,factory,executor,block_timestamp)
+       SELECT scope_id,repeat('a',64),7,$1,now(),now()+interval '1 minute',generation_id,
+              31337,'fixture',$1,$1,$1,$2,$3,100
+       FROM (VALUES ('dev:fork-1','gen-1'),('other','gen-1'),('dev:fork-1','stale')) AS rows(scope_id,generation_id)`,
+      [hash, factory, vault],
     );
     await denied(fusion, "SELECT * FROM chain_ops.verified_head");
     await denied(fusion, "DELETE FROM chain_ops.active_head");

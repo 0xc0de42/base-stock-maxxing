@@ -277,9 +277,12 @@ test("canonical PostgreSQL history agrees with complete replay and preserves obs
   async function observe(height: number, at: number, price: number, vault = parent) {
     const { block, mark } = sample(height, at, price, vault);
     await reader.query(
-      `INSERT INTO chain_ops.verified_head VALUES ($1,$2,$3,$4,now(),now()+interval '1 hour')
-      ON CONFLICT (scope_id) DO UPDATE SET block_number=$3,block_hash=$4`,
-      [scope.scopeId, store.runtimeGeneration, height, block.hash],
+      `INSERT INTO chain_ops.verified_head
+        (scope_id,runtime_generation,block_number,block_hash,verified_at,expires_at,generation_id,
+         chain_id,profile,instance_id,deployment_hash,manifest_hash,factory,executor,block_timestamp)
+       VALUES ($1,$2,$3,$4,now(),now()+interval '1 minute',$5,31337,'fixture',$6,$6,$6,$7,$8,$9)
+       ON CONFLICT (scope_id,generation_id) DO UPDATE SET block_number=$3,block_hash=$4,block_timestamp=$9`,
+      [scope.scopeId, store.runtimeGeneration, height, block.hash, scope.generationId, digest(1), active, buyer, at],
     );
     requireOk(await saveMarks(store, block, [mark]));
     requireOk(await saveMarks(store, block, [{ ...mark, backing: none() }]));
@@ -331,6 +334,14 @@ test("canonical PostgreSQL history agrees with complete replay and preserves obs
       assert.deepEqual(await readHistory(store, anchor(2)), err({ code: "COVERAGE_GAP" }));
       assert.deepEqual(
         await saveMarks({ ...store, runtimeGeneration: "cd".repeat(32) }, sample(2, start + 1, 10).block, [mark]),
+        err({ code: "HEAD_UNAVAILABLE" }),
+      );
+      assert.deepEqual(
+        await saveMarks({ ...store, generationId: "other" }, sample(2, start + 1, 10).block, [mark]),
+        err({ code: "HEAD_UNAVAILABLE" }),
+      );
+      assert.deepEqual(
+        await saveMarks(store, { ...sample(2, start + 1, 10).block, timestamp: start + 2 }, [mark]),
         err({ code: "HEAD_UNAVAILABLE" }),
       );
       await advance(

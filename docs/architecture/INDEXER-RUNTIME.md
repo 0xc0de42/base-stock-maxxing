@@ -10,9 +10,11 @@ Use Node 22 (at least 22.12) or Node 24, Anvil on `PATH` (CI uses Foundry v1.5.1
 docker --host=unix:///var/run/docker.sock pull postgres:16-bookworm
 npm run compile
 npm run build:indexer
+npm run build:reader
 npm run test:indexer
 npm run test:indexer:db
 npm run test:indexer:integration
+npm run test:indexer:reader
 ```
 
 The unit tests include loopback HTTP fixtures. The database tests use synthetic chain rows to check PostgreSQL permissions, publication and recovery. The integration test starts a fresh Anvil chain (31337), Ponder and separate Fusion workers. PostgreSQL 16 uses a disposable container, generated credentials and a temporary in-memory data directory. Listeners bind to loopback on assigned ports. Test teardown stops the children and removes the database. No operator configuration or fork credentials are required.
@@ -37,6 +39,14 @@ During backfill, `/sql/db` can return a shorter history while `/sql/live` return
 The [publisher](../../packages/indexer/db/migrate.ts) gives `migrator` access to named columns on Ponder-owned tables. The `fusion` and `chain_reader` logins can select from `chain_v1` views restricted to the published scope, generation and stream. Fusion has no direct grants on physical chain or private sync tables. It commits job intents, rewind anchors and cursor progress together in `fusion_app`. The cursor acknowledges scheduled work. Use the canonical view for completed metadata.
 
 The test worker restricts Node TCP connections to its PostgreSQL and Ponder endpoints. It reads indexed names and symbols without fetching IPFS, signing or submitting transactions. The fixture exercises one local factory. It does not test staging history, live Base, route registration, production network isolation or the socket mounts below. The [consumer settings](../../backend/src/indexing/settings.ts), [reader settings](../../packages/indexer/reader/settings.ts), [Ponder settings](../../packages/indexer/settings.ts) and [fork policy](../../backend/src/indexing/fork-policy.ts) define the candidate boundaries.
+
+## Independent chain reader
+
+Run the bundled worker with `node backend/dist/reader.mjs` in the isolated reader environment below. Supply `CHAIN_READER_MANIFEST` as strict JSON containing `profile`, the 64-hex public `runtimeGeneration`, ordered [local sources](../../packages/indexer/src/sources.ts), `multicallCodeHash` and `settlementCodeHash`. Use the field name `sources` for that array. Profiles `demo`, `dev` and `stage` require a `pin` with `blockNumber`, `blockHash` and `instance`, policy 1 on the active factory and Base USDC. The isolated `fixture` requires `instanceId` and a non-forked Anvil. The [worker](../../packages/indexer/reader/runtime.ts) checks chain 31337, instance, pin, deployment receipts, bindings and bytecode independently of Ponder. It rechecks canonical hashes before accepting samples.
+
+Migration 003 expires the old head leases. The reader checks the head every five seconds and issues a 30-second lease scoped to the manifest, runtime and index generation. It samples listed stocks and up to 128 known vaults per page, continuing the next page on the next tick. Successful reads are reusable at the same hash. Optional failures stay explicit. Raw rows in `chain_ops.asset_observation` can lead the index. Fusion reads `chain_ops.canonical_observation` only with a fresh `chain_ops.active_head` and an exact indexed block number, hash and timestamp. Lost head ancestry invalidates that generation's evidence.
+
+The [reader integration test](../../tests/integration/indexer-reader.test.mts) runs without a wallet listener. It compares pinned Multicall3 values with direct reads, measures cold and repeated aggregate counts and exercises delayed index publication. It does not measure live upstream fork cache costs.
 
 ## Current profiles
 

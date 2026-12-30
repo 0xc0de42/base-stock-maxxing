@@ -61,6 +61,7 @@ async function transaction(
 const migrations = [
   [1, "001-consumer.sql"],
   [2, "002-history.sql"],
+  [3, "003-reader.sql"],
 ] as const;
 
 export async function migrateConsumer(migratorUrl: string): Promise<MigrationResult> {
@@ -145,10 +146,26 @@ export async function publishChainViews(
     }
     await db.query(`
       CREATE OR REPLACE VIEW chain_ops.active_head WITH (security_barrier = true) AS
-      SELECT scope_id, runtime_generation, block_number, block_hash, verified_at, expires_at
-      FROM chain_ops.verified_head WHERE scope_id = ${scope}
+      SELECT scope_id, runtime_generation, block_number, block_hash, verified_at, expires_at,
+             generation_id, chain_id, profile, instance_id, pin_number, pin_hash,
+             deployment_hash, manifest_hash, factory, executor, block_timestamp
+      FROM chain_ops.verified_head WHERE scope_id = ${scope} AND generation_id = ${generation}
+        AND NOT invalidated AND verified_at <= now() AND expires_at > now()
     `);
-    await db.query("GRANT SELECT ON chain_ops.active_head TO fusion");
+    await db.query(`
+      CREATE OR REPLACE VIEW chain_ops.canonical_observation WITH (security_barrier = true) AS
+      SELECT o.scope_id, o.generation_id, o.runtime_generation, o.manifest_hash,
+             o.block_number, o.block_timestamp, o.block_hash, o.asset, o.source,
+             o.method, o.argument, o.measured_at, o.raw_value, o.failure
+      FROM chain_ops.asset_observation o
+      JOIN chain_ops.active_head h USING (scope_id,generation_id,runtime_generation,manifest_hash)
+      JOIN chain_v1.checkpoint c ON c.scope_id=o.scope_id AND c.generation_id=o.generation_id
+        AND c.stream_id='local' AND c.through_block=o.block_number AND c.through_hash=o.block_hash
+        AND c.through_timestamp=o.block_timestamp
+      WHERE o.block_number <= h.block_number
+        AND (o.block_number < h.block_number OR o.block_hash=h.block_hash)
+    `);
+    await db.query("GRANT SELECT ON chain_ops.active_head, chain_ops.canonical_observation TO fusion");
     await db.query(await readFile(new URL("./canonical-enrichment.sql", import.meta.url), "utf8"));
 
     // Compare the caller's HTTP boundary with the candidate in this same

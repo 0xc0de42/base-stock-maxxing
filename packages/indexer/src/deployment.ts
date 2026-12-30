@@ -16,7 +16,7 @@ import { blockHash, type LocalSource } from "./sources.js";
 
 export type Head = { number: bigint; hash: Hash };
 export type LocalSettings = Extract<IndexerSettings, { mode: "local" }>;
-type DeploymentFailure = {
+export type DeploymentFailure = {
   code:
     | "FACTORY_DEPLOYMENT_MISMATCH"
     | "FACTORY_ANCHOR_MISMATCH"
@@ -87,7 +87,7 @@ async function validIdentity(settings: LocalSettings, client: BindingClient): Pr
   );
 }
 
-async function verifyDeployment(
+export async function verifyDeployment(
   client: BindingClient,
   head: Head,
   source: LocalSource,

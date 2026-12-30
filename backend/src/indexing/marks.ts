@@ -37,8 +37,9 @@ export function saveMarks(
       return invalid;
     const verified = await db.query(
       `SELECT 1 FROM chain_ops.active_head WHERE scope_id=$1 AND runtime_generation=$2
-       AND block_number=$3 AND block_hash=$4 AND verified_at <= clock_timestamp() AND expires_at > clock_timestamp()`,
-      [store.scopeId, store.runtimeGeneration, number, hash],
+       AND block_number=$3 AND block_hash=$4 AND generation_id=$5 AND block_timestamp=$6
+       AND verified_at <= clock_timestamp() AND expires_at > clock_timestamp()`,
+      [store.scopeId, store.runtimeGeneration, number, hash, store.generationId, timestamp],
     );
     if (verified.rowCount !== 1) return err({ code: "HEAD_UNAVAILABLE" });
     const saved = await db.query(
