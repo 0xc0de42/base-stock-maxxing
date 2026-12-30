@@ -4,6 +4,7 @@ import path = require("node:path");
 import { spawn } from "node:child_process";
 import { mnemonic as publicMnemonic } from "./accounts.cts";
 import { createLocalRpcQueue } from "./local-rpc.cts";
+import { openForkOperations } from "./fork-ops.cts";
 import { startWalletListener } from "./wallet-listener.cts";
 import { checkBackendHealth, statusSocket } from "./wallet-transport.cts";
 import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
@@ -210,12 +211,23 @@ async function main() {
         node.once("close", () => server.close());
         if (indexed && (profile === "demo" || profile === "dev" || profile === "stage")) {
           server.once("listening", () => {
-            const wallet = startWalletListener({
-              pin: { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash },
+            const deployment = {
+              pin: { chainId: 8453 as const, blockNumber: fork.blockNumber, blockHash: fork.blockHash },
               pinFile: settings.FUSION_BASE_FORK_FILE,
               deploymentFile: path.join(root, "indexed.json"),
               runtimeSocket: statusSocket(profile, "runtime"),
-            }, queue, { host: profile === "dev" ? "0.0.0.0" : "127.0.0.1", port: 8546 });
+            };
+            if (profile !== "demo") {
+              void openForkOperations(deployment, queue, process.env).then((opened) => {
+                if (opened.kind === "error") {
+                  console.error("Private fork operations disabled.", opened.error);
+                  return;
+                }
+                if (!server.listening) opened.value.close();
+                else node.once("close", () => opened.value.close());
+              }).catch(() => console.error("Cannot start private fork operations."));
+            }
+            const wallet = startWalletListener(deployment, queue, { host: profile === "dev" ? "0.0.0.0" : "127.0.0.1", port: 8546 });
             wallet.once("error", () => console.error("Cannot start the restricted wallet listener."));
             node.once("close", () => wallet.close());
           });

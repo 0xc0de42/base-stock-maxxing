@@ -124,7 +124,7 @@ interface Pending {
   release(): void;
 }
 
-type WalletWork = { kind: "verify" } | { kind: "forward"; body: string };
+type WalletWork = { kind: "verify" } | { kind: "forward"; body: string } | { kind: "register" };
 type QueueError = "QUEUE_FULL" | "QUEUE_TIMEOUT";
 export interface LocalRpcQueue {
   server: http.Server;
@@ -189,7 +189,7 @@ export function createLocalRpcQueue(internalPort: number, policy: QueuePolicy): 
       }
       const pending: Pending = {
         task: some({
-          mode: work.kind === "verify" ? "exclusive" : classify(Buffer.from(work.body)),
+          mode: work.kind === "verify" ? "exclusive" : work.kind === "register" ? "submission" : classify(Buffer.from(work.body)),
           async run() {
             try {
               resolve(await run(internalPort));

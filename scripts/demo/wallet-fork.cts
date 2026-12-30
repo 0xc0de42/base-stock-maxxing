@@ -21,11 +21,12 @@ const receipt = z.object({
   hash,
 });
 const evidence = z.object({ receipts: z.array(receipt), fork: z.unknown(), instance: hash.optional() });
-interface Deployment {
+export interface Deployment {
   runtime: PublicRuntime;
   savedInstance?: string;
   anchorHash: string;
   factoryReceipt: z.output<typeof receipt>;
+  executorReceipt?: z.output<typeof receipt>;
 }
 export interface WalletBinding {
   generation: string;
@@ -75,6 +76,7 @@ export async function walletDeployment(
     savedInstance: saved.data.instance,
     anchorHash: anchor.blockHash,
     factoryReceipt,
+    executorReceipt: saved.data.receipts.find((r) => r.address === manifest.contracts.executor.toLowerCase()),
   });
 }
 
@@ -85,7 +87,7 @@ const replies = z.array(
 const metadata = z.object({
   chainId: z.literal(31337),
   instanceId: hash,
-  forkedNetwork: z.object({ forkBlockNumber: z.int().positive() }),
+  forkedNetwork: z.object({ forkBlockNumber: z.int().positive(), forkBlockHash: hash.optional() }),
 });
 const code = z.string().regex(/^0x(?:[0-9a-f]{2})+$/i);
 
@@ -146,6 +148,7 @@ export async function verifyWalletFork(
   if (
     !meta.success ||
     meta.data.forkedNetwork.forkBlockNumber !== pin.blockNumber ||
+    (meta.data.forkedNetwork.forkBlockHash !== undefined && meta.data.forkedNetwork.forkBlockHash !== pin.blockHash) ||
     (deployment.savedInstance !== undefined && deployment.savedInstance !== meta.data.instanceId)
   )
     return unavailable;
