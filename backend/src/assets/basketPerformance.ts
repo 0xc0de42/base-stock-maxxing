@@ -10,8 +10,11 @@ import {
   optionSchema,
   some,
   type AssetRow,
+  type AssetObservationContext,
   type BasketHistory,
+  type Option,
 } from "@fusion/catalog-contracts";
+import type { BlockRef } from "../../../packages/fusion-read/src/types";
 import type { FusionCollection } from "./fusion";
 import type { Ledger } from "./basketTrades";
 import { missing } from "./normalize";
@@ -31,7 +34,11 @@ export interface TimedMark {
 }
 
 const method = "stored-route-spot-backing";
-function nav(mark: Mark): Fraction | undefined {
+export interface PerformanceSample {
+  mark: { backing: Mark["backing"]; basket: Pick<Mark["basket"], "block" | "supply"> };
+  atMs: number;
+}
+function nav(mark: PerformanceSample["mark"]): Fraction | undefined {
   const { supply } = mark.basket;
   if (mark.backing.kind === "none" || supply.kind === "none" || !BigInt(supply.value)) return;
   const { n, d } = mark.backing.value;
@@ -42,12 +49,29 @@ function percent(start: Fraction, end: Fraction) {
     b = end.n * start.d;
   return formatUnits(((b - a) * 100n * 10n ** 18n) / a, 18);
 }
-type Series = TimedMark[];
-function performance(series: Series, isolated: boolean, endMs: number, endHash: string, row: AssetRow) {
-  const primary = row.valuation.primary;
+/** The offline recovery audit and the API use identical baseline and chart rules. */
+export function basketPerformance(
+  samples: readonly PerformanceSample[],
+  launch: { block: number; supply: bigint; isolated: boolean },
+  head: BlockRef,
+  primary: Option<AssetObservationContext>,
+) {
+  const series: PerformanceSample[] = [];
+  for (const sample of samples) {
+    // Fork restores can advance the height while moving the clock backwards.
+    while (series.length && series[series.length - 1].atMs >= sample.atMs) series.pop();
+    series.push(sample);
+  }
+  const supply = series[0]?.mark.basket.supply;
+  const isolated =
+    launch.isolated &&
+    series[0]?.mark.basket.block.number === String(launch.block) &&
+    supply.kind === "some" &&
+    BigInt(supply.value) === launch.supply;
+  const endMs = head.timestamp * 1000;
   const last = series.at(-1);
   const end =
-    last?.atMs === endMs && last.mark.basket.block.hash === endHash && primary.status === "available"
+    last?.atMs === endMs && last.mark.basket.block.hash === head.hash && primary.kind === "some"
       ? nav(last.mark)
       : undefined;
   const points: BasketHistory["points"] = [];
@@ -55,15 +79,15 @@ function performance(series: Series, isolated: boolean, endMs: number, endHash: 
     const value = nav(mark);
     if (value) points.push({ block: mark.basket.block, atMs, navPerShareUsdc: usdc(value) });
   }
-  function change(start?: Series[number]): BasketHistory["sinceLaunch"] {
+  function change(start?: PerformanceSample): BasketHistory["sinceLaunch"] {
     if (!start || start.atMs >= endMs) return missing("insufficient-history");
     const base = nav(start.mark);
-    if (!base || !end || !last || primary.status !== "available") return missing("incomplete-valuation");
+    if (!base || !end || !last || primary.kind === "none") return missing("incomplete-valuation");
     if (!base.n) return { status: "unavailable", reason: "zero-starting-value" };
     return {
       status: "available",
       context: {
-        ...primary.context,
+        ...primary.value,
         derivation: { kind: "derived", method, inputs: [start.mark.basket.block.hash, last.mark.basket.block.hash] },
       },
       value: {
@@ -136,13 +160,11 @@ export function applyBasketHistory(
     )
   )
     return err({ code: "COVERAGE_GAP" });
-  const history = new Map<string, Series>();
+  const history = new Map<string, TimedMark[]>();
   for (const { mark, atMs } of samples) {
     const launch = launches.get(mark.address);
     if (!launch || launch.factory !== mark.factory || BigInt(mark.basket.block.number) < BigInt(launch.block)) continue;
     const series = history.get(mark.address) ?? [];
-    // Fork restores can advance the height while moving the clock backwards.
-    while (series.length && series[series.length - 1].atMs >= atMs) series.pop();
     series.push({ mark, atMs });
     history.set(mark.address, series);
   }
@@ -153,13 +175,13 @@ export function applyBasketHistory(
       volume = baskets?.get(id),
       series = history.get(id) ?? [];
     if (e.kind !== "fusion" || !launch || launch.factory !== e.factory?.toLowerCase()) return row;
-    const supply = series[0]?.mark.basket.supply;
-    const isolated =
-      launch.isolated &&
-      series[0]?.mark.basket.block.number === String(launch.block) &&
-      supply.kind === "some" &&
-      BigInt(supply.value) === launch.supply;
-    const { returns, ...metrics } = performance(series, isolated, endMs, head.hash, row);
+    const primary = row.valuation.primary;
+    const { returns, ...metrics } = basketPerformance(
+      series,
+      launch,
+      head,
+      primary.status === "available" ? some(primary.context) : none(),
+    );
     if (!volume)
       return {
         ...row,
