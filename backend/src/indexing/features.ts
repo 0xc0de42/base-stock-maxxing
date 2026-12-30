@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@fusion/catalog-contracts";
 import type { ForkProfile } from "../../../packages/catalog-contracts/src/fork-operations.js";
 import type { PublicRuntime } from "../../../packages/fusion-read/src/publicRuntime.js";
 import type { Store } from "./database.js";
@@ -20,4 +21,15 @@ export interface IndexedFeatures {
     operation: "catalog" | "simulate",
     input: unknown,
   ): Promise<{ status: number; body: unknown }>;
+}
+
+/** Use the public deployment origin, keeping the reader's private instance ID internal. */
+export function indexedExecution({ fork }: IndexedContext): ExecutionContext {
+  return {
+    kind: "fork",
+    chainId: fork.chainId,
+    sourceChainId: 8453,
+    instanceId: fork.factory + ":" + fork.deploymentHash,
+    forkBlock: { number: String(fork.pinNumber), hash: fork.pinHash },
+  };
 }

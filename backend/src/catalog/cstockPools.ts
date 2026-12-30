@@ -1,4 +1,5 @@
-import { getAddress, isAddress, ZeroAddress } from "ethers";
+import { getAddress, isAddress } from "ethers/address";
+import { ZeroAddress } from "ethers/constants";
 import { z } from "zod";
 import { addressSchema, err, ok, type Result } from "@fusion/catalog-contracts";
 import listed from "./cstockListing.json";

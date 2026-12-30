@@ -82,7 +82,9 @@ async function initialize(
   return migrated.kind === "error" ? migrated : ok(urls);
 }
 
-export async function startPostgres(): Promise<Result<PostgresFixture, FixtureError>> {
+export async function startPostgres({ sizeMb = 512 }: { sizeMb?: 512 | 1024 } = {}): Promise<
+  Result<PostgresFixture, FixtureError>
+> {
   const adminPassword = password();
   const started = docker(
     "run",
@@ -94,7 +96,7 @@ export async function startPostgres(): Promise<Result<PostgresFixture, FixtureEr
       "--publish",
       "127.0.0.1::5432",
       "--tmpfs",
-      "/var/lib/postgresql/data:rw,size=512m",
+      `/var/lib/postgresql/data:rw,size=${sizeMb}m`,
       "--env",
       "POSTGRES_PASSWORD",
       "--env",

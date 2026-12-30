@@ -1,14 +1,9 @@
 import { createLogger, processWriter } from "../config/logger.js";
+import { indexedAssets } from "./assets.js";
 import { startApplication } from "./application.js";
 import { loadApplicationSettings } from "./config.js";
 import type { IndexedFeatures } from "./features.js";
 import { indexedNested } from "./nested.js";
-
-// Unavailable features must fail closed, without provider or legacy fallbacks.
-const features: IndexedFeatures = {
-  assets: async () => Response.json({ code: "INDEX_UNAVAILABLE" }, { status: 503 }),
-  nested: indexedNested,
-};
 
 const write = processWriter();
 function fatal(cause: unknown): never {
@@ -25,6 +20,7 @@ async function main() {
   }
   const settings = config.value;
   const logger = createLogger({ write, level: settings.http.LOG_LEVEL });
+  const features: IndexedFeatures = { assets: indexedAssets(logger), nested: indexedNested };
   const started = await startApplication(settings, features, logger);
   if (started.kind === "error") {
     logger.error("fusion.start", started.error);

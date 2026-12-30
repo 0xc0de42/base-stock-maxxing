@@ -1,4 +1,5 @@
-import { getAddress, isAddress, ZeroAddress } from "ethers";
+import { getAddress, isAddress } from "ethers/address";
+import { ZeroAddress } from "ethers/constants";
 import { z } from "zod";
 import { addressSchema, nonnegativeDecimalSchema } from "@fusion/catalog-contracts";
 import { BASE_CHAIN_ID, COINBASE_STOCK_ICONS_URL, COINBASE_STOCKS_URL } from "../config/constants";
