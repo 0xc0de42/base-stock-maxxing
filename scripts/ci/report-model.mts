@@ -27,6 +27,7 @@ const job = (category: Category, id: string, label: string, runs = always): Chec
 
 /** Display order. Keep in step with scripts/run.cts suites and groups and the validate.yml step and job ids. */
 export const CHECKS: readonly CheckDefinition[] = [
+  job("be", "changes", "Job selection and applicable source checks"),
   suite("be", "backend", "typecheck:backend", "Backend type check"),
   suite("be", "backend", "format:check:backend", "Backend format check"),
   suite("be", "backend", "lint:backend", "Backend lint"),

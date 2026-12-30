@@ -2,24 +2,32 @@
 
 import { GROUPS, affectedGroups, type Group } from "./integration-groups.mjs";
 
-/** Conditional job ids in validate.yml. Tooling also checks repository layout, so it always runs. */
+/** Conditional job ids in validate.yml. Docs-only PRs check source layout in the selection job. */
 export const JOBS = ["backend", "frontend", "contracts", "tooling", "integration", "image", "infrastructure"] as const;
 export type Job = (typeof JOBS)[number];
-export type Selection = Readonly<Record<Job, boolean> & { groups: readonly Group[]; proposed: readonly Group[] }>;
+export type Selection = Readonly<Record<Job, boolean> & { indexerImages: boolean; groups: readonly Group[]; proposed: readonly Group[] }>;
 
 interface Rule { matches: (file: string) => boolean; jobs: readonly Job[] }
 
 const under = (...prefixes: readonly string[]) => (file: string) => prefixes.some(prefix => file.startsWith(prefix));
 const exactly = (...files: readonly string[]) => (file: string) => files.includes(file);
 
-/**
- * First matching rule wins; order runs from specific to general. The jobs follow imports and build inputs:
- * CI scripts and tests are checked by tooling and do not build the runtime bundles. The frontend unit
- * tests import committed contract ABIs; tsconfig.tools.json type checks all scripts and tests (tooling).
- */
+export function documentationOnly(files: readonly string[]): boolean {
+  return files.length > 0 && files.every(file => (file.startsWith("docs/") && file.endsWith(".md"))
+    || file === "README.md" || file === "AGENTS.md" || file === "THIRD_PARTY_NOTICES.md");
+}
+
+// docker/indexer.Dockerfile has a smaller input set than the combined release image.
+// Unclassified changes bypass this optimization via fullSelection().
+function indexerInput(file: string): boolean {
+  return file.startsWith("packages/") || file.startsWith("docker/") || file.startsWith("deploy/")
+    || file === "backend/src/catalog/cstockListing.json" || file === "tests/unit/catalog/fixtures/clanker-logs.json";
+}
+
 const RULES: readonly Rule[] = [
   { matches: exactly("scripts/ci/change-selection.mts", "scripts/ci/changes.mts", "scripts/ci/integration-groups.mts",
     "scripts/ci/verify-integration.mts", "scripts/ci/integration-evidence.mts"), jobs: ["integration"] },
+  { matches: exactly("scripts/ci/preview-build.mts", "scripts/ci/preview-browser.mts"), jobs: ["frontend"] },
   { matches: under("docs/", "scripts/ci/", "tests/ci/"), jobs: [] },
   { matches: exactly(".github/workflows/validate.yml", ".github/workflows/build-preview.yml",
     ".github/workflows/close-preview.yml", ".github/workflows/expire-previews.yml"), jobs: [] },
@@ -46,13 +54,13 @@ const RULES: readonly Rule[] = [
   { matches: under("deploy/", "docker/"), jobs: ["integration", "image"] },
 ];
 
-function selection(has: (job: Job) => boolean, proposed: readonly Group[], groups: readonly Group[]): Selection {
+function selection(has: (job: Job) => boolean, proposed: readonly Group[], groups: readonly Group[], indexerImages: boolean): Selection {
   return {
     backend: has("backend"), frontend: has("frontend"), contracts: has("contracts"), tooling: has("tooling"),
-    integration: groups.length > 0, proposed, groups, image: has("image"), infrastructure: has("infrastructure"),
+    integration: groups.length > 0, proposed, groups, indexerImages, image: has("image"), infrastructure: has("infrastructure"),
   };
 }
-const every = selection(() => true, GROUPS, GROUPS);
+const every = selection(() => true, GROUPS, GROUPS, true);
 
 /** Every job, for master, weekly and manual runs, and for a PR whose changes cannot be classified. */
 export function fullSelection(): Selection { return every; }
@@ -63,7 +71,7 @@ export function fullSelection(): Selection { return every; }
  */
 export function selectJobs(files: readonly string[], filter: readonly Group[] = []): Selection {
   if (!files.length) return every;
-  const selected = new Set<Job>(["tooling"]);
+  const selected = new Set<Job>(documentationOnly(files) ? [] : ["tooling"]);
   const affected = new Set<Group>();
   for (const file of files) {
     const rule = RULES.find(candidate => candidate.matches(file));
@@ -74,5 +82,5 @@ export function selectJobs(files: readonly string[], filter: readonly Group[] = 
   const proposed = GROUPS.filter(group => affected.has(group));
   // Observe by default. Groups become eligible to skip one at a time after comparison.
   const groups = selected.has("integration") ? GROUPS.filter(group => affected.has(group) || !filter.includes(group)) : [];
-  return selection(job => selected.has(job), proposed, groups);
+  return selection(job => selected.has(job), proposed, groups, selected.has("image") && files.some(indexerInput));
 }

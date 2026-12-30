@@ -55,11 +55,11 @@ test("checks of jobs skipped by change selection read as skipped and do not fail
     "UI faults stay in their section",
   ]);
   const body = renderReport(inputs);
-  assert.match(body, /^## ✅ Fusion CI: 35 of 35 checks passed, 8 skipped$/m);
+  assert.match(body, /^## ✅ Fusion CI: 36 of 36 checks passed, 8 skipped$/m);
   assert.match(body, /⏭️ Frontend type check/);
   // A job that ran but left a suite unrecorded is still a failure, not a skip.
   const { "test:catalog": _c, ...withoutCatalog } = withoutFrontend;
-  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 34 of 35 checks passed, 8 skipped$/m);
+  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 35 of 36 checks passed, 8 skipped$/m);
 });
 
 test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {

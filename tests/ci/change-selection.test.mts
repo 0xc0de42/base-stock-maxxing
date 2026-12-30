@@ -7,7 +7,7 @@ const selected = (files: readonly string[]) => {
   return JOBS.filter((job: Job) => selection[job]);
 };
 
-test("each area selects its own jobs plus the always-on tooling job", () => {
+test("each application area selects its own jobs plus tooling", () => {
   assert.deepEqual(selected(["backend/src/indexing/main.ts"]), ["backend", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["contracts/src/FusionVault.sol"]), ["frontend", "contracts", "tooling", "integration", "image"]);
@@ -28,8 +28,10 @@ test("indexer and migration fixtures run the backend checks without a frontend p
   assert.deepEqual(selected(["scripts/baseline/run.mts"]), ["backend", "tooling", "image"]);
 });
 
-test("documentation-only changes run only the repository layout and tooling checks", () => {
-  assert.deepEqual(selected(["docs/architecture/CI-CD.md", "README.md"]), ["tooling"]);
+test("docs-only PRs check source layout in the selection job", () => {
+  assert.deepEqual(selected(["docs/architecture/CI-CD.md", "README.md"]), []);
+  assert.deepEqual(selected(["docs/script.ts"]), ["tooling"]);
+  assert.deepEqual(selected(["docs/guide.md", "scripts/ci/report.mts"]), ["tooling"]);
 });
 
 test("unknown workflow, root configuration, shared helpers, unknown paths and an empty diff select every job", () => {
@@ -63,4 +65,14 @@ test("test-only changes keep their suites and protect fixtures copied into the i
   assert.deepEqual(selected(["tests/integration/reader.test.mts"]), ["tooling", "integration"]);
   assert.deepEqual(selected(["tests/unit/tooling/example.test.cts"]), ["tooling"]);
   assert.deepEqual(selected(["tests/unit/catalog/fixtures/clanker-logs.json"]), ["backend", "tooling", "image"]);
+});
+
+test("private Docker targets follow the independent indexer inputs", () => {
+  for (const path of ["frontend/app/globals.css", "contracts/test/a.js", "backend/src/http/app.ts"]) {
+    assert.equal(selectJobs([path]).image, true);
+    assert.equal(selectJobs([path]).indexerImages, false);
+  }
+  for (const path of ["docker/indexer.Dockerfile", "packages/indexer/src/main.ts", "package-lock.json",
+    "backend/src/catalog/cstockListing.json", "tests/unit/catalog/fixtures/clanker-logs.json", ".dockerignore"])
+    assert.equal(selectJobs(["frontend/app/globals.css", path]).indexerImages, true);
 });

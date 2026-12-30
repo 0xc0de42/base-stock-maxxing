@@ -36,11 +36,12 @@ async function main(): Promise<Result<Selection, ChangesError>> {
     selection = selectJobs(files, filter.value);
   }
   const lintWorkflows = env.GITHUB_EVENT_NAME !== "pull_request" || files.some(path => path.startsWith(".github/workflows/"));
-  const outputs = JOBS.map(job => `${job}=${selection[job]}\n`).join("") + `groups=${JSON.stringify(selection.groups)}\nlint_workflows=${lintWorkflows}\n`;
+  const outputs = JOBS.map(job => `${job}=${selection[job]}\n`).join("") + `indexer_images=${selection.indexerImages}\ngroups=${JSON.stringify(selection.groups)}\nlint_workflows=${lintWorkflows}\n`;
   const rows = JOBS.map(job => `| ${job} | ${selection[job] ? "run" : "skip"} |`).join("\n");
   const summary = `### Selected validation jobs\n\n${env.GITHUB_EVENT_NAME === "pull_request"
     ? `${files.length} changed file${files.length === 1 ? "" : "s"} against the base branch.` : "Every job runs outside pull requests."}\n\n`
     + `| Job | Selection |\n| --- | --- |\n${rows}\n\n`
+    + `Private indexer images: ${selection.indexerImages ? "build" : "skip"}\n\n`
     + `Affected integration groups: ${selection.proposed.join(", ") || "none"}\n\nRunning: ${selection.groups.join(", ") || "none"}\n`;
   try {
     await appendFile(env.GITHUB_OUTPUT, outputs);

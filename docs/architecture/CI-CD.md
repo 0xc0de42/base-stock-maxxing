@@ -37,8 +37,10 @@ different commit.
 complete PR is classified, not only its latest push. `scripts/ci/change-selection.mts`
 maps paths to jobs; every other event selects every job. Any path no rule names
 (unknown workflows, root package or TypeScript configuration, shared test helpers, the
-script runner) and an empty diff select every job. Tooling always runs because
-it checks repository layout and type checks every script and test.
+script runner) and an empty diff select every job. For Markdown-only changes under `docs/` and the listed root guides,
+the selection job runs `npm run repo:check -- --source-only`. It checks
+source paths and documentation links without installing Hardhat or frontend
+dependencies. All other changes keep the complete tooling checks.
 
 | Changed path | Jobs, besides tooling |
 | --- | --- |
@@ -51,8 +53,9 @@ it checks repository layout and type checks every script and test.
 | Frontend unit tests, browser tests, frontend fixtures and frontend baseline | Frontend |
 | `infra/`, Terraform workflow | Terraform |
 | Integration group definitions, evidence verification and selection scripts | All integration groups |
+| Preview browser and build scripts | Frontend |
 | Other `scripts/ci/`, `tests/ci/`, validation and preview workflows | None |
-| `docs/`, root Markdown | None |
+| Markdown in `docs/`, README, AGENTS, THIRD_PARTY_NOTICES | Source checks only, tooling skipped |
 
 Workflow changes also run checksum-pinned actionlint in the selection job.
 Every non-PR run includes this check. Deployment workflow changes retain full
@@ -89,9 +92,9 @@ evidence from a deliberate skip.
 
 ## Validation evidence
 
-The backend, contracts, frontend, tooling and integration jobs run in parallel
-on separate runners, each installing every locked package tree (catalog and
-frontend tests import contract tooling such as `solc`):
+Contracts and audit install only the root and contracts lockfiles. Backend,
+frontend, tooling and integration install all three trees because tests and
+type checks cross package boundaries. Backend owns the bundle builds.
 
 | Job | Checks |
 | --- | --- |
@@ -171,8 +174,10 @@ after failures. A final workflow cleanup selects only their exact Compose
 labels, including on cancellation. The job uploads a bounded evidence
 projection and redacted diagnostics, never the raw archive-bearing logs.
 
-The Docker job checks the private indexer, reader and migrator build
-targets and builds the combined Linux amd64 deployment image. On master,
+The Docker job builds the combined Linux amd64 deployment image.
+It also checks private indexer, reader and migrator targets on full runs,
+package, deployment and Docker changes and edits to the two copied JSON
+inputs. Frontend-only edits skip these private targets. On master,
 it uploads the deployment image
 as `release-image-${{ github.run_attempt }}`; the publication job consumes the
 artifact from that same attempt rather than rebuilding source after validation.
