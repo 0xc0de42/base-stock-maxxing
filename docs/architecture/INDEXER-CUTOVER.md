@@ -25,7 +25,7 @@ fields and sends the archive URL only through SSH stdin.
    pointers, frontend deployment ID and alias. Save the old deployment files
    and every role's environment **before** installing any new settings.
 2. Close ingress and pause all application and operator writers. Complete the
-   final consistent valuation export with the old release. Reconcile it against
+   [offline valuation export](VALUATION-IMPORT.md) from a consistent copy of the old journal. Reconcile it against
    canonical logs and import only verified observations into the inactive
    generation. Preserve gaps, partial results and exact fractions. Compare
    counts, first observations and return windows. New installations skip the
