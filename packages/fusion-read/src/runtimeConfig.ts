@@ -1,13 +1,9 @@
-import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { fileSetting, flagSetting, hostSetting, integerSetting, portSetting } from "./serviceSettings";
 
-export const integerSetting = (min: number, max: number) =>
-  z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(min).max(max));
-export const fileSetting = z.string().trim().min(1).refine(isAbsolute);
-export const flagSetting = z.enum(["0", "1"]);
-export const hostSetting = z.enum(["127.0.0.1", "0.0.0.0"]);
-export const portSetting = integerSetting(1, 65535);
+export { fileSetting, flagSetting, hostSetting, integerSetting, portSetting };
+
 const origin = z.string().refine((value) => {
   const url = URL.parse(value);
   return url && ["http:", "https:"].includes(url.protocol) && value === url.origin;
@@ -46,7 +42,6 @@ const frontend = sharedSettings
     RPC_MAX_IN_FLIGHT: integerSetting(1, 1000),
     CLANKER_BATCH_MAX_COUNT: integerSetting(1, 1000),
     CLANKER_PREPARE_TIMEOUT_MS: integerSetting(1, 60000),
-    RPC_READS_PER_MINUTE: integerSetting(1000, 1000000),
     METADATA_PUBLISHING: flagSetting,
     PINATA_JWT: z.string().optional(),
   })

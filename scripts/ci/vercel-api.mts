@@ -1,6 +1,7 @@
 import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
 
 /** The sole Vercel project used by the current Fusion staging deployment. */
+export const GITHUB_REPO_ID = 1488484666;
 export const FUSION_PROJECT_ID = "prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp";
 export const FUSION_TEAM_ID = "team_zlrJWICwg8sZmHkIMwlk5hKt";
 export const STAGING_ALIAS = "fusion-stg.vercel.app";
@@ -97,9 +98,12 @@ export function validateProject(value: unknown, bindings: VercelBindings): Resul
   const link = value.link;
   if (value.name !== "fusion" || value.rootDirectory !== "frontend")
     return err({ code: "VERCEL_PROJECT_CONFIGURATION_DRIFT" });
-  // Manual CLI deployments need not have a Git link. If present, it must be our repository.
+  // Vercel may retain the old owner label after a transfer. Verify the immutable
+  // repository ID against the same ID required from the investifi workflow.
+  // An unlinked manual project has no Git metadata to validate.
   if (link !== undefined && link !== null && (!isRecord(link) || link.type !== "github"
-    || link.org !== "0xc0de42" || link.repo !== "base-stock-maxxing"))
+    || link.repoId !== GITHUB_REPO_ID || link.repo !== "base-stock-maxxing"
+    || (link.org !== "investifi" && link.org !== "0xc0de42")))
     return err({ code: "VERCEL_GITHUB_REPOSITORY_MISMATCH" });
   const framework = typeof value.framework === "string" && /^[a-z0-9-]{1,64}$/.test(value.framework) ? value.framework : null;
   const nodeVersion = typeof value.nodeVersion === "string" && /^\d{1,2}\.x$/.test(value.nodeVersion) ? value.nodeVersion : null;
@@ -129,8 +133,8 @@ export function validateCandidate(
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
   // The deployment API's legacy "staging" label also represents Preview. The
-  // running alias and its gateway-verified Preview OIDC identity confirmed this
-  // representation; this does not authorize Production or a custom target.
+  // running alias and its verified Preview OIDC identity confirmed this
+  // representation. Production and custom targets are rejected.
   if (value.target !== null && value.target !== undefined && value.target !== "preview" && value.target !== "staging")
     return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const meta = value.meta;

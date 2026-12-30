@@ -5,14 +5,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileDigest, preparePreviewOutput, previewFiles, readPreviewArtifact } from "../../scripts/ci/preview-artifact.mjs";
 import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewFontStylesheet, previewOutputConfiguration, previewRequestAllowed,
-  staticFilePath, validateCurrentPullRequest, validatePreviewManifest, type PreviewContext } from "../../scripts/ci/preview-policy.mjs";
+  previewUploadDiagnostic, staticFilePath, validateCurrentPullRequest, validatePreviewManifest, type PreviewContext } from "../../scripts/ci/preview-policy.mjs";
 
 const sha = "a".repeat(40), head = "b".repeat(40);
 const context: PreviewContext = { sourceSha: sha, headSha: head, pullRequest: 2, runId: "12345", runAttempt: "1" };
-const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: PREVIEW_REPOSITORY, GITHUB_EVENT_NAME: "pull_request",
+const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: PREVIEW_REPOSITORY, GITHUB_REPOSITORY_ID: "1488484666", GITHUB_EVENT_NAME: "pull_request",
   GITHUB_REF: "refs/pull/2/merge", GITHUB_SHA: sha, GITHUB_RUN_ID: context.runId, GITHUB_RUN_ATTEMPT: "1" };
 const pullRequest = { number: 2, state: "open", merge_commit_sha: sha,
   head: { sha: head, repo: { full_name: PREVIEW_REPOSITORY } }, base: { ref: "master", repo: { full_name: PREVIEW_REPOSITORY } } };
+
+test("failed preview uploads report only the last CLI phase and an allowlisted reason", () => {
+  const project = "Vercel CLI 69.6.0\nRetrieving project…\n";
+  const deploy = project + "Deploying private-team/private-project\n";
+  const privateText = "user@example.test https://private.example.test/?token=secret";
+  assert.deepEqual(previewUploadDiagnostic(project + "Error: Could not retrieve Project Settings. " + privateText),
+    { stage: "project-read", reason: "project-settings" });
+  assert.deepEqual(previewUploadDiagnostic(project + "Error: This directory links to a project in a different team."),
+    { stage: "project-read", reason: "team-mismatch" });
+  for (const [message, reason] of [
+    ["Error: Git author user@example.test must have access to the team private-team on Vercel to create deployments.", "git-author"],
+    ["✗ Can't build deployment dpl_private. The commit author doesn't have access to this team.", "git-author"],
+    ["✗ You do not have access to the specified team.", "access-denied"],
+    ["\x1b[31mError:\x1b[0m Could not access the linked GitHub repository private/name.", "repository"],
+    ["✗ Cannot find the Git commit at " + sha, "git-reference"],
+    ["Error: No prebuilt output found in \".vercel/output\".", "prebuilt-output"],
+    ["✗ Your Team exceeded our fair use limits and has been blocked.", "team-blocked"],
+    ["✗ You have been creating deployments at a very fast pace. Please slow down.", "deployment-limit"],
+    ["Error: Unrecognized provider response", "unclassified"],
+  ]) {
+    assert.deepEqual(previewUploadDiagnostic(deploy + message + "\n" + privateText), { stage: "deploy", reason });
+  }
+  assert.deepEqual(previewUploadDiagnostic("Warning: Forbidden\n" + privateText), { stage: "cli", reason: "unclassified" });
+  assert.deepEqual(previewUploadDiagnostic(""), { stage: "cli", reason: "unclassified" });
+});
 
 test("PR preview identity binds the tested merge, feature head, same repository and current open PR", () => {
   assert.deepEqual(previewContext(environment, { number: 2, pull_request: pullRequest }), { kind: "ok", value: context });
@@ -24,7 +49,7 @@ test("PR preview identity binds the tested merge, feature head, same repository 
     assert.equal(validateCurrentPullRequest({ ...pullRequest, ...changed }, context).kind, "error");
   }
   for (const changed of [{ GITHUB_EVENT_NAME: "push" }, { GITHUB_REF: "refs/heads/master" }, { GITHUB_ACTIONS: undefined },
-    { GITHUB_SHA: "abc" }, { GITHUB_REPOSITORY: "fork/base-stock-maxxing" }])
+    { GITHUB_SHA: "abc" }, { GITHUB_REPOSITORY_ID: "2" }, { GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing" }, { GITHUB_REPOSITORY: "fork/base-stock-maxxing" }])
     assert.equal(previewContext({ ...environment, ...changed }, { number: 2, pull_request: pullRequest }).kind, "error");
   assert.equal(previewContext(environment, { number: 2, pull_request: { ...pullRequest,
     head: { ...pullRequest.head, repo: { full_name: "fork/base-stock-maxxing" } } } }).kind, "error");

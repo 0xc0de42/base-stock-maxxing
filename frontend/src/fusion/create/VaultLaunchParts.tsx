@@ -23,7 +23,7 @@ export function OptionalFields({
   const [open, setOpen] = useState(initiallyOpen);
   return (
     <details open={open} onToggle={(event: { currentTarget: { open: boolean } }) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-xs text-[#9BA19A]">{summary}</summary>
+      <summary className="cursor-pointer text-xs text-muted">{summary}</summary>
       <div className="mt-2">{children}</div>
     </details>
   );

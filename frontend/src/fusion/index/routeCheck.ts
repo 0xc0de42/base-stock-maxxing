@@ -1,12 +1,25 @@
-import { routeStatusSchema, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
+import { routeStatusSchema, type RouteCheck, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import { createHttpClient } from "../../../../packages/http/src/client";
 import { ROUTE_CHECK_MAX_BYTES, ROUTE_CHECK_TIMEOUT_MS } from "../../config/constants";
 
-/** The server accepts an identity only. The client subsequently re-reads the registered route at a canonical block. */
-export async function requestVaultRoute(request: RouteRequest, signal: AbortSignal): Promise<RouteStatus> {
+/** An older server's strict identity schema rejects the extra marker before any submission. */
+export function requestVaultRoute(request: RouteRequest, signal: AbortSignal): Promise<RouteStatus> {
+  return postRoute("route-check", { ...request, readOnly: true }, signal);
+}
+
+/** One submission per explicit selection. An uncertain outcome can only be reconciled with reads. */
+export function registerVaultRoute(request: RouteRequest, signal: AbortSignal): Promise<RouteStatus> {
+  return postRoute("route-register", request, signal);
+}
+
+async function postRoute(
+  operation: "route-check" | "route-register",
+  request: RouteCheck | RouteRequest,
+  signal: AbortSignal,
+): Promise<RouteStatus> {
   const status = await createHttpClient({ fetcher: fetch }).read(
     {
-      url: "/api/v1/assets/route-check",
+      url: "/api/v1/assets/" + operation,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),

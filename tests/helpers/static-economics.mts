@@ -92,7 +92,8 @@ export function previousReview(directory: string, kind: "control" | "buy" | "sel
   const terms = { ...saved, fee, childFee: 0n };
   if (kind === "control") {
     assert.equal(saved.bound, cap);
-    return { ...terms, kind, inline: true, name: "Apple and AX1", symbol };
+    const launch = z.object({ name: z.string().min(1), symbol: z.literal(symbol) }).parse(readJson(directory + "/control-review.json"));
+    return { ...terms, kind, inline: true, ...launch };
   }
   if (kind === "sell") assert.equal(saved.bound, (saved.gross - fee.totalFee) * 9900n / 10_000n);
   return { ...terms, kind, directOnly: true };

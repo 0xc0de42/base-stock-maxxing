@@ -26,7 +26,7 @@ function localRequest(request: Request): boolean {
   );
 }
 
-/** Passes on the removal that the gateway of the stage deployment has verified. */
+/** Passes on the removal that the staging fork launcher has verified. */
 async function stageRemoval(
   request: Request,
   config: StageFrontendEnv,

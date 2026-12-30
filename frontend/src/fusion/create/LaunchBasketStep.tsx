@@ -45,7 +45,6 @@ export function LaunchBasketStep({
     <>
       <Section>
         <div id="launch-assets">
-          <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.sourcesNote")}</p>
           <AssetPicker
             ui={ui}
             data={picker.data}
@@ -79,9 +78,15 @@ export function LaunchBasketStep({
                       {symbol}: {ui.t("launch.route.available")}
                     </li>
                   );
+                if (result?.status === "registration_required")
+                  return (
+                    <li key={asset} className="text-amber-300">
+                      {ui.t("launch.route.reselect", { symbol })}
+                    </li>
+                  );
                 if (result?.status !== "unavailable" && result?.status !== "error")
                   return (
-                    <li key={asset} className="text-[#9BA19A]">
+                    <li key={asset} className="text-muted">
                       {ui.t("launch.route.checking", { symbol })}
                     </li>
                   );
@@ -121,15 +126,12 @@ export function LaunchBasketStep({
                   {ui.t(feeVault ? "vaultLaunch.composition" : "launch.sec.weights")}
                 </h3>
               </div>
-              <p className="mt-1 text-xs leading-5 text-[#9BA19A]">{ui.t("launch.weights.hint")}</p>
               <FillSplit
                 ui={ui}
                 rows={pickRows}
                 values={pickValues}
                 onChange={setPickValues}
-                mustFill
                 fillerLabel={ui.t("launch.weights.unassigned")}
-                fillerHint={ui.t("launch.weights.fillerHint")}
                 locked={locked}
                 onToggleLock={(id) =>
                   setLocked((prev) => {

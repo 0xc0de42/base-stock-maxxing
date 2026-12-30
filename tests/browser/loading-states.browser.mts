@@ -80,7 +80,7 @@ async function script(contents: string): Promise<string> {
   const result = await build({
     stdin: { resolveDir: frontend, loader: "tsx", contents }, tsconfig: path.join(frontend, "tsconfig.json"),
     bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_FUSION_ENV": '""' },
   });
   return result.outputFiles[0].text;
 }

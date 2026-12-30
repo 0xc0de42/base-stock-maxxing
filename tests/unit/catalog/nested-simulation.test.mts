@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Interface, keccak256, toBeHex } from "ethers";
 import { nestedActionSchema, type NestedAction } from "@fusion/catalog-contracts";
-import { createNestedHandler } from "../../../backend/src/nested/http.ts";
-import { atBlock } from "../../../backend/src/nested/read.ts";
-import type { Rpc } from "../../../backend/src/nested/rpc.ts";
-import { createSimulator } from "../../../backend/src/nested/simulation.ts";
-import { factoryAbi, reconcileTrace, tokenAbi, usdc, vaultAbi } from "../../../backend/src/nested/trace.ts";
-import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
-import { silentLogger } from "../../helpers/log.mts";
+import { atBlock } from "../../../packages/indexer/reader/review/read.ts";
+import type { Rpc } from "../../../packages/indexer/reader/review/rpc.ts";
+import { createSimulator } from "../../../packages/indexer/reader/review/simulation.ts";
+import { factoryAbi, reconcileTrace, tokenAbi, usdc, vaultAbi } from "../../../packages/indexer/reader/review/trace.ts";
 
 const sender = toBeHex(1, 20), vault = toBeHex(2, 20), implementation = toBeHex(3, 20);
 const child = toBeHex(4, 20), executor = toBeHex(5, 20), blockHash = toBeHex(1, 32);
@@ -187,31 +181,6 @@ test("a launch is encoded and proved with the terms of its version, and refused 
   assert.deepEqual({ calldataHash, funding, gross: parent.gross, net: parent.net, refund: parent.refund, basket: parent.basket },
     { calldataHash: keccak256(expected), funding: "approved", gross: "1000000", net: "980000", refund: "100000", basket: "7500" });
   assert.deepEqual(await simulate({ ...terms, weights }), { kind: "error", error: { code: "INVALID_ACTION" } });
-});
-
-test("the simulation endpoint serves an indexed plain vault on a local RPC and refuses other deployments", async t => {
-  const factory = toBeHex(6, 20);
-  const manifest = { schemaVersion: 1, issuanceModel: "clanker-vault", executionVersion: 5, routePolicyVersion: 1, chainId: 31337,
-    settlementToken: usdc, deploymentBlock: basePin.blockNumber + 1, preview: toBeHex(7, 20),
-    contracts: { factory, implementation, executor } };
-  const directory = await mkdtemp(join(tmpdir(), "nested-simulation-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = join(directory, "deployment.json");
-  const pinned = { ...action, blockHash: basePin.blockHash };
-  serve(t, { ...wiring(factory), ...holdings(factory) }, () => redemption().trace, basePin.blockHash);
-  async function simulate(deployment: object, endpoint: string) {
-    await writeFile(file, JSON.stringify(deployment));
-    const handle = createNestedHandler(backendSettings({ RPC_URL: endpoint, FUSION_DEPLOYMENT_FILE: file }), basePin, silentLogger);
-    return handle("simulate", pinned, AbortSignal.timeout(5000));
-  }
-  const local = "http://127.0.0.1:1";
-  const reply = await simulate(manifest, local);
-  assert.equal(reply.status, 200);
-  assert.ok("kind" in reply.body && reply.body.kind === "ok", JSON.stringify(reply.body));
-  const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
-  assert.deepEqual(await simulate(manifest, "https://mainnet.base.org"), unavailable);
-  assert.deepEqual(await simulate({ ...manifest, routePolicyVersion: undefined, preview: undefined }, local), unavailable);
-  assert.deepEqual(await simulate({ ...manifest, executionVersion: 4 }, local), unavailable);
 });
 
 test("a simulated approval counts only when reads under its override confirm it", async () => {

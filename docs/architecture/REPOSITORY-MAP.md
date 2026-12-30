@@ -4,19 +4,16 @@
 
 | Location | Responsibility |
 | --- | --- |
-| `backend/src/main.ts` and `backend/src/gateway/main.ts` | Entry points of the catalog and the gateway. Each loads its settings and says how to build its service |
-| `backend/src/bootstrap.ts` | [Start, shutdown and crash policy](CATALOG-SERVER.md#start-shutdown-and-crash-policy) of both processes |
-| `backend/src/startup.ts` | Deployment and fork checks. They return the verified fork pin, which `main.ts` passes to the readers and the launch index |
-| `backend/src/config/env.ts` | Typed settings of both processes, loaded once at start: [catalog](FORK-RUNTIME.md#startup-configuration-by-owner) and [gateway](SPLIT-RUNTIME.md#gateway-settings). The entry points pass them down, and no other backend module reads the environment |
-| `backend/src/config/constants.ts` | Named fixed values that are not settings: chain ids, the gateway's ports, upstreams and shutdown limit, the Vercel issuer and audience, and external service addresses |
-| `backend/src/config/logger.ts` | [Structured logger](CATALOG-SERVER.md#logging) of both processes: one JSON line per event. `bootstrap.ts` creates it and passes it down |
-| `backend/src/decode.ts` | Decoding of untrusted text and bytes: JSON, ABI data and signed transactions that don't decode are absent (`Option`), never an exception |
-| `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
-| `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
-| `backend/src/catalog/` | External catalog providers and catalog queries |
-| `backend/src/catalog/indexer/` | Blockchain event discovery and persistent indexing |
-| `backend/src/catalog/trading-routes/` | Trading path discovery, verification, and background sweeps; these are not HTTP routes |
-| `backend/src/nested/` | Nested basket reads and simulation |
+| `backend/src/indexing/main.ts` and `backend/src/http/fusion.ts` | Direct API, private status listeners and PostgreSQL consumer |
+| `backend/src/indexing/application.ts` | API and worker startup, graceful shutdown and database ownership |
+| `backend/src/indexing/config.ts` and `backend/src/config/fusion.ts` | Strict role settings and service identity |
+| `backend/src/http/` | Direct service authentication, public route dispatch, private status handlers and body limits |
+| `backend/src/assets/` | Asset normalization, snapshot management and portfolio projections |
+| `backend/src/catalog/` | Stock directory, event decoding and fixed market data |
+| `backend/src/indexing/` | PostgreSQL reads, Ponder reconciliation, jobs and route eligibility |
+| `packages/indexer/src/` | Ponder event handlers for the local fork and bounded Base archive |
+| `packages/indexer/reader/` | Verified observations, quote checks and previews |
+| `scripts/demo/runtime.cts` | Fork queue, restricted wallet access and private operations |
 | `frontend/src/config/env.ts` | Typed settings of the Next.js server, loaded once per process: the local app's or a [split deployment's](SPLIT-RUNTIME.md#frontend-settings). Routes take them from here and pass them down, and no other server module reads the environment |
 | `frontend/src/config/publicEnv.ts` | The settings the browser may see (`NEXT_PUBLIC_*` and `NODE_ENV`), each with its rule. No other browser module reads the environment |
 | `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids, request timeouts, request and reply size limits, polling times and external addresses |
@@ -41,20 +38,13 @@ the directory name alone does not establish browser safety.
 
 ## Following an asset request
 
-The Next.js `/api/v1/load` endpoint proxies to the dedicated service. The backend
-HTTP dispatcher calls the asset HTTP handler, which selects the load protocol.
-The load service uses the configured collection to combine providers and chain
-readers, normalize rows, and expose source availability. Index information also
-supports discovery and trading-route checks.
+The Next.js `/api/v1/load` endpoint authenticates to Fusion. The API reads a pinned snapshot and reports which sources are available. It can serve partial data while another source catches up. Wallet requests use the separate restricted fork listener.
 
-Useful entry points, in reading order:
-
-1. [Service construction](../../backend/src/main.ts) and [lifecycle](../../backend/src/bootstrap.ts)
-2. [HTTP dispatch](../../backend/src/http/server.ts)
-3. [Asset HTTP contract handling](../../backend/src/assets/http.ts)
+1. [Service construction](../../backend/src/indexing/main.ts) and [lifecycle](../../backend/src/indexing/application.ts)
+2. [HTTP dispatch](../../backend/src/http/fusion.ts)
+3. [Asset contract handling](../../backend/src/assets/http.ts)
 4. [Load v2 service](../../backend/src/assets/loadV2.ts)
-5. [Collection construction](../../backend/src/assets/configured.ts)
-6. [Aggregation and source caching](../../backend/src/assets/collection.ts)
+5. [Indexed inventory](../../backend/src/indexing/inventory.ts) and [asset collection](../../backend/src/indexing/assets.ts)
 
 See [catalog serving](CATALOG-SERVER.md), [source refresh](SOURCE-REFRESH.md),
 and [load compatibility](LOAD-V2-COMPATIBILITY.md) for behavior and policy.
@@ -78,22 +68,6 @@ Source directories are distinct from generated output and local runtime state.
 Examples include `backend/dist/`, `frontend/.next/`, `test-results/`, and
 `.demo-local/`; these are not locations for application modules.
 
-## Branch scope
+## Indexed runtime
 
-This map describes the demo-seed branch layout. The separate split-runtime work
-at `d1adc1a` adds `backend/src/gateway/`, `deploy/` Compose and environment
-templates, and additional CI checks. Those files are not yet integrated here.
-Its `deploy/` directory owns runtime deployment configuration, whereas
-`scripts/deploy/` contains deployment-record import commands.
-
-This checkout includes validation and master-triggered Lightsail deployment
-wiring. Deployment fails until the split runtime and host prerequisites are
-available. See [CI/CD boundaries and configuration](CI-CD.md); cloud provisioning
-and migration remain separate operations.
-
-## AWS infrastructure
-
-[Lightsail Terraform](../../infra/aws/lightsail/README.md) lives in
-`infra/aws/lightsail/`. It owns the host, static IP and public firewall; application
-release configuration remains separate. See [AWS boundaries](AWS-LIGHTSAIL.md)
-for the Jitter Labs reference, state ownership and validation workflow.
+`packages/indexer/` contains the Ponder project, the independent reader and PostgreSQL migrations. `scripts/indexer/` supplies isolated deployment checks and fixtures. `deploy/` holds the split Compose and ingress definitions. `scripts/deploy/` owns release and recovery tooling. See the [indexer runtime](INDEXER-RUNTIME.md) and [CI/CD boundaries](CI-CD.md).

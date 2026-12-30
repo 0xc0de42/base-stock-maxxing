@@ -34,6 +34,11 @@ export function batchEndpoint(env: Readonly<Record<string, string | undefined>>)
       return err("BATCH_ENDPOINT_INVALID");
     return ok({ kind: "staging", origin: new URL(STAGING_APP_ORIGIN), wallet: wallet.origin });
   }
+  if (env.APP_ENV === "dev" && env.FRONTEND_URL === "http://frontend:3000") {
+    if (rpc.origin !== "http://127.0.0.1:8545" || env.WALLET_RPC_URL !== "http://127.0.0.1:8546" ||
+        env.DEMO_WALLET_RPC_ORIGIN !== undefined) return err("BATCH_ENDPOINT_INVALID");
+    return ok({ kind: "local", origin: new URL(env.FRONTEND_URL), wallet: env.WALLET_RPC_URL });
+  }
   const origin = loopback(env.FRONTEND_URL);
   if (!origin || env.DEMO_WALLET_RPC_ORIGIN !== undefined || origin.origin === rpc.origin) return err("BATCH_ENDPOINT_INVALID");
   return ok({ kind: "local", origin, wallet: rpc.origin });

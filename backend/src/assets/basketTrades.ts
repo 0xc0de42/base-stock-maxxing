@@ -13,6 +13,8 @@ import { Interface } from "ethers";
 import { z } from "zod";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { tryDecode } from "../decode";
+import { classifyTransaction, matchesSeed, type Settlement, type Volume } from "./tradeAccounting";
+export type { Volume } from "./tradeAccounting";
 
 const events = new Interface([
   ...INDEX_FACTORY_ABI,
@@ -32,20 +34,10 @@ export const tradeLog = z.object({
   removed: z.literal(false),
 });
 export type TradeLog = z.infer<typeof tradeLog>;
-export interface Volume {
-  direct: bigint;
-  nested: bigint;
-  internal: bigint;
-}
-interface Trade {
+interface Trade extends Settlement {
   log: TradeLog;
-  emitter: string;
-  holder: string;
-  shares: bigint;
-  amount: bigint;
-  action: "Deposited" | "Redeemed" | "CashReinvested";
 }
-interface Ledger {
+export interface Ledger {
   platform: bigint;
   baskets: Map<string, Volume>;
   launches: Map<string, { factory: string; block: number; isolated: boolean; supply: bigint }>;
@@ -111,16 +103,16 @@ export function accountTrades(
     seen.set(key, JSON.stringify(log));
   }
   unique.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
-  const seeds = new Map<string, { log: TradeLog; holder: string; spent: bigint }>();
+  const seeds = new Map<string, Creation & { log: TradeLog }>();
   for (const log of unique) {
     const factory = log.address.toLowerCase();
     if (!factories.has(factory)) continue;
     const creation = decodeCreation(log);
     if (creation.kind === "none") return invalid;
-    const { holder, vault, token, shares, spent } = creation.value;
+    const { vault, token, shares, spent } = creation.value;
     if (vault !== token || launches.has(vault) || shares <= 0n || spent <= 0n) return invalid;
     launches.set(vault, { factory, block: log.blockNumber, isolated: true, supply: shares });
-    seeds.set(vault, { log, holder, spent });
+    seeds.set(vault, { log, ...creation.value });
     baskets.set(vault, { direct: 0n, nested: 0n, internal: 0n });
   }
   for (const log of unique) {
@@ -129,48 +121,31 @@ export function accountTrades(
     if (!launch) continue;
     const settlement = decodeSettlement(log);
     if (settlement.kind === "none") return invalid;
-    const { action, holder, shares, amount } = settlement.value;
+    const trade = { ...settlement.value, log, emitter };
     const seed = seeds.get(emitter);
     if (seed) {
-      if (
-        action !== "Deposited" ||
-        !sameTransaction(seed.log, log) ||
-        seed.log.index <= log.index ||
-        seed.holder !== holder ||
-        amount !== seed.spent ||
-        shares !== launch.supply
-      )
-        return invalid;
+      if (!sameTransaction(seed.log, log) || seed.log.index <= log.index || !matchesSeed(seed, trade)) return invalid;
       seeds.delete(emitter);
     } else if (log.blockNumber === launch.block) launch.isolated = false;
-    trades.push({ log, emitter, holder, shares, amount, action });
+    trades.push(trade);
   }
   if (seeds.size) return invalid;
 
-  const settlements = new Map<string, Trade>();
-  for (const trade of trades.reverse()) {
-    const { action, holder, emitter, amount, log } = trade;
-    const time = times.get(log.blockNumber),
-      volume = baskets.get(emitter);
-    if (!volume || time === undefined) return invalid;
+  for (let i = trades.length; i > 0;) {
+    const end = i;
+    const { log } = trades[--i];
+    while (i > 0 && sameTransaction(trades[i - 1].log, log)) i--;
+    const time = times.get(log.blockNumber);
+    if (time === undefined) return invalid;
     if (time > endMs) return err({ code: "CLOCK_REGRESSION" });
     if (time <= endMs - 86400000) continue;
-    settlements.set(emitter, trade);
-    if (action === "CashReinvested") volume.internal += amount;
-    else if (launches.has(holder)) {
-      const parent = settlements.get(holder);
-      if (
-        !parent ||
-        !sameTransaction(log, parent.log) ||
-        launches.get(holder)?.factory !== launches.get(emitter)?.factory ||
-        !(parent.action === action || (parent.action === "CashReinvested" && action === "Deposited"))
-      )
-        return invalid;
-      if (parent.action === "CashReinvested") volume.internal += amount;
-      else volume.nested += amount;
-    } else {
-      volume.direct += amount;
-      platform += amount;
+    const classified = classifyTransaction(trades.slice(i, end), launches);
+    if (classified.kind === "error") return classified;
+    for (const { trade, category } of classified.value) {
+      const volume = baskets.get(trade.emitter);
+      if (!volume) return invalid;
+      volume[category] += trade.amount;
+      if (category === "direct") platform += trade.amount;
     }
   }
   return ok({ platform, baskets, launches });

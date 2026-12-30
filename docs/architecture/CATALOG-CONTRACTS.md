@@ -55,23 +55,34 @@ future fees must explicitly specify their unit rather than reuse return units.
 
 Query search is bounded to 200 characters, sources to a nonempty unique subset of
 Clanker/Stocks, page size to 1–100, and cursor to 1–4096 characters or none.
-Cursors are opaque; the future backend must bind them to the query, source
-continuations and sort. The contract distinguishes provider ranking, newest, and
-interleaved discovery; it does not imply comparable cross-provider ranking scores.
-Coverage describes whether each requested source completed its search, not global
-market coverage. The server must enforce that rows actually match the query and
-sorting policy. Catalog rows convey provider candidates, not verified portfolios.
+The indexed API binds opaque cursors to the query, sort, execution snapshot,
+launch coverage, labels and eligibility revision. The GET endpoint and both load
+protocols admit Clankers only through `fusion_app.tradable_clanker`. Exact lookup
+and text search share this rule. Missing labels use the token address. Without
+provider rank observations, Trending orders eligible launches newest first.
+The stock list remains independent. A stock needs both a reviewed pool and a
+successful stock-kind observation at the verified execution head for purchase.
+The load protocols retain disabled stocks after eligible rows. A failed observation
+degrades source health while preserving the total for a complete stock inventory.
+
+A continuation, watch or hydration request rechecks membership against the
+current checkpoint. Changed eligibility, expiry or eviction returns
+`409 STALE_CURSOR`. Refresh starts a new snapshot and can recover a surviving
+anchor. The indexed service retains up to 32 snapshots per load protocol for
+five minutes and never falls back to older approvals or a cached outage page.
 
 | Outcome | Envelope | Read state |
 | --- | --- | --- |
 | Every source succeeds, populated | 200, complete | ready |
 | Every source succeeds, zero matches | 200, complete | empty |
-| At least one succeeds and another fails, including zero matches | 200, partial | partial |
+| Some source is partial, or one succeeds while another fails, including zero matches | 200, partial | partial |
 | Every source fails, usable cached page | 200, cached | cached |
 | Every source fails, no usable cache | 503, CATALOG_UNAVAILABLE | failed |
 
-Pages must describe each requested source once. A partial page requires both
-successful and failed sources. Cached pages retain their original source coverage
+Pages must describe each requested source once. A partial source carries a
+fetch time and a warning. This lets a single-source page expose verified rows
+while route checks are pending. An entirely failed source set requires an error
+or an explicitly cached response. Cached pages retain their original source coverage
 and record all current source failures separately, with optional retry timestamps.
 The producer decides usability of cached data; these schemas do not invent a TTL.
 `CATALOG_UNAVAILABLE` includes a nonempty unique list of failed sources; the handler

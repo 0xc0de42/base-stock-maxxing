@@ -1,14 +1,13 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
-import { clanker, creators, recipes, type Basket, type Pick, type Recipe } from "./recipes";
+import { creators, recipes, type Basket, type Pick, type Recipe } from "./recipes";
 import { curatedIdentity, type Naming } from "../batch/naming";
 import { originalStocks } from "../original-stocks";
 
 export function asset(pick: Pick, children: ReadonlyMap<string, Address>) {
   switch (pick.kind) {
     case "stock": return originalStocks.find(pool => pool.symbol === pick.key)?.address;
-    case "clanker": return clanker[pick.key];
     case "child": return children.get(pick.key);
   }
 }
@@ -19,7 +18,7 @@ const fresh: Naming = { kind: "fresh" };
 export function identity(recipe: Recipe, naming: Naming = fresh): { name: string; symbol: string; description: string } {
   const named = curatedIdentity(naming, recipe.id,
     { name: "FC " + creators[recipe.creator] + " · " + recipe.title, symbol: "FC" + recipe.key });
-  // releaseNaming bounds the serial range for the 36 recipe ids.
+  // releaseNaming bounds the serial range for all allocated ids.
   if (named.kind === "error") throw new Error(named.error);
   const label = (pick: Pick): string => {
     if (pick.kind !== "child") return pick.key;

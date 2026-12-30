@@ -29,7 +29,8 @@ export function useFusionNavigation(walletScope?: string) {
       if (!owner.active || path === location.pathname + location.search) return;
       if (replace) window.history.replaceState(null, "", path);
       else window.history.pushState(null, "", path);
-      owner.active = false;
+      // Correcting the address stays on the same page, so its controls keep working until the next render replaces them.
+      if (!replace) owner.active = false;
       setLocation(currentLocation());
     },
     [owner, location],

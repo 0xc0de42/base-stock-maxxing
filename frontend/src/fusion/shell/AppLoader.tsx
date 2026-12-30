@@ -39,14 +39,14 @@ export function AppLoader(props: AppLoaderProps) {
         <span className="text-3xl font-black uppercase tracking-tight">{props.name}</span>
         {props.state === "failed" ? (
           <>
-            <p role="alert" className="text-sm leading-6 text-[#D4D4D4]">
+            <p role="alert" className="text-sm leading-6 text-soft">
               {props.message}
             </p>
             {props.action}
           </>
         ) : (
           <>
-            <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">
+            <span className="font-mono text-xs uppercase tracking-wider text-muted">
               {slow ? props.slow.status : props.status}
             </span>
             {slow ? props.slow.action : null}
@@ -64,7 +64,7 @@ export function AppLoaderPage(props: AppLoaderProps) {
       data-fusion-root=""
       data-skin="fusion"
       style={designVars(DESIGN_DEFAULTS)}
-      className="min-h-screen w-full bg-[#050606] text-white"
+      className="min-h-screen w-full bg-page text-white"
     >
       <style>{BASE_CSS + "\n" + BUTTON_CSS + "\n" + FUSION_MOTION_CSS + "\n" + FUSION_CSS}</style>
       <div className="mx-auto w-full max-w-[1200px] px-3 pt-4 sm:px-5 lg:pr-20 min-[1360px]:pr-5">

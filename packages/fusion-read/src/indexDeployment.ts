@@ -1,4 +1,5 @@
-import { isHexString, ZeroAddress } from "ethers";
+import { ZeroAddress } from "ethers/constants";
+import { isHexString } from "ethers/utils";
 import { asAddress } from "./readAddress";
 import type { Address, ExecutionRoute } from "./types";
 import { parseExecutionRoute } from "./executionRoutes";

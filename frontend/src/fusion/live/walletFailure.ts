@@ -11,7 +11,6 @@ export interface WalletFailure {
     | "ACCOUNT_CHANGED"
     | "WALLET_CHANGED"
     | "WRONG_NETWORK"
-    | "NOT_LOCAL"
     | "NETWORK_UNKNOWN"
     | "UNSUPPORTED"
     | "REQUEST_FAILED";

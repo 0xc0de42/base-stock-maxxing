@@ -5,10 +5,8 @@ import { none, ok, some, type AssetLoadQuery, type AssetRow, type AssetSource, t
 import { createAssetLoadService, SNAPSHOT_TTL_MS, SNAPSHOT_LIMIT } from "../../../backend/src/assets/load.js";
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import { createAssetLoadHandler } from "../../../backend/src/assets/http.js";
-import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
-import { localSettings } from "../../helpers/frontend-settings.mts";
+import { apiHeaders, apiListener, proxySettings } from "../../helpers/api-listener.mts";
 import { silentLogger } from "../../helpers/log.mts";
-import { createCatalogServer } from "../../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../../frontend/src/fusion/catalog/load-proxy.js";
 const missing = { status: "unavailable", reason: "integration-missing" } as const;
 const query: AssetLoadQuery = { view: "picker", scope: { chainId: 8453, deploymentId: "base" }, filters: { search: "", sources: ["clanker"] }, sort: "interleaved-discovery" };
@@ -71,17 +69,17 @@ test("asset partial enumeration exhausts materialized data without guessing tota
 test("native load POST and Next proxy preserve validation, body bounds and credentials isolation", async () => {
   const read = async () => ok(collection([row(1)]));
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
-  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load: handler }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = apiListener({ load: handler }); server.listen(0, "127.0.0.1"); await once(server, "listening");
   try {
     const address = server.address(); assert.ok(address && typeof address !== "string"); const url = `http://127.0.0.1:${address.port}/api/v1/load`;
-    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 200);
-    assert.equal((await fetch(url)).status, 405);
-    assert.equal((await fetch(url, { method: "POST", body: " ".repeat(20_000) })).status, 400);
-    assert.equal((await fetch(url, { method: "POST", body: "{" })).status, 400);
-    const proxy = createAssetLoadProxy(async (_url, init) => { assert.equal(init?.credentials, "omit"); assert.equal(new Headers(init?.headers).get("cookie"), null); return fetch(url, init); }, "/api/v1/load", localSettings);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify({ kind: "initial", query }) })).status, 200);
+    assert.equal((await fetch(url, { headers: apiHeaders })).status, 404);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: " ".repeat(20_000) })).status, 413);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: "{" })).status, 400);
+    const proxy = createAssetLoadProxy(async (_url, init) => { assert.equal(init?.credentials, "omit"); assert.equal(new Headers(init?.headers).get("cookie"), null); return fetch(url, init); }, "/api/v1/load", proxySettings);
     const response = await proxy(new Request("http://web/api/v1/load", { method: "POST", body: JSON.stringify({ kind: "initial", query }), headers: { cookie: "secret" } }));
     assert.equal(response.status, 200);
-    const invalidProxy = createAssetLoadProxy(async () => Response.json({ invalid: true }), "/api/v1/load", localSettings);
+    const invalidProxy = createAssetLoadProxy(async () => Response.json({ invalid: true }), "/api/v1/load", proxySettings);
     assert.equal((await invalidProxy(new Request("http://web/api/v1/load", { method: "POST", body: JSON.stringify({ kind: "initial", query }) }))).status, 503);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
@@ -133,32 +131,32 @@ test("trending endpoint validates scope and isolates continuation from normal lo
   const normal = createAssetLoadService(read);
   const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read) });
   const load = createAssetLoadHandler({ mode: "load", v1: normal, v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
-  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load, trending });
+  const server = apiListener({ load, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const url = `http://127.0.0.1:${address.port}/api/v1/assets/trending`;
-    assert.equal((await fetch(url)).status, 405);
+    assert.equal((await fetch(url, { headers: apiHeaders })).status, 404);
     const request = { kind: "initial", query: { ...query, sort: "provider-trending" } };
-    const response = await fetch(url, { method: "POST", body: JSON.stringify(request) });
+    const response = await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify(request) });
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.deepEqual(body.pages[0].rows, [row(2), row(1)]);
     const scoped = (sources: AssetSource[]) => ({ ...request, query: { ...request.query, filters: { search: "", sources } } });
-    const mixed = await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "stocks"])) });
+    const mixed = await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify(scoped(["clanker", "stocks"])) });
     assert.equal(mixed.status, 200);
     assert.deepEqual((await mixed.json()).pages[0].rows, [row(2), row(3, "stocks"), row(1)]);
-    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "fusion"])) })).status, 400);
-    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["stocks"])) })).status, 400);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify(scoped(["clanker", "fusion"])) })).status, 400);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify(scoped(["stocks"])) })).status, 400);
     assert.equal((await normal({ kind: "continue", snapshotId: body.snapshotId, cursor: body.pages[0].cursor })).status, 409);
-    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 400);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify({ kind: "initial", query }) })).status, 400);
     const ordinary = await normal({ kind: "initial", query });
     if (ordinary.status !== 200) assert.fail();
-    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "continue", snapshotId: ordinary.body.snapshotId, cursor: ordinary.body.pages[0]?.cursor }) })).status, 409);
+    assert.equal((await fetch(url, { method: "POST", headers: apiHeaders, body: JSON.stringify({ kind: "continue", snapshotId: ordinary.body.snapshotId, cursor: ordinary.body.pages[0]?.cursor }) })).status, 409);
     let targetPath = "";
-    const proxy = createAssetLoadProxy(async (target, init) => { targetPath = new URL(String(target)).pathname; return trending(new Request(url, init)); }, "/api/v1/assets/trending", localSettings);
+    const proxy = createAssetLoadProxy(async (target, init) => { targetPath = new URL(String(target)).pathname; return trending(new Request(url, init)); }, "/api/v1/assets/trending", proxySettings);
     assert.equal((await proxy(new Request(url, { method: "POST", body: JSON.stringify(request) }))).status, 200);
     assert.equal(targetPath, "/api/v1/assets/trending");
   } finally {

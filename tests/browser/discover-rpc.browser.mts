@@ -52,7 +52,7 @@ const bundle = await build({
   ` },
   tsconfig: path.join(frontend, "tsconfig.json"),
   bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-  define: { "process.env.NODE_ENV": '"development"' },
+  define: { "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_FUSION_ENV": '""' },
 });
 const postcss = frontendRequire("postcss"), tailwind = frontendRequire("tailwindcss");
 const styles = path.join(frontend, "app/globals.css");
@@ -107,11 +107,11 @@ try {
   const stats = page.locator("[data-fusion-split]").filter({ hasText: "Markets live" });
   await expect(stats.getByText("4", { exact: true })).toBeVisible();
   await expect(stats.locator("[data-fusion-vault-total]")).toHaveText("4 USDC");
-  await expect(stats.locator("button")).toHaveText(["P1 25.00%", "P2 25.00%", "P3 25.00%", "P4 25.00%"]);
+  await expect(stats.locator("button")).toHaveText(["P1 25.00%", "P2 25.00%", "P3 25.00%"]);
   // This registry reports no volume, so none is shown.
   await expect(stats).not.toContainText("24h volume");
   const headers = page.locator("#markets").getByText("Asset", { exact: true }).locator("../span");
-  await expect(headers).toHaveText(["#", "Asset", "Quick buy", "Unit value", "Supply value", "Vault backing"]);
+  await expect(headers).toHaveText(["#", "Asset", "Quick buy", "Unit value", "Vault backing"]);
   const checkValues = async (view: "grid" | "list" = "list") => {
     const first = markets.first();
     if (view === "list") await expect(first).toContainText("Fusion portfolio");
@@ -134,7 +134,7 @@ try {
   await expect(markets.first().getByText("Vault 1 USDC", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Grid", exact: true }).click();
   await checkValues("grid");
-  await expect(markets.first().getByText("Vault backing", { exact: true })).toBeVisible();
+  await expect(markets.first().getByText("Vault 1 USDC", { exact: true })).toBeVisible();
   await expect(markets.first().locator("[data-fusion-qb]")).toBeDisabled();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await retry.click();

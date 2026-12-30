@@ -131,5 +131,5 @@ export function vaultFixture() {
       return abi.encodeFunctionResult(parsed.name, [values[parsed.name]]);
     },
   });
-  return { manifest, provider, state, head, child, parent, oldFactory, oldShare, clanker, verifier };
+  return { manifest, provider, state, head, child, parent, oldFactory, oldShare, clanker, verifier, stock };
 }

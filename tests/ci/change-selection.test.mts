@@ -8,7 +8,7 @@ const selected = (files: readonly string[]) => {
 };
 
 test("each area selects its own jobs plus the always-on tooling job", () => {
-  assert.deepEqual(selected(["backend/src/main.ts"]), ["backend", "tooling", "integration", "image"]);
+  assert.deepEqual(selected(["backend/src/indexing/main.ts"]), ["backend", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image", "preview"]);
   assert.deepEqual(selected(["contracts/src/FusionVault.sol"]), ["frontend", "contracts", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["scripts/demo/local-rpc.cts", "tests/unit/tooling/local-rpc.test.cts"]),
@@ -19,6 +19,13 @@ test("each area selects its own jobs plus the always-on tooling job", () => {
 test("shared catalog packages reach both backend and frontend consumers", () => {
   assert.deepEqual(selected(["packages/catalog-contracts/src/index.ts"]),
     ["backend", "frontend", "tooling", "integration", "image", "preview"]);
+});
+
+test("indexer and migration fixtures run the backend checks without a frontend preview", () => {
+  for (const path of ["packages/indexer/ponder.schema.ts", "scripts/indexer/postgres.mts", "tests/unit/indexing/env.test.mts"]) {
+    assert.deepEqual(selected([path]), ["backend", "tooling", "integration", "image"]);
+  }
+  assert.deepEqual(selected(["scripts/baseline/run.mts"]), ["backend", "tooling", "image"]);
 });
 
 test("documentation-only changes run only the repository layout and tooling checks", () => {

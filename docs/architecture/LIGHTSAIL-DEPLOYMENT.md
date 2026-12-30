@@ -1,61 +1,68 @@
 # Lightsail staging deployment access
 
-This runbook describes the staging coordinator and transport implemented in
-`deploy-lightsail.yml`, `staging-release.mts` and `lightsail-access.mts`. All jobs
-use GitHub-hosted Ubuntu 24.04 and Node 22. As of the implementation review on
-21 December 2026, the AWS release is still the manually deployed `d1adc1a`;
-the new workflow's first successful master rollout remains to be demonstrated.
-Container builds, validation, frontend prebuilds and browser checks execute on
-GitHub. The host pulls an immutable image and replaces its application services.
+This runbook covers the indexed staging release in
+[deploy-lightsail.yml](../../.github/workflows/deploy-lightsail.yml).
+**The first switch is manual.** Follow [Indexed staging cutover](INDEXER-CUTOVER.md)
+before relying on ordinary releases. Their preflight refuses an incomplete or
+legacy deployment. A populated, pruned restore and rollback on an isolated copy
+remain outstanding. The repository describes the candidate and makes no claim
+that the running host has switched.
 
 ## Coordinated release sequence
 
-The reusable staging workflow runs only after the master push's release gate.
-It has one non-cancelling concurrency group for the entire vendor handover.
+A validated master push in `investifi/base-stock-maxxing` calls the reusable
+workflow. GitHub-hosted Ubuntu 24.04 runners build the image, prepare the
+frontend and run the browser checks. The
+[coordinator](../../scripts/deploy/staging-release.mts) serializes handover with
+manual maintenance using the non-cancelling `fusion-staging-release` group.
 
-1. Download the current attempt's validated `release-image-<attempt>` artifact, verify its OCI commit
-   label, and publish it to GHCR. Every subsequent host command selects the
-   immutable `ghcr.io/0xc0de42/base-stock-maxxing@sha256:...` digest.
-2. Open a short SSH session for read-only preflight. Capture the running Compose
-   project, application images, Anvil and Caddy identities, binary hash, named
-   volumes, runtime generation, fork pin and canonical chain checkpoint. Read
-   only selected non-secret settings from the existing frontend/gateway/compose
-   env files and require them to match the workflow's fixed origins. Check both
-   HTTPS ingress paths and close SSH before the frontend build.
-3. Build and upload a Vercel Preview-target staging candidate on GitHub using
-   those exact service and wallet origins. Its source SHA and Fusion environment
-   metadata must match the release. This job does not move the stable alias.
-4. Open the rollout SSH session and recheck that preflight state is unchanged.
-   Acquire the host transaction lease. Save the previous fully rendered Compose
-   configuration and gateway env privately on the host; pin the actual previous
-   Docker image IDs for rollback. Pull the new digest with the job's short-lived
-   registry credential, verify its OCI SHA, and remove the registry credential.
-5. Stop the old backend and gateway gracefully, authorize exactly the previous
-   and candidate Vercel deployment IDs, then recreate only backend and gateway.
-   Compose uses `--no-deps --no-build --pull never`. Verify the new image IDs,
-   strict staging selectors, preserved runtime and reachable ingress.
-6. Run candidate HTTP/config/read-RPC checks, move `fusion-stg.vercel.app` to the
-   candidate, and run genuine desktop/mobile browser checks at the stable origin.
-7. Restrict the gateway allowlist to the candidate, recreate only gateway, and
-   repeat the exact-alias HTTP/browser checks. Only then update the host release
-   pointer and mark the transaction committed.
-8. In a separate workflow step, append this commit's
-   [demo batch](#demo-batch-per-release) if contracts or demo code changed. A failed batch turns the workflow red
-   and never rolls back the release.
-
-The gateway requires Vercel's Preview OIDC identity for staging. This pipeline
-never uses `--prod`, Vercel Production promotion, wildcard deployment IDs, or
-browser-Origin spoofing. The two application profiles remain distinguished by
-Fusion metadata and runtime bindings.
+1. Download the current attempt's validated `release-image-<attempt>`, check
+   the OCI commit label and publish to GHCR. Select the immutable
+   `ghcr.io/investifi/base-stock-maxxing@sha256:...` digest.
+2. Open a short SSH session for read-only preflight. Verify the
+   [six-service topology](../../scripts/deploy/staging-policy.mts), image and
+   binary identities, mounts, host bindings, Preview authorization, runtime
+   and index generations, pin, canonical checkpoint and both HTTPS origins.
+   Close SSH before building the frontend.
+3. Upload a Vercel Preview candidate with the verified origins, matching
+   commit and staging metadata. Keep the current alias in place.
+4. Recheck preflight and acquire the host lease. Save the previous rendered
+   Compose configuration and image IDs privately. Pull the candidate by digest
+   with the job's short-lived registry credential, verify the image revision
+   and remove the credential.
+5. Stop `backend`, `reader` and `ponder` with a 90-second grace period. Authorize
+   the previous and candidate Preview IDs. Run `migrate`, recreate the reader
+   and Ponder from the candidate, run `publish` and recreate Fusion. Check
+   application images, Preview IDs, preserved services, coverage and ingress.
+   This single-host replacement briefly interrupts service. Only migrations
+   and view changes compatible with the existing generation **and** previous
+   application may use this path.
+6. Check candidate HTTP, config and read-only RPC, move
+   `fusion-stg.vercel.app` to the candidate and check the exact alias on
+   desktop and mobile. Staging uses Vercel's Preview target throughout.
+7. Atomically replace `/run/fusion/stage/preview/deployments` with the
+   candidate ID alone. Signal Fusion with SIGHUP, require a fresh
+   `fusion.preview.reloaded` event and repeat host and alias checks. Only
+   then advance the release pointers and record the commit.
+8. A separate workflow step appends a [demo batch](#demo-batch-per-release)
+   when needed. Its failure leaves the committed application in service.
 
 ## Persistent runtime and configuration
 
-The project is always `fusion-lightsail`, with existing volumes
-`fusion-lightsail_chain`, `fusion-lightsail_catalog`, `fusion-lightsail_cache` and
-`fusion-lightsail_caddy_data` declared external in the release override. A missing or remapped volume is an
-error. No release invokes fresh bootstrap, initial funding, fork reset, `compose
-down`, image build, or volume deletion on the instance. After commit, a release
-appends its demo batch (below) through the one-shot bootstrap job.
+The project is `fusion-lightsail`. The release override binds existing external
+volumes with that prefix and the keys `chain`, `cache`, `postgres_data`,
+`identity`, `binding`, `runtime`, `operations` and `caddy_data`. A missing or
+remapped volume blocks release. Preserve the protected role settings,
+operation records and identity documents with matching chain and database
+backups. Monitor CPU, memory, disk usage and database connections on the
+4 GB host.
+
+An ordinary release preserves Anvil, PostgreSQL and Caddy, including container
+ID, image ID, start time and restart count. The mounted Anvil binary, runtime
+generation, index generation and pin must stay fixed. New blocks are allowed
+only while the previous checkpoint remains canonical. Compose commands name
+the target services and use `--no-deps` during replacement. Never run fresh
+initialization, reset the fork, delete volumes or build images on the host.
 
 ### Demo batch per release
 
@@ -65,19 +72,21 @@ finds the newest completed batch journal whose end block is still on this fork,
 and lists the files that changed between that commit and this one.
 [`batch-selection.mts`](../../scripts/deploy/batch-selection.mts) counts
 `contracts/`, `scripts/contracts/`, `scripts/demo/` and the few data files that
-decide what a batch mints, including the approved Clanker launches. Backend, UI
+decide what a batch mints, including the stock pools and demo artwork. Backend, UI
 and shared code alone don't count. The comparison starts from the last completed
 batch rather than the previous release, so a skipped or failed batch never hides
 a change that still needs one. If no completed batch is found, or the commits
 can't be compared, the batch runs. The step logs `running` or `skipped` with the
 reason, and a skipped batch passes.
 
-When a batch is needed, the step takes the host lease again, rechecks the preserved Anvil and Caddy
+When a batch is needed, the step takes the host lease again, rechecks the preserved Anvil, PostgreSQL and Caddy
 containers, and runs `bootstrap.cjs --batch <sha>` from the candidate image in
 Anvil's network namespace (`--profile jobs run --rm --no-deps`, at most 45
 minutes). The job verifies the existing deployment, tops up the public demo
 wallets to their initial USDC and gas allocation, then appends 96 originals
-and 36 curated portfolios named `D<sha4><serial>` / `… · r<sha7>`. It reads
+and 17 active curated portfolios named `D<sha4><serial>` / `… · r<sha7>`. Curated serials
+remain `96 + recipe ID`, with gaps for retired recipes. Keep a mismatched
+signed journal paused for recovery with its original revision. The job reads
 configuration, artwork and simulations through the stable frontend alias and
 requires that alias to advertise the configured wallet origin. Its journal is
 `/demo/batches/<sha>/batch.json` on the chain volume, so a rerun for the same
@@ -112,248 +121,157 @@ Both logs are in the `staging-release-<attempt>` artifact. There is one
 exception: if the connection drops while the host commits, the release step can
 fail although the commit was recorded. Recovery then keeps the new release.
 
-Anvil keeps its existing container, image ID and mounted binary. The Caddy
-container keeps its existing ID, process start time and shared Anvil network
-namespace. These checks prevent an incidental Anvil upgrade or checkpoint-format
-change. The safe handoff and host ledger explicitly retain the preserved Anvil
-image reference, image ID and binary SHA-256, independently of the new backend
-image. Backend and gateway may be recreated; a restarted Anvil/Caddy or changed
-fork generation causes failure. New blocks are allowed only when the previous
-checkpoint remains canonical.
-
-`ENV=STAGING` is the operator selector. All Compose commands explicitly select
-it and derive the internal compatibility binding `APP_ENV=stage`. A historical
-manual container may have only `APP_ENV=stage`; preflight and rollback accept
-that exact legacy case, while rejecting DEV/PROD or conflicting selectors. The
-new backend and gateway must expose both `ENV=STAGING` and `APP_ENV=stage`.
-
 ### Fixed HTTPS ingress
 
-Caddy (`deploy/compose.ingress.yaml`, `deploy/Caddyfile`) terminates TLS on the
-instance with Let's Encrypt certificates kept in `fusion-lightsail_caddy_data`.
-It shares the Anvil network namespace, so the anvil service publishes the only
-host ports, TCP 80 and 443; the gateway listeners stay on loopback.
+[Caddy](../../deploy/Caddyfile) publishes TCP 80 and 443 in its own namespace.
+The [ingress overlay](../../deploy/compose.ingress.yaml) pins its image by
+digest and stores certificates in `fusion-lightsail_caddy_data`. Preflight
+rejects unexpected containers, ports, network assignments or mounts.
 
-| Origin | Caddy upstream | Gateway |
+| Origin | Destination | Access |
 | --- | --- | --- |
-| `https://api-stg.jitterlabs.xyz` | `127.0.0.1:8080` | service gateway, Vercel OIDC |
-| `https://rpc-stg.jitterlabs.xyz` | `127.0.0.1:8546` | wallet gateway, restricted RPC methods |
+| `https://api-stg.jitterlabs.xyz` | `backend:3001` | Fusion authenticates Vercel Preview OIDC and the exact deployment ID. |
+| `https://rpc-stg.jitterlabs.xyz` | `anvil:8546` | The launcher permits bounded reads and individual signed 31337 submissions. Browser CORS is limited to `https://explorer.ethui.dev`. |
 
-The wallet gateway sends CORS headers for one browser origin,
-`https://explorer.ethui.dev`, so the ethui explorer can read the staging chain.
-The method allowlist and rate limits still apply. Wallet extensions do not depend
-on these headers, and the service gateway sends none.
+The private Caddy listener on `jwks` accepts only `GET /.well-known/jwks`
+on port 9081 to fetch the issuer's public keys. It strips request headers.
+Fusion has no wallet or node network access. Ponder and the reader share
+Anvil's network namespace for the private queue on 8545. Keep that queue,
+raw Anvil on 18567, Ponder SQL and PostgreSQL off public interfaces.
+Use the [separate private sockets](INDEXER-RUNTIME.md#private-unix-sockets)
+for status and operations. Host probes use the deployment socket for
+runtime and health, then check the chain separately inside the fork
+namespace. Public API health must return 401 without authentication.
+The restricted wallet must report the same chain and checkpoint.
 
-The fixed origins are configured once, as `STAGING_BACKEND_ORIGIN` and
-`STAGING_WALLET_RPC_ORIGIN` in `deploy-lightsail.yml`. Preflight requires the
-host's `frontend.env` (`BACKEND_URL`, `WALLET_RPC_URL`) and `compose.env`
-(`STAGING_API_HOST`, `STAGING_RPC_HOST`, the hostnames Caddy serves) to match
-them, verifies that the wallet origin serves the local fork's checkpoint, and
-passes the validated origins to the frontend build. A mismatch stops the release
-before any mutation; the workflow never rewrites ingress settings.
+The workflows supply `STAGING_BACKEND_ORIGIN` and `STAGING_WALLET_RPC_ORIGIN`.
+Match the [stage role templates](../../deploy/env/stage/) to the
+[host bindings](MANUAL-STAGING.md#reachability). Releases upload the base,
+stage and ingress Compose files and Caddyfile. Ingress changes take effect
+through operator maintenance.
 
-Preflight rejects any other running container in the project, including a
-leftover Quick Tunnel connector, any published port other than Anvil's 80/443,
-and a Caddy image other than the reviewed digest (`INGRESS_IMAGE` in
-`staging-policy.mts`, checked against the Compose file in CI). Every release
-renders the same Compose files, including `compose.ingress.yaml`, and uploads
-the commit's `Caddyfile`, but only backend and gateway are recreated. A changed
-Caddyfile or Caddy image therefore takes effect only through the
-[manual Anvil restart](#manual-anvil-restart), never during an application release.
-Releases and restarts render one shared file set (`deployComposeFiles` and
-`DEPLOY_SOURCES` in `staging-host.mts`), so Anvil's and Caddy's Compose
-configuration hash does not change between them. The move from Quick Tunnels to
-this ingress is a one-time
-[operator cutover](MANUAL-STAGING.md#cutover-to-the-fixed-origins).
+### Bounded Base history
 
-### Staging catalog start block
-
-Staging's backend sets `CATALOG_INDEX_FROM_BLOCK=66837943` in
-[`compose.stage.yaml`](../../deploy/compose.stage.yaml); production leaves
-it unset and indexes the full history. Anvil keeps every upstream block and
-receipt it serves in memory, so backfilling history toward the earliest Clanker
-deployment through Anvil ran it out of memory on 23 December 2026. The staging
-catalog already covers block 66,837,943 through the pin (73,277,761), so with this
-bound it reports complete and the worker sends no historical requests. Staging
-lists only tokens launched in that range. The value is not a secret, so it is versioned in
-the Compose file and every release deploys it; the host's `backend.env` does not
-set it. The backend's env file still never holds the archive URL. A pin below the bound stops the backend with
-`INDEX_START_ABOVE_PIN CATALOG_INDEX_FROM_BLOCK` (see
-[index start block](CLANKER-INDEX.md#index-start-block)).
-
-Only one backend writes the catalog at a time. The single-host replacement has
-a bounded service interruption while the backend and gateway restart. Catalog
-and cache contents stay on their existing volumes; application rollback does
-not rewind SQLite files or chain state. Schema-changing releases require an
-explicit compatible migration/rollback design before entering this path.
+Keep `PONDER_BASE_RPC_URL` in Ponder's protected settings only. This
+read-only archive credential is separate from Anvil's upstream key.
+Scanning Base through the fork exhausted its memory on 23 December 2026.
+Ponder resolves the [launch interval](CLANKER-INDEX.md#index-start-block)
+from the pin timestamp and `CLANKER_BACKFILL_HOURS` (one by default).
+Set the hours in `compose.env` for the launcher and Ponder. A window change
+requires a manual `config` restart and a new index generation.
+Base coverage ends at the pin. Execution history follows the local fork.
+Check both streams, route progress, upstream usage and recovery before
+opening traffic. A complete interval with zero eligible tokens is valid.
 
 ## Manual Anvil restart
 
-`staging-anvil.yml` is the only path that restarts Anvil or Caddy, and the only
-writer of the host's `anvil.env`. It runs by manual dispatch from `master` only,
-with a required reason, and shares the `fusion-staging-release` concurrency
-group with releases, so a release and a restart never overlap. It uses the same
-role, OIDC subject (no GitHub `environment:`), SSH transport and fixed origins as
-releases. Only the restart step receives `STAGING_BASE_FORK_UPSTREAM_RPC_URL`.
-`staging-anvil.mts` performs host I/O, and `staging-anvil-policy.mts` holds its
-decisions. Reason `recover` adds `staging-anvil-recover.mts` (host I/O) and
-`staging-anvil-recover-policy.mts` (decisions); see [Reason `recover`](#reason-recover).
+Use [Restart staging Anvil](../../.github/workflows/staging-anvil.yml) on
+`master`. This workflow owns the Anvil lifecycle, Caddy replacement and
+installation of `anvil.env` from `STAGING_BASE_FORK_UPSTREAM_RPC_URL`
+over SSH stdin. The same AWS role and temporary ingress rules apply.
+Review the [restart policy](../../scripts/deploy/staging-anvil-policy.mts)
+before dispatch.
 
-| Reason | Accepted when | Anvil image |
-| --- | --- | --- |
-| `upstream` | The rendered `anvil.env` differs from the host's, and the Anvil binary is unchanged. | The running one. |
-| `config` | The Anvil binary is unchanged. Use it for Compose, Caddyfile or Caddy image changes. | The running one. |
-| `version` | The current application image or `/opt/base-stock/bin/anvil` differs from what Anvil runs. Install a new binary on the host first. | The current backend image. |
-| `recover` | Anvil is stopped, or Anvil is healthy but the backend, gateway or Caddy is outside its current network namespace. | The stopped one; Anvil is not touched when it is healthy. |
+| Reason | When to use it |
+| --- | --- |
+| `cutover` | First transition only. Requires the sealed offline checkpoint and a healthy PostgreSQL container as the only project container. Follow the [cutover runbook](INDEXER-CUTOVER.md). |
+| `upstream` | The rendered Anvil environment has changed and the binary is unchanged. |
+| `config` | Apply reviewed configuration or ingress changes with the existing Anvil image and binary. |
+| `version` | The mounted binary or image differs. Install any reviewed replacement binary on the host first. Anvil uses the current application image. |
+| `recover` | Anvil stopped or private chain clients detached. See [recovery](#reason-recover). |
 
-The first three reasons require a healthy Anvil and backend.
+For `upstream`, `config` and `version`, begin with healthy indexed services.
 
-The sequence runs as follows:
+1. Check the lease, release pointer, existing mounts, settings, binary,
+   runtime and origins. Verify 31337, pin, factory code and funded accounts.
+   Reserve space for the chain, cache, identity and operations volumes
+   and the database plus 20% and 1 GiB.
+2. Acquire the lease, stage reviewed files in
+   `/opt/base-stock/releases/<sha>-anvil-<run>-<attempt>`, pin the local
+   image IDs and verify the Caddy image and configuration.
+3. Stop Caddy (30 seconds), then Fusion, Ponder and the reader (90 seconds).
+   Confirm the quiet fork still contains the preflight checkpoint.
+   Allow Anvil 120 seconds to flush state. Require exit code 0 or 143
+   without an OOM kill.
+4. Archive the chain, cache, identity and operations volumes together,
+   including any `operations/unresolved-registration.json` and excluding
+   Unix sockets. Save the previous `anvil.env` and `compose.env` and a
+   `pg_dumpall` export including role grants. Verify
+   `SHA256SUMS` in `/opt/base-stock/backups/anvil-<run>-<attempt>`.
+   These sensitive backups stay in mode-0700 directories. They are not
+   automatically pruned. Maintain separate protected backups and tested
+   point-in-time recovery for writes after the dump.
+5. Install the updated role file, allocate a new index generation and
+   matching Ponder schema, run permissions and migrations and start Anvil
+   alone. Compare the canonical checkpoint, pin, factory code and all
+   20 test account balances with the quiet evidence.
+6. Provision the new binding, start the reader and Ponder, publish verified
+   views and start Fusion. Verify runtime, index generation and checkpoint
+   before opening Caddy. Recheck PostgreSQL identity, topology, Preview
+   IDs and HTTPS on both origins. Verification allows up to ten minutes
+   for certificate issuance. On success advance `previous` and `current`
+   and release the lease.
 
-1. Read-only checks: no active lease, existing volumes and env files, the current
-   release pointer, host and running Anvil binary hashes. The topology must have
-   exactly one healthy Anvil and backend and one gateway. Before cutover it may
-   still contain Quick Tunnel connectors on the retired `cloudflared` image; any
-   other running container is refused. The host `frontend.env`/`compose.env`
-   must already name the configured origins. The backend runtime proof and the
-   Anvil probe (chain 31337, pin block hash, factory code, funded test accounts)
-   must pass, and the free disk space must cover the backup with a margin.
-2. Prepare: take the `deployment.active` lease (releases then stop at
-   preflight). Create `/opt/base-stock/releases/<sha>-anvil-<run>-<attempt>`,
-   upload the commit's Compose files and `Caddyfile`, and add a
-   `release.override.json` that pins the local image IDs and the external
-   volumes. Create `fusion-lightsail_caddy_data` if it is missing, pull the
-   digest-pinned Caddy image and validate the configuration.
-3. Quiesce: stop Caddy and any tunnel connector (30 s), then the gateway and
-   the backend (90 s). Probe Anvil again while nothing can write to it.
-4. Stop Anvil with a 120 s grace period, so it writes its state file. Only exit
-   code 0 or 143 without an OOM kill counts as a graceful stop.
-5. Back up `/demo/chain` (state file and mnemonic), the whole fork cache volume
-   and the previous `anvil.env` to `/opt/base-stock/backups/anvil-<run>-<attempt>/`
-   (mode 0700, with `SHA256SUMS`).
-6. Render `anvil.env` from the committed stage example and install it from SSH
-   stdin with mode 0600. Its hash is checked on the host.
-7. Remove the stopped old containers, including tunnel connectors. Recreate
-   Anvil alone and require the same pin, the same factory code, the previous
-   head still canonical and not ahead of the new head, and identical balances
-   for all 20 test accounts. Then start the backend, the gateway and Caddy, in
-   that order.
-8. Verify for up to 10 minutes, to allow for certificate issuance: the full
-   release topology (`verifyTopology`), host bindings, an unchanged runtime
-   generation and pin, a canonical checkpoint, and HTTPS on both hostnames.
-9. Commit: `current` points to the restart directory, `previous` to the old
-   release, and the lease is released.
-
-A failure before new containers exist (phases `stopping` to `configured`)
-restores the previous `anvil.env` if it was replaced, starts the stopped
-originals in reverse stop order and releases the lease. The job still fails. A
-failure after that point marks the phase `failed` and keeps the lease, which
-blocks releases. Then an operator inspects the runtime, restores from the backup
-directory if needed, and removes `deployment.active`. Cancelling the job also
-leaves the lease. Backups are not pruned automatically. A backup holds the
-previous `anvil.env`, and a release's rendered `*.compose.json` files include
-the `anvil.env` contents. Both contain an upstream key, so these directories
-stay mode 0700 and are never uploaded.
+If quiescence fails before Anvil stops, the workflow can resume the previous
+dependents in reverse order with Caddy last. Once stopping Anvil has begun,
+a failed restart of a serving node requires operator verification. The
+workflow keeps the lease on a manual recovery path and attempts to close
+candidate ingress after startup. Keep traffic blocked externally. Check
+`phase`, process identities, actual fork history, protected settings and both
+backup generations before deciding how to [recover](INDEXER-CUTOVER.md#abort-or-recover).
+A cancelled runner may also leave a lease. Never remove one while its
+owner or a writer is active.
 
 ### No automatic Anvil restart
 
-Anvil never restarts automatically. `deploy/compose.stage.yaml` gives the anvil
-service `restart: "no"`; the backend, gateway and Caddy keep `unless-stopped`.
-After a crash, an OOM kill or a host reboot, Anvil stays stopped with its exit
-evidence (exit code, `OOMKilled` flag, finish time and logs) until an operator
-runs `staging-anvil.yml`. Staging is unavailable until then, because the backend,
-gateway and Caddy share Anvil's network namespace. The workflow's preflight
-still requires a running, healthy Anvil, so a stopped one needs the
-[`recover`](#reason-recover) reason. A release that finds the stack unhealthy
-refuses with `STAGING_CONTAINERS_UNHEALTHY` and a workflow error that names
-this workflow and the `recover` reason; the release changes nothing.
-
-These host settings were applied on 23 December 2026, without restarting
-Anvil. The running Anvil container's policy was set to `no`
-(`docker update --restart=no`). Docker `live-restore` is on, so a daemon
-restart leaves containers running. The `docker.io` package is held, so a
-package upgrade cannot restart the daemon.
-
-`tests/ci/anvil-restart-guard.test.mts` fails if the rendered staging Compose
-configuration, with or without a release or restart override, gives Anvil any
-other policy. It also fails if a workflow, a `scripts/deploy` script or the
-Lightsail Terraform contains a command that stops, starts, restarts, recreates,
-removes or `up`s Anvil. The manual restart path (`staging-anvil.yml`,
-`staging-anvil.mts`, `staging-anvil-policy.mts`) is exempt. The test also
-catches a Compose command that names no service, and an `up` or `run` without
-`--no-deps`, which would start Anvil as a dependency. It also catches a stop of
-the Docker daemon or a reboot of the host or instance. The check is lexical, so
-it cannot resolve a target held in a variable. For those commands, the release
-and populate integration tests check the generated commands.
+The [stage overlay](../../deploy/compose.stage.yaml) sets `restart: "no"` on
+Anvil. The other five long-running services use `unless-stopped`. A host
+reboot, crash or OOM kill can therefore leave the fork unavailable until
+an operator recovers it. Restore the [volatile host directories](INDEXER-CUTOVER.md#prepare-the-offline-handoff)
+and their permissions after a reboot. A normal release refuses an unhealthy
+stack. The [restart guard](../../tests/ci/anvil-restart-guard.test.mts)
+checks the policy and lifecycle commands. Deployment tests also inspect
+rendered commands where shell variables determine the target.
 
 ### Reason `recover`
 
-Anvil's restart policy is `no`, so nothing starts it again after an OOM kill, a
-crash or a host reboot. The backend, gateway and Caddy join Anvil's network
-namespace (`network_mode: service:anvil`, stored as `container:<anvil id>`). If
-Anvil's process restarts in the same container, they still show that mode but
-keep the old namespace, and both hostnames stop serving. Use `recover` for these
-two states, and only for them:
+The [recovery policy](../../scripts/deploy/staging-anvil-recover-policy.mts)
+accepts two states.
 
-1. **Anvil stopped.** The first steps after the container list are read-only.
-   They record into the run evidence (`restart.log`) the exit code, `OOMKilled`,
-   `StartedAt`, `FinishedAt`, the restart count, the container state error and
-   the last 200 log lines. The host replaces URLs in the log lines before
-   sending them. The runner then redacts the archive URL and key in any
-   encoding, any other URL and any key-shaped token. This record stays even if
-   a later check refuses the run. The binary that a stopped container ran
-   cannot be read anymore, because `/usr/local/bin/anvil` is a bind mount of
-   `/opt/base-stock/bin/anvil`, resolved again when the container starts. So the
-   container's mount must still point at that path, and the file's change time
-   (`stat -c %Z`) must not be later than the container's last start. Otherwise
-   the run stops with `UNREVIEWED_ANVIL_VERSION_CHANGE`. The installed binary's
-   hash is reported in the plan. Then the restart sequence above runs, with
-   these differences. The ingress and applications are stopped if they still
-   run. Anvil is not stopped again, only confirmed stopped. There is no quiet
-   pre-restart probe. Anvil is recreated alone (its healthcheck checks the
-   pinned block). The backend and gateway start next, and the runtime proof
-   then supplies the pin, factory and settlement token. The Anvil probe must
-   pass `chainReady` before Caddy starts. Verification compares later reads
-   against that first probe. Blocks mined after Anvil's last state save
-   (`ANVIL_STATE_INTERVAL_SECONDS`) are lost in a crash, and nothing can
-   detect it. If the run fails before new containers exist, the previous
-   `anvil.env` is restored, the stopped originals stay stopped and the lease is
-   released.
-2. **Dependents detached.** Anvil must be running and healthy, with the fixed
-   ingress topology. The backend and gateway must come from the current
-   release's Compose files. For each container's main process, the host reads
-   the inode of `/proc/<pid>/ns/net`. A dependent whose inode differs from
-   Anvil's, or that has no process, is detached. The run takes the lease, then
-   recreates only the backend (waiting for health), the gateway and Caddy, each
-   with `up -d --no-deps --no-build --pull never --force-recreate`. It uses
-   `deploy/` of the release that `current` points to. Anvil is never stopped,
-   started or recreated. Every mutating step first checks that Anvil's
-   container ID, `StartedAt` and restart count are unchanged, and checks it
-   again after the last `up`. Verification requires the release topology, the
-   same container images, new dependent containers in Anvil's namespace, the
-   runtime proof including backend health, and HTTPS on both hostnames. If
-   Anvil changed, the run fails with `ANVIL_CHANGED_DURING_RECOVERY`. The
-   commit releases the lease and leaves `current` and `previous` unchanged. The
-   run directory records the phase and `reason`. A failure after the first
-   `up` marks the phase `failed` and keeps the lease.
+- **Stopped Anvil.** Record exit code, OOM status, timestamps, restart count,
+  error and the last 200 sanitized log lines in `restart.log`. The mounted
+  `/opt/base-stock/bin/anvil` must be unchanged since the container last
+  started. A changed file causes `UNREVIEWED_ANVIL_VERSION_CHANGE`. Confirm
+  Anvil is still stopped, back up existing state and follow the restart
+  procedure with a fresh generation. No quiet pre-crash probe is available.
+  Verify the new runtime, chain, pin, factory and funding before Caddy
+  starts. A crash can lose writes since the last state save. Reconcile
+  retained receipts, application data and journals before resuming writes.
+- **Detached reader or Ponder.** With healthy Anvil, compare the network
+  namespace inodes of the processes. A stopped client also counts as
+  detached. Verify the clients belong to the current release, then recreate
+  both clients alone. Keep Anvil, Fusion, PostgreSQL, Caddy and the release
+  pointers unchanged. Check Anvil identity at every mutating step and verify
+  topology, runtime and both origins. A changed Anvil produces
+  `ANVIL_CHANGED_DURING_RECOVERY`.
 
-`recover` refuses everything else before taking the lease:
-`RECOVER_NOT_NEEDED` when every dependent is in Anvil's namespace,
-`RECOVER_ANVIL_UNHEALTHY` when Anvil runs but is not healthy, and the topology
-codes above for unexpected containers or mounts. For a configuration, upstream
-or version change, use the matching reason once the runtime is healthy again.
+A running unhealthy node produces `RECOVER_ANVIL_UNHEALTHY`. A healthy node
+with attached clients yields `RECOVER_NOT_NEEDED`. Inspect unrelated service
+failures separately.
 
 ## Transaction and rollback evidence
 
 Each run/attempt owns `/opt/base-stock/deployment.active` and a unique
 `/opt/base-stock/releases/<full-sha>-<run>-<attempt>` directory. Mutating phases
 also take `deployment.lock`. The durable phase file distinguishes preparation,
-application replacement, gateway finalization, commit and rollback. An active
+application replacement, Preview authorization, commit and rollback. An active
 lease from another run is never overwritten.
 
 Ordinary failures restore the previous frontend alias, then recreate the actual
-previous backend and gateway images from the private rendered Compose snapshot
-and restore the exact previous allowlist. Rollback checks ownership, the current
+previous reader, Ponder and Fusion images from the private rendered Compose
+snapshot and restore the exact previous allowlist. This path reruns compatible
+migrations and publication. It cannot undo an incompatible database migration,
+a generation switch or a fork write. Rollback checks ownership, the current
 release pointer and preserved container identities before mutation, and verifies
 old image IDs and runtime readiness before marking completion. Keeping a
 symlink alone is not considered rollback. A frontend alias changed by a third
@@ -376,8 +294,8 @@ and caught exceptions are captured privately and reduced to stable error codes.
 The meaningful release regressions run on GitHub: state/identity boundary cases,
 failure injection at every coordinator phase, alias-before-container rollback
 ordering, actual host-command generation, and shell syntax checks without live
-vendor access. Passing these tests does not substitute for the first real master
-deployment and its Vercel/SSH/registry evidence.
+vendor access. Record Vercel, SSH and registry
+evidence from an actual indexed release separately.
 
 ## AWS identity
 
@@ -388,7 +306,7 @@ deployment and its Vercel/SSH/registry evidence.
 - Inline policy: `FusionStagingLightsailDeploy`
 - OpenID Connect provider: `token.actions.githubusercontent.com`
 - Audience: `sts.amazonaws.com`
-- Subject: `repo:0xc0de42@6010142/base-stock-maxxing@1488484666:ref:refs/heads/master`
+- Subject: `repo:investifi@375484501/base-stock-maxxing@1488484666:ref:refs/heads/master`
   (the repository uses GitHub's immutable OIDC subject: owner and repository IDs are part of it)
 
 The role trust accepts the exact master branch subject. Do not add a GitHub

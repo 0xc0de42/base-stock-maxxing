@@ -7,7 +7,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { Contract, JsonRpcProvider } from "ethers";
-import { ensureAx1, recovery, showcase } from "./showcase";
+import { recovery, showcase } from "./showcase";
+import { previousShowcase, reviewShowcase, verifyPreviousPopulation } from "./showcase-journal";
+import { verifyLaunch } from "./launch-evidence";
+import { loadDemoImages } from "./demo-images";
+import { verifyBigTech } from "./seed/stocks";
 import { record } from "./records.cts";
 import path from "node:path";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
@@ -60,7 +64,10 @@ async function verify(provider: JsonRpcProvider, raw: unknown) {
   const manifest = parseIndexDeployment(raw);
   record(raw);
   if (indexed) {
-    if (manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1 ||
+    record(raw.fork);
+    if (raw.fork.blockHash !== fork.blockHash || raw.fork.blockNumber !== fork.blockNumber ||
+        raw.fork.chainId !== fork.upstreamChainId ||
+        manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1 ||
         !manifest.preview || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase() ||
         await provider.getCode(manifest.preview) === "0x") {
       throw new Error("Expected the indexed local factory, Base USDC and a deployed preview.");
@@ -80,8 +87,10 @@ async function verify(provider: JsonRpcProvider, raw: unknown) {
   for (const address of Object.values(manifest.contracts))
     if ((await provider.getCode(address)) === "0x")
       throw new Error("Deployment code is missing.");
-  for (const key of ["factory", "executor"] as const) {
-    const address = manifest.contracts[key];
+  const preview = manifest.executionVersion === 5 ? manifest.preview : undefined;
+  const deployed = { factory: manifest.contracts.factory, executor: manifest.contracts.executor,
+    ...(preview && { preview }) };
+  for (const [key, address] of Object.entries(deployed)) {
     const saved: unknown = raw.receipts.find((value: unknown) =>
       value && typeof value === "object" && "address" in value &&
       typeof value.address === "string" && value.address.toLowerCase() === address.toLowerCase());
@@ -164,14 +173,29 @@ async function main() {
         throw new Error(
           "Accounts, scenario, funding ceiling or chain checkpoint changed. Restore matching settings or reset the demo.",
         );
-      if (indexed && manifest.executionVersion === 5 && manifest.contracts.factory === ready.factory) {
-        if (ready.scenario !== showcase.version) throw new Error(recovery);
-        const route = await ensureAx1(provider, manifest.contracts.executor, false);
-        if (route.kind === "error") throw new Error("Base and Big Tech blocked: " + route.error);
-      }
       await verifyFunding(provider, read(path.join(directory, "funding.json")));
+      if (indexed && manifest.executionVersion === 5 && manifest.contracts.factory === ready.factory) {
+        if (ready.scenario !== showcase.version && ready.scenario !== previousShowcase) throw new Error(recovery);
+        const file = path.join(directory, "population", "run.json");
+        if (ready.scenario === previousShowcase || existsSync(file)) {
+          if (!existsSync(file)) throw new Error(recovery);
+          const images = process.env.DEMO_IMAGES === "none" ? undefined : loadDemoImages(path.join(repo, "frontend/config/demo-images.json"));
+          const run = reviewShowcase(ready.scenario, read(file), {
+            manifest, history: settings.history, creatorAddress: accounts[1], traderAddress: accounts[2],
+            imageCatalog: images?.digest,
+          });
+          if (run.kind === "error" || (await provider.getBlock(run.value.block))?.hash !== run.value.hash) throw new Error(recovery);
+          if (run.value.kind === "historical") {
+            const status = await verifyPreviousPopulation(run.value, settings.history, settings.live,
+              name => read(path.join(directory, "population", name)),
+              async (number, hash) => (await provider.getBlock(number))?.hash === hash,
+              (slot, saved) => verifyLaunch(provider, manifest.contracts.factory, slot, saved, accounts[1], accounts[2]));
+            if (status.kind === "error") throw new Error(status.error + ". " + recovery);
+          }
+        }
+      }
       console.log(
-        "Existing deployment, routes, accounts and funding checkpoint verified; no redeployment or repeated funding.",
+        "Existing deployment, accounts and funding checkpoint verified; no redeployment or repeated funding.",
       );
       if (batchSha !== undefined) {
         if (!indexed) throw new Error("Release batches require the indexed preset.");
@@ -195,6 +219,10 @@ async function main() {
       );
     if (process.argv.includes("--verify"))
       throw new Error("Bootstrap has not completed.");
+    if (indexed) {
+      const stocks = await verifyBigTech(provider, fork);
+      if (stocks.kind === "error") throw new Error(stocks.error);
+    }
     // Reserve initialization before the first transaction, even across two Compose invocations.
     writeFileSync(
       pendingFile,
@@ -218,10 +246,6 @@ async function main() {
       "--manifest", deploymentFile,
     ]);
     const manifest = await verify(provider, read(deploymentFile));
-    if (indexed) {
-      const route = await ensureAx1(provider, manifest.contracts.executor, true);
-      if (route.kind === "error") throw new Error("Base and Big Tech blocked: " + route.error);
-    }
     if (!indexed) await fundWallets();
     await fundAdditionalWallets(provider);
     const head = await provider.getBlock("latest");

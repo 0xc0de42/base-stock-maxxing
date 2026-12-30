@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       backend_origin:
-        description: Authenticated HTTPS gateway origin from the AWS handoff
+        description: Authenticated Fusion API HTTPS origin from the AWS handoff
         required: true
         type: string
       wallet_rpc_origin:
@@ -49,7 +49,7 @@ jobs:
         run: |
           [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
           test "$SOURCE_SHA" = "$GITHUB_SHA"
-          test "$GITHUB_REPOSITORY" = "0xc0de42/base-stock-maxxing"
+          test "$GITHUB_REPOSITORY" = "investifi/base-stock-maxxing"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ inputs.source_sha }}

@@ -3,8 +3,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import path = require("node:path");
+import { roleEnvironment } from "./indexer/role-env.cts";
 const root = path.resolve(__dirname, "..");
-if (["dev", "start"].includes(process.argv[2])) require("./environment.cts").loadEnvironment();
+if (["dev", "start", "dev:backend", "start:backend"].includes(process.argv[2])) require("./environment.cts").loadEnvironment();
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 function run(directory: string, args: readonly string[], env = {}) {
   const result = spawnSync(npm, args, {
@@ -15,26 +16,38 @@ function run(directory: string, args: readonly string[], env = {}) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status || 1);
 }
-async function serve(action: "dev" | "start") {
-  const {preflight}=await import("../backend/src/startup.js");
-  for (const role of ["backend","frontend"] as const) {
-    const checked=await preflight(role,process.env);
-    if (checked.kind==="error") {
-      if (typeof checked.error!=="string") throw checked.error.cause;
-      console.error(role+".start.failed", checked.error);
-      process.exitCode=1;
+async function serve(action: "dev" | "start", apiOnly = false) {
+  const { loadApplicationSettings } = await import("../backend/src/indexing/config.js");
+  const api = roleEnvironment("api", process.env);
+  const checked = await loadApplicationSettings(api);
+  if (checked.kind === "error") {
+    console.error("backend.start.failed", checked.error.code, checked.error.field);
+    process.exitCode = 1;
+    return;
+  }
+  const web = roleEnvironment("frontend", process.env);
+  if (!apiOnly) {
+    const { splitFrontend } = await import("../packages/fusion-read/src/splitConfig.js");
+    const result = splitFrontend(web);
+    if (result.kind === "error" || result.value.APP_ENV === "stage") {
+      console.error("frontend.start.failed", result.kind === "error" ? result.error.field : "APP_ENV");
+      process.exitCode = 1;
       return;
     }
   }
   const backend = spawn(process.execPath, action === "dev"
-    ? ["--import", path.join(root, "scripts/register.mjs"), path.join(root, "backend/src/main.ts")]
-    : [path.join(root, "backend/dist/server.cjs")], { cwd: root, stdio: "inherit", env: process.env });
-  const frontend = spawn(process.execPath, ["--import", path.join(root, "scripts/register.mjs"),
-    path.join(root, "scripts/frontend.cts"), action, ...process.argv.slice(3)], { cwd: root, stdio: "inherit", env: process.env });
+    ? ["--import", "tsx", path.join(root, "backend/src/indexing/main.ts")]
+    : [path.join(root, "backend/dist/server.cjs")], { cwd: root, stdio: "inherit", env: api });
+  const children = [backend];
+  if (!apiOnly) {
+    children.push(spawn(process.execPath, ["--import", path.join(root, "scripts/register.mjs"),
+      path.join(root, "scripts/frontend.cts"), action, ...process.argv.slice(3)], { cwd: root, stdio: "inherit", env: web }));
+  }
+  process.on("SIGHUP", () => backend.kill("SIGHUP"));
   let stopping = false;
-  const stop = () => { stopping = true; backend.kill("SIGTERM"); frontend.kill("SIGTERM"); };
+  const stop = () => { stopping = true; for (const child of children) child.kill("SIGTERM"); };
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);
-  for (const child of [backend, frontend]) {
+  for (const child of children) {
     child.once("error", (error: Error) => { console.error(error.message); process.exitCode = 1; stop(); });
     child.once("exit", code => { if (!stopping) { process.exitCode = code ?? 1; stop(); } });
   }
@@ -54,6 +67,12 @@ const testSuites: readonly Suite[] = [
   { id: "lint:backend", group: "backend", directory: ".", args: ["run", "lint:backend"] },
   { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
+  { id: "build:indexer", group: "backend", directory: ".", args: ["run", "build:indexer"] },
+  { id: "build:reader", group: "backend", directory: ".", args: ["run", "build:reader"] },
+  { id: "format:check:indexer", group: "backend", directory: ".", args: ["run", "format:check:indexer"] },
+  { id: "lint:indexer", group: "backend", directory: ".", args: ["run", "lint:indexer"] },
+  { id: "test:indexer", group: "backend", directory: ".", args: ["run", "test:indexer"] },
+  { id: "test:baseline", group: "backend", directory: ".", args: ["run", "test:baseline"] },
   { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },
   // The contracts package's validate script, one reported step at a time.
   { id: "contracts:check:abi", group: "contracts", directory: "contracts", args: ["run", "check:abi"] },
@@ -66,7 +85,7 @@ const testSuites: readonly Suite[] = [
   { id: "frontend:test", group: "frontend", directory: "frontend", args: ["test"] },
   { id: "test:tooling", group: "tooling", directory: ".", args: ["run", "test:tooling"] },
   { id: "build:backend", group: "backend", directory: ".", args: ["run", "build:backend"] },
-  { id: "build:gateway", group: "backend", directory: ".", args: ["run", "build:gateway"] },
+  { id: "build:migrator", group: "backend", directory: ".", args: ["run", "build:migrator"] },
   { id: "repo:check", group: "tooling", directory: ".", args: ["run", "repo:check"] },
   { id: "test:index-chain", group: "integration", directory: ".", args: ["run", "test:index-chain"] },
 ];
@@ -100,12 +119,20 @@ switch (process.argv[2]) {
   case "compile":
     run("contracts", ["run", "compile"]);
     break;
+  case "dev:backend":
+    void serve("dev", true).catch(startFailure);
+    break;
+  case "start:backend":
+    void serve("start", true).catch(startFailure);
+    break;
   case "dev":
     void serve("dev").catch(startFailure);
     break;
   case "build":
     run(".", ["run", "build:backend"]);
-    run(".", ["run", "build:gateway"]);
+    run(".", ["run", "build:migrator"]);
+    run(".", ["run", "build:indexer"]);
+    run(".", ["run", "build:reader"]);
     run("frontend", ["run", "build"]);
     break;
   case "start":

@@ -1,7 +1,9 @@
 import http = require("node:http");
 import { setTimeout as delay } from "node:timers/promises";
+import { err, none, some, type Option, type Result } from "@fusion/catalog-contracts";
 
 const maxQueued = 128;
+const reservedPrivateSlots = 12;
 const maxBodyBytes = 1024 * 1024;
 const queueTimeoutMs = 30_000;
 const upstreamTimeoutMs = 60_000;
@@ -113,22 +115,38 @@ function forward(port: number, body: Buffer, response: http.ServerResponse): Pro
   });
 }
 
+interface Task {
+  mode: Access;
+  run(): Promise<void>;
+}
 interface Pending {
-  response: http.ServerResponse;
-  timer: NodeJS.Timeout;
-  request?: { body: Buffer; mode: Access };
+  task: Option<Task>;
+  release(): void;
 }
 
-export function createLocalRpcServer(internalPort: number, policy: QueuePolicy): http.Server {
+type WalletWork = { kind: "verify" } | { kind: "forward"; body: string } | { kind: "register" };
+type QueueError = "QUEUE_FULL" | "QUEUE_TIMEOUT";
+export interface LocalRpcQueue {
+  server: http.Server;
+  // The recheck and the submission hold one barrier. Re-entering 8545 from
+  // the recheck would deadlock the queue behind its own submission.
+  enqueueWallet<T, E>(
+    work: WalletWork,
+    signal: AbortSignal,
+    run: (port: number) => Promise<Result<T, E>>,
+  ): Promise<Result<T, E | QueueError>>;
+}
+
+export function createLocalRpcQueue(internalPort: number, policy: QueuePolicy): LocalRpcQueue {
   const queue: Pending[] = [];
   let active = 0;
   let exclusive = false;
 
-  async function dispatch(response: http.ServerResponse, body: Buffer, mode: Access) {
+  async function dispatch({ mode, run }: Task) {
     active++;
     exclusive = mode !== "pinned";
     try {
-      await forward(internalPort, body, response);
+      await run();
       if (mode === "submission" && policy.postWriteDelayMs > 0) await delay(policy.postWriteDelayMs);
     } finally {
       active--;
@@ -141,15 +159,54 @@ export function createLocalRpcServer(internalPort: number, policy: QueuePolicy):
     while (!exclusive && active < policy.readConcurrency && queue.length) {
       const next = queue[0];
       // The head is a barrier even while its body is still uploading.
-      if (!next.request || (active && next.request.mode !== "pinned")) return;
+      if (next.task.kind === "none" || (active && next.task.value.mode !== "pinned")) return;
       queue.shift();
-      clearTimeout(next.timer);
-      if (next.response.destroyed || next.response.socket?.destroyed) continue;
-      void dispatch(next.response, next.request.body, next.request.mode);
+      next.release();
+      void dispatch(next.task.value);
     }
   }
 
-  return http.createServer({ headersTimeout: 10_000, requestTimeout: queueTimeoutMs }, (request, response) => {
+  function discard(pending: Pending) {
+    const index = queue.indexOf(pending);
+    if (index < 0) return;
+    queue.splice(index, 1);
+    pending.release();
+    drain();
+  }
+
+  function enqueueWallet<T, E>(
+    work: WalletWork,
+    signal: AbortSignal,
+    run: (port: number) => Promise<Result<T, E>>,
+  ): Promise<Result<T, E | QueueError>> {
+    if (signal.aborted) return Promise.resolve(err("QUEUE_TIMEOUT"));
+    if (queue.length >= maxQueued - reservedPrivateSlots) return Promise.resolve(err("QUEUE_FULL"));
+    return new Promise((resolve, reject) => {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(queueTimeoutMs)]);
+      function cancel() {
+        discard(pending);
+        resolve(err("QUEUE_TIMEOUT"));
+      }
+      const pending: Pending = {
+        task: some({
+          mode: work.kind === "verify" ? "exclusive" : work.kind === "register" ? "submission" : classify(Buffer.from(work.body)),
+          async run() {
+            try {
+              resolve(await run(internalPort));
+            } catch (cause) {
+              reject(cause);
+            }
+          },
+        }),
+        release: () => deadline.removeEventListener("abort", cancel),
+      };
+      deadline.addEventListener("abort", cancel, { once: true });
+      queue.push(pending);
+      drain();
+    });
+  }
+
+  const server = http.createServer({ headersTimeout: 10_000, requestTimeout: queueTimeoutMs }, (request, response) => {
     response.setHeader("access-control-allow-origin", "*");
     response.setHeader("access-control-allow-methods", "POST, OPTIONS");
     response.setHeader("access-control-allow-headers", "*");
@@ -172,22 +229,16 @@ export function createLocalRpcServer(internalPort: number, policy: QueuePolicy):
     }
 
     // Reserve the position at arrival, even if another upload finishes first.
-    const pending: Pending = {
-      response,
-      timer: setTimeout(() => {
-        if (pending.request) fail(response, 503, "Local RPC queue timed out");
-        else fail(response, 408, "Local RPC upload timed out");
-        remove();
-      }, queueTimeoutMs),
-    };
-    queue.push(pending);
+    const timer = setTimeout(() => {
+      if (pending.task.kind === "some") fail(response, 503, "Local RPC queue timed out");
+      else fail(response, 408, "Local RPC upload timed out");
+      remove();
+    }, queueTimeoutMs);
     function remove() {
-      const index = queue.indexOf(pending);
-      if (index < 0) return;
-      queue.splice(index, 1);
-      clearTimeout(pending.timer);
-      void drain();
+      discard(pending);
     }
+    const pending: Pending = { task: none(), release: () => clearTimeout(timer) };
+    queue.push(pending);
     response.once("close", remove);
     request.on("error", remove);
     const chunks: Buffer[] = [];
@@ -204,9 +255,19 @@ export function createLocalRpcServer(internalPort: number, policy: QueuePolicy):
     request.once("end", () => {
       if (response.writableEnded || response.destroyed) return;
       const body = Buffer.concat(chunks);
-      pending.request = { body, mode: classify(body) };
+      pending.task = some({
+        mode: classify(body),
+        async run() {
+          if (!response.destroyed && !response.socket?.destroyed) await forward(internalPort, body, response);
+        },
+      });
       chunks.length = 0;
       void drain();
     });
   });
+  return { server, enqueueWallet };
+}
+
+export function createLocalRpcServer(internalPort: number, policy: QueuePolicy): http.Server {
+  return createLocalRpcQueue(internalPort, policy).server;
 }

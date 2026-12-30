@@ -96,7 +96,8 @@ function stageCopy(root: string, source: string) {
 export function prepareFork(root: string, operation: { kind: "fresh"; pin: BasePin } | { kind: "resume" } | { kind: "snapshot" }
     | { kind: "restore" | "check-restore"; id: string }, profile: string): Result<BasePin, "PRESET_MISMATCH" | "MISSING_CHECKPOINT" | "INVALID_CHECKPOINT" | "INVALID_BASE_PIN" | "CHECKPOINT_IO"> {
   try {
-    if (typeof profile !== "string" || !/^[a-f0-9]{64}$/.test(profile)) return err("PRESET_MISMATCH");
+    if (typeof profile !== "string" || !/^[a-f0-9]{64}(?:\.[a-f0-9]{64})?$/.test(profile)) return err("PRESET_MISMATCH");
+    const [current, previous] = profile.split(".");
     const identity = "preset-v1.sha256";
     const file = join(root, pinFile);
     const directory = join(root, backups);
@@ -106,7 +107,7 @@ export function prepareFork(root: string, operation: { kind: "fresh"; pin: BaseP
       const parsed = parseBasePin(operation.pin);
       if (parsed.kind === "error") return parsed;
       archive(root);
-      writeFileSync(join(root, identity), profile, { flag: "wx", flush: true });
+      writeFileSync(join(root, identity), current, { flag: "wx", flush: true });
       writeFileSync(file, JSON.stringify(parsed.value) + "\n", { flag: "wx", flush: true });
       return parsed;
     }
@@ -120,8 +121,14 @@ export function prepareFork(root: string, operation: { kind: "fresh"; pin: BaseP
     if (restoring && verifyGeneration(source).kind === "error") return err("INVALID_CHECKPOINT");
     const fork = baseFork(stored);
     const pin: BasePin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
-    if (operation.kind !== "resume" && (!existsSync(join(source, identity)) ||
-        readFileSync(join(source, identity), "utf8") !== profile)) return err("PRESET_MISMATCH");
+    if (operation.kind !== "resume") {
+      const bootstrap: unknown = JSON.parse(readFileSync(join(source, "bootstrap.json"), "utf8"));
+      const historical = bootstrap && typeof bootstrap === "object" && "scenario" in bootstrap &&
+        bootstrap.scenario === "indexed-showcase-v2";
+      const expected = historical ? previous : current;
+      if (!expected || !existsSync(join(source, identity)) ||
+          readFileSync(join(source, identity), "utf8") !== expected) return err("PRESET_MISMATCH");
+    }
     if (operation.kind === "restore") {
       const { pending } = stageCopy(root, source);
       archive(root);

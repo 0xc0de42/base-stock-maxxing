@@ -1,14 +1,33 @@
 name: fusion-demo-indexed-stage
 services:
-  # Anvil never restarts on its own: after a crash or reboot it stays stopped with its
-  # exit evidence until an operator runs the manual staging-anvil.yml workflow.
-  # tests/ci/anvil-restart-guard.test.mts enforces this policy.
+  # Staging never brings a stopped or crashed fork back without operator action.
   anvil:
     restart: "no"
+    group_add: ["11007"]
+    volumes:
+      - type: bind
+        source: /run/fusion/stage/approval
+        target: /run/fusion/stage/approval
+        read_only: true
+        bind:
+          create_host_path: false
+  postgres:
+    restart: unless-stopped
+  ponder:
+    restart: unless-stopped
+  reader:
+    restart: unless-stopped
+  permissions:
+    volumes:
+      - /run/fusion/stage/deployment:/deployment
   backend:
     restart: unless-stopped
-    environment:
-      # Staging lists only launches from this block to the pin; production leaves it unset.
-      CATALOG_INDEX_FROM_BLOCK: "66837943"
-  gateway:
-    restart: unless-stopped
+    group_add: ["11006"]
+    volumes:
+      - /run/fusion/stage/deployment:/run/fusion/stage/deployment
+      - type: bind
+        source: /run/fusion/stage/preview
+        target: /run/fusion/stage/preview
+        read_only: true
+        bind:
+          create_host_path: false

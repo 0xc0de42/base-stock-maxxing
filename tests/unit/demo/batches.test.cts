@@ -18,7 +18,7 @@ test("waves fill available capacity and isolate conflicting pools without serial
 
 test("all curated parents use the underlying pools of their children as dependencies", () => {
   const parents = recipes.filter(nested);
-  assert.equal(parents.length, 8);
+  assert.equal(parents.length, 1);
   for (const row of parents) {
     const locks = dependencies(row, recipes);
     for (const pick of row.picks) if (pick.kind === "child") {

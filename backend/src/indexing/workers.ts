@@ -1,0 +1,84 @@
+import type { Logger } from "../config/logger.js";
+import type { ApplicationSettings } from "./config.js";
+import { startConsumer } from "./consumer.js";
+import type { Store } from "./database.js";
+import type { ForkClient } from "./fork-client.js";
+import { refreshVerifier } from "./handlers.js";
+import { verifiedHead } from "./health.js";
+import type { ConsumerError, Outcome } from "./model.js";
+import { purgeReviews } from "./review.js";
+import { startRouteWorker } from "./routes/worker.js";
+import { valueSample } from "./valuation.js";
+
+export function startWorkers(
+  store: Store,
+  settings: ApplicationSettings,
+  launcher: ForkClient,
+  logger: Logger,
+): () => Promise<Outcome<void>> {
+  const report = (error: ConsumerError) => {
+    if (!store.signal.aborted) logger.warn("fusion.index.worker", { code: error.code });
+  };
+  const routes = startRouteWorker(store, settings.consumer.databaseUrl, report);
+  let previous: string | undefined;
+  let active: Promise<void> | undefined;
+  let pending = false;
+  let timer: NodeJS.Timeout | undefined;
+
+  async function synchronize() {
+    const purged = await purgeReviews(store);
+    if (purged.kind === "error") report(purged.error);
+    const head = await verifiedHead(store, settings.expected);
+    if (head.kind === "error") {
+      previous = undefined;
+      return;
+    }
+    const { context, coverage } = head.value;
+    const checkpoint = JSON.stringify([context.blockHash, coverage.base]);
+    if (checkpoint !== previous) {
+      const result = await routes.reconcile();
+      if (result.kind === "ok") previous = checkpoint;
+    }
+    await refreshVerifier(context, launcher);
+    const sampled = await valueSample(context);
+    if (sampled.kind === "error") report(sampled.error);
+    else if (sampled.value) pending = true;
+  }
+
+  // Renewal observes a short-lived launcher lease independently of wallet
+  // ingress. An unchanged checkpoint never schedules another discovery scan.
+  async function drain() {
+    do {
+      pending = false;
+      await synchronize();
+    } while (pending && !store.signal.aborted);
+    active = undefined;
+    if (!store.signal.aborted) timer = setTimeout(wake, 15_000);
+  }
+
+  function wake() {
+    if (store.signal.aborted) return;
+    clearTimeout(timer);
+    if (active) {
+      pending = true;
+      return;
+    }
+    active = drain();
+    active.catch((cause: unknown) => {
+      queueMicrotask(() => {
+        throw cause instanceof Error ? cause : new Error("Verifier worker defect");
+      });
+    });
+  }
+
+  const consumer = startConsumer(settings.consumer, {
+    shutdownMs: settings.http.CATALOG_SHUTDOWN_TIMEOUT_MS,
+    onError: report,
+    onSynchronized: wake,
+  });
+  return async () => {
+    clearTimeout(timer);
+    const [closed] = await Promise.all([consumer.stop(), routes.stop(), active]);
+    return closed;
+  };
+}

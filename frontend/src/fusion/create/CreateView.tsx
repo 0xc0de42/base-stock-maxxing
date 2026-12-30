@@ -1,6 +1,6 @@
 "use client";
 import { LaunchBasketStep } from "./LaunchBasketStep";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ImagePlus, Rocket, Sparkles, Wallet } from "lucide-react";
 import { Alert } from "@/src/ui";
 import { none, some } from "@fusion/catalog-contracts";
@@ -21,11 +21,10 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
 import { Field } from "../ui/Field";
 import { Panel } from "../ui/Panel";
-import { SecNo } from "../ui/SectionTitle";
 import { SplitBar } from "../ui/SplitBar";
-import { ACCENT_TEXT, R_CTRL, R_PANEL, SHADES } from "../ui/tokens";
+import { ACCENT_TEXT, R_PANEL, SHADES } from "../ui/tokens";
 import { bpsText } from "./bps";
-import { LAUNCH_STEP_CSS, LaunchFooter, LaunchStepBar, MEGA_BUTTON } from "./LaunchFrame";
+import { LAUNCH_STEP_CSS, LaunchFooter, LaunchStepBar, MEGA_BUTTON, stepDirection } from "./LaunchFrame";
 import { LAUNCH_STEPS, type LaunchSection } from "./launchSections";
 import { Section } from "./Section";
 import { VAULT_LAUNCH_STEP_KEYS } from "./VaultLaunchParts";
@@ -117,7 +116,7 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
       <Panel className="flex flex-col items-start gap-3" role="status">
         <Sparkles aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
         <h2 className="text-xl font-black">{ui.t("create.doneTitle", { ticker })}</h2>
-        <p className="text-sm leading-6 text-[#9BA19A]">Confirmed portfolio token {created}</p>
+        <p className="text-sm leading-6 text-muted">Confirmed portfolio token {created}</p>
         <div className="flex flex-wrap gap-2">
           {created !== ZERO_ADDRESS ? (
             <Button data-fusion-btn="primary" onClick={() => ctx.open(created)}>
@@ -140,24 +139,12 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
   }
 
   const connectLabel = !wallet.isConnected ? ui.t("wallet.connect") : ui.t("wallet.switch");
-  const secTitle = (n: number, key: LaunchSection, right?: ReactNode, title?: string) => (
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="flex items-start gap-2">
-        <h3 className="text-base font-bold leading-snug">
-          <SecNo n={n} />
-          {title ?? ui.t(`launch.sec.${key}`)}
-        </h3>
-      </div>
-      {right}
-    </div>
-  );
   const vaultSteps = VAULT_LAUNCH_STEP_KEYS.map((key) => ui.t(key));
   const stepNames: string[] = feeVault
     ? vaultSteps
     : LAUNCH_STEPS.map((key, i) => ui.t(i === 2 ? "launch.step.budget" : `launch.step.${key}`));
   const launchBudget = (
     <div id="launch-size" className="space-y-3">
-      {secTitle(3, "size")}
       <div className="space-y-3">
         <Field
           id="fusion-create-budget"
@@ -175,29 +162,24 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
           onChange={(slippage) => set({ slippage })}
         />
       </div>
-      <p className="text-xs leading-5 text-[#9BA19A]">
+      <p className="text-xs leading-5 text-muted">
         You receive all initial portfolio shares. Their amount is calculated from the completed purchase. New deposits
         mint proportional shares and redemptions burn them.
       </p>
     </div>
   );
-  const stepAnim = {
-    animation: `${dir > 0 ? "h-step-next" : "h-step-prev"} .42s cubic-bezier(.2,.8,.2,1) both`,
-  };
 
   return (
     <div
       ref={formRef}
       data-fusion-wizard={feeVault ? "v5" : undefined}
-      className={cx(R_PANEL, "min-w-0 overflow-hidden border border-white/[0.08] bg-[#0A0C0B]")}
+      className={cx(R_PANEL, "min-w-0 overflow-hidden border border-white/[0.08] bg-panel")}
     >
       <style>{LAUNCH_STEP_CSS}</style>
       <Section first>
         <div className="flex items-center gap-2.5">
           <BrandTile />
-          <h2 className={cx("font-black leading-tight", feeVault ? "min-w-0 text-xl sm:text-2xl" : "text-2xl")}>
-            {ui.t("create.title")}
-          </h2>
+          <h2 className="min-w-0 text-[20px] font-black leading-tight sm:text-2xl">{ui.t("create.title")}</h2>
         </div>
         <LaunchStepBar
           ui={ui}
@@ -209,8 +191,10 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
         />
       </Section>
 
-      <div key={`step-${stage}`} data-fusion-step="" style={stepAnim}>
-        {stage === 0 ? <LaunchIdentityStep flow={flow} title={secTitle(1, "identity")} /> : null}
+      <div key={`step-${stage}`} data-fusion-step={stepDirection(dir)}>
+        {/* The step bar already shows this title. */}
+        <h3 className="sr-only">{stepNames[stage]}</h3>
+        {stage === 0 ? <LaunchIdentityStep flow={flow} /> : null}
 
         {stage === 1 ? (
           <LaunchBasketStep flow={flow} controls={controls} title={feeVault ? vaultSteps[1] : undefined} />
@@ -220,12 +204,6 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
           <Section>
             {feeVault ? (
               <div id="launch-fees" className="space-y-3">
-                {secTitle(
-                  3,
-                  "fees",
-                  <span className="break-all font-mono text-xs text-[#9BA19A]">{ticker || "—"} / USDC</span>,
-                  ui.t("vaultLaunch.tradingFee"),
-                )}
                 <VaultFeeStep ui={ui} form={form} executionVersion={executionVersion} onChange={set} />
               </div>
             ) : (
@@ -238,24 +216,7 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
           <Section className="space-y-4">
             <div id="launch-summary" className="space-y-4">
               {/* The fee-vault review summary owns the artwork, name, basket and bar. */}
-              {feeVault ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-bold leading-snug">
-                    <SecNo n={4} />
-                    {vaultSteps[3]}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={editBasket}
-                    className={cx(
-                      "inline-flex h-8 items-center border border-white/15 px-3 text-xs font-semibold text-[#9BA19A] hover:border-white/30",
-                      R_CTRL,
-                    )}
-                  >
-                    {ui.t("vaultLaunch.editBasket")}
-                  </button>
-                </div>
-              ) : (
+              {feeVault ? null : (
                 <>
                   <div className="flex items-center gap-3">
                     {form.imagePreview ? (
@@ -265,17 +226,17 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
                         className="h-14 w-14 shrink-0 border border-white/15 object-cover"
                       />
                     ) : (
-                      <span className="grid h-14 w-14 shrink-0 place-items-center border-2 border-dashed border-white/20 text-[#7C827C]">
+                      <span className="grid h-14 w-14 shrink-0 place-items-center border-2 border-dashed border-white/20 text-dim">
                         <ImagePlus aria-hidden="true" className="h-5 w-5" />
                       </span>
                     )}
                     <div className="min-w-0">
-                      <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#7C827C]">
+                      <p className="font-mono text-micro font-bold uppercase tracking-wider text-dim">
                         {ui.t("launch.sum.title")}
                       </p>
                       <p className="mt-1 break-words text-xl font-black leading-tight">
                         {form.name.trim() || ui.t("launch.unnamed")}{" "}
-                        <span className="font-mono text-sm text-[#9BA19A]">{form.symbol.trim() || "—"}</span>
+                        <span className="font-mono text-sm text-muted">{form.symbol.trim() || "—"}</span>
                       </p>
                     </div>
                   </div>
@@ -292,7 +253,7 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
                         },
                       ]}
                     />
-                    <span className="mt-1.5 block truncate text-xs text-[#9BA19A]">
+                    <span className="mt-1.5 block truncate text-xs text-muted">
                       {form.picks.length
                         ? form.picks
                             .slice(0, 4)
@@ -309,6 +270,8 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
               <SectionBoundary t={ui.t} section="launch-review">
                 {ctx.indexSigner && ctx.indexSession ? (
                   <OriginalIndexLaunchReview
+                    ui={ui}
+                    onEditBasket={editBasket}
                     client={ctx.indexClient}
                     form={form}
                     total={total}

@@ -10,7 +10,7 @@ import {
   batchPaths, failureCode, recordComplete, recordOriginals, recordTopUp, reserveBatch, resumeBatch,
   type BatchJournal, type BatchOutcome, type BatchRun, type ChainPoint, type TopUpEvidence,
 } from "./journal";
-import { CURATED_SLOTS, prefixCollision, releaseNaming } from "./naming";
+import { prefixCollision, releaseNaming } from "./naming";
 import type { StepControl, StepFailure } from "./step";
 import { holdRunLock } from "../run-lock";
 
@@ -85,8 +85,8 @@ async function batchManifest(deps: BatchDependencies, run: BatchRun): Promise<Ma
 }
 
 /**
- * Append one release batch to the existing fork: reserve, top up the demo wallets, check the
- * curated collection's Clanker tokens, seed the tagged originals, then the tagged curated
+ * Append one release batch to the existing fork: reserve, top up the demo wallets,
+ * seed the tagged originals, then the tagged curated
  * collection. Each phase is journaled before the next starts; a rerun for the same SHA resumes.
  * An interrupted originals or curated step is retried from its own journal within the run.
  * SIGTERM stops the running child, waits for it and ends the batch with BATCH_INTERRUPTED.
@@ -130,22 +130,15 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
       if (await guarded(code, () => anvilInstance(provider)) !== instance) throw new BatchFailure(code);
     }
   };
-  const curated = (mode: "preflight" | "seed" | "add"): Command =>
+  const curated = (mode: "seed" | "add"): Command =>
     ({ file: deps.curatedBundle, args: [mode, "--batch", tag.sha, "--originals", String(deps.originals)] });
-  // Its funding check needs the topped-up wallets, and `seed` accepts its evidence only from the same Anvil instance.
-  let tokensChecked = false;
-  const checkTokens = async () => {
-    if (tokensChecked) return;
-    const code = "BATCH_CLANKER_PREFLIGHT_FAILED";
-    if (await child(code, curated("preflight")) === "interrupted") throw new BatchFailure(code);
-    tokensChecked = true;
-  };
   // The manifest is written while the lock is still held.
   const advance = async (): Promise<BatchRun> => { try {
     const recorded = readdirSync(join(root, "batches")).filter(name => /^[0-9a-f]{40}$/.test(name));
     const collision = prefixCollision(tag, recorded);
     if (collision.kind === "error") return fail(collision.error);
-    let step = resumeBatch(readJournal(paths.journal), { tag, originals: deps.originals, curated: CURATED_SLOTS });
+    const request = { tag, originals: deps.originals };
+    let step = resumeBatch(readJournal(paths.journal), request);
     if (step.kind === "error") return fail(step.error);
     const resumed = step.value.kind !== "reserve";
     for (;;) {
@@ -154,7 +147,7 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
       if (lock.signal.aborted && current.kind !== "done") return fail("BATCH_INTERRUPTED");
       if (current.kind === "reserve") {
         mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
-        const journal = reserveBatch({ tag, originals: deps.originals, curated: CURATED_SLOTS }, await head(provider), deps.now());
+        const journal = reserveBatch(request, await head(provider), deps.now());
         save(paths.journal, journal, true);
         step = { kind: "ok", value: { kind: "top-up", journal } };
         continue;
@@ -168,8 +161,6 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
           break;
         }
         case "originals": {
-          // A bad Clanker token stops the batch here, with nothing launched.
-          await checkTokens();
           const bot: Command = { file: "node_modules/.cache/fusion-demo/bot.cjs", args: ["--run", "--seed", "--batch", tag.sha,
             "--since", String(current.journal.start.number), "--state", paths.population,
             "--history", String(deps.originals), "--live-count", "0", ...(deps.images ? ["--images", deps.images] : [])] };
@@ -180,9 +171,7 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
           break;
         }
         case "curated": {
-          // `add` resumes the curated journal and checks every route itself; only `seed` needs preflight evidence.
           const started = () => existsSync(join(paths.curatedRun, "run.json"));
-          if (!started()) await checkTokens();
           await resumable("BATCH_CURATED_FAILED", current.journal, () => curated(started() ? "add" : "seed"));
           const journal = recordComplete(current.journal, await head(provider), deps.now());
           save(paths.journal, journal);

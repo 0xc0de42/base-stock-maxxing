@@ -5,7 +5,7 @@ import { FillSplit } from "../create/FillSplit";
 import { displayUnits, formatUnits } from "../core";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
-import { ACCENT_TEXT, R_CTRL, TEXT_DANGER, TEXT_MUTED } from "../ui/tokens";
+import { R_CTRL, TEXT_DANGER, TEXT_MUTED } from "../ui/tokens";
 import {
   DEFAULT_FEE_MIX,
   feeMixAmounts,
@@ -45,7 +45,7 @@ function PercentControl({
         <label htmlFor={id} className={cx("min-w-0 flex-1 basis-28 text-xs leading-5", TEXT_MUTED)}>
           {label}
         </label>
-        <span className={cx("flex items-center gap-1 font-mono text-2xl font-black", ACCENT_TEXT)}>
+        <span className="flex items-center gap-1 font-mono text-2xl font-black">
           <input
             id={id}
             inputMode="decimal"
@@ -69,7 +69,7 @@ function PercentControl({
           step={step}
           value={(bps.kind === "some" ? bps.value : minBps) / 100}
           aria-valuetext={bps.kind === "some" ? `${bpsText(bps.value)}%` : issue}
-          className="mt-1 block h-10 w-full cursor-pointer accent-[var(--fusion-accent,#D0FF00)] focus-visible:outline-offset-2"
+          className="mt-1 block h-10 w-full cursor-pointer accent-accent focus-visible:outline-offset-2"
           onChange={(event) => onChange(bpsText(Math.round(event.currentTarget.valueAsNumber * 100)))}
         />
         <div aria-hidden="true" className={cx("flex justify-between font-mono text-xs", TEXT_MUTED)}>
@@ -167,7 +167,6 @@ export function VaultFeeStep({
           <h3 id={`${id}-pick`} className="text-xs font-bold uppercase tracking-wide">
             {ui.t("vaultFee.mix.pick")}
           </h3>
-          <p className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.mix.pickHint")}</p>
           <FeeMechanismPicker ui={ui} selected={new Set(mix.map((entry) => entry.id))} onToggle={toggle} />
         </section>
 
@@ -189,7 +188,6 @@ export function VaultFeeStep({
               })}
               values={mix.map((entry) => entry.bps)}
               onChange={(values) => setMix(mix.map((entry, i) => ({ ...entry, bps: values[i] ?? entry.bps })))}
-              mustFill
               fillerLabel={ui.t("launch.weights.unassigned")}
               fillerHint={ui.t("vaultFee.mix.fillerHint")}
               locked={locked}
@@ -243,10 +241,7 @@ export function VaultFeeStep({
                   <td
                     key={side}
                     title={fee ? `${formatUnits(value(fee), 6)} USDC` : undefined}
-                    className={cx(
-                      "py-1.5 pl-3 text-right font-mono tabular-nums",
-                      strong && cx("font-bold", ACCENT_TEXT),
-                    )}
+                    className={cx("py-1.5 pl-3 text-right font-mono tabular-nums", strong && "font-bold")}
                   >
                     {fee ? displayUnits(value(fee), 6, 2) : "—"}
                   </td>

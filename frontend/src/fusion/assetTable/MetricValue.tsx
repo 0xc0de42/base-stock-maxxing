@@ -19,10 +19,10 @@ export function MetricValue({
 }) {
   const box = layout === "inline" ? "inline-flex items-baseline gap-1.5 whitespace-nowrap" : "block";
   const qualifier =
-    layout === "inline" ? "font-sans text-[10px]" : "block whitespace-normal font-sans text-[10px] leading-tight";
+    layout === "inline" ? "font-sans text-micro" : "block whitespace-normal font-sans text-micro leading-tight";
   if (cell.kind === "missing") {
     return (
-      <span title={cell.title} className={cx(box, "font-mono text-[#9BA19A]", className)}>
+      <span title={cell.title} className={cx(box, "font-mono text-muted", className)}>
         <span aria-hidden="true">—</span>
         <span className="sr-only">{cell.title}</span>
       </span>
@@ -34,12 +34,12 @@ export function MetricValue({
       : cell.tone === "down"
         ? ui.downText
         : cell.tone === "flat"
-          ? "text-[#9BA19A]"
+          ? "text-muted"
           : undefined;
   return (
     <span title={cell.title} className={cx(box, "font-mono", tone, cell.stale && "opacity-60", className)}>
       <span className={cell.qualified ? "underline decoration-dotted underline-offset-4" : undefined}>{cell.text}</span>
-      {cell.notes.length ? <span className={cx(qualifier, "text-[#9BA19A]")}>{cell.notes.join(" · ")}</span> : null}
+      {cell.notes.length ? <span className={cx(qualifier, "text-muted")}>{cell.notes.join(" · ")}</span> : null}
     </span>
   );
 }

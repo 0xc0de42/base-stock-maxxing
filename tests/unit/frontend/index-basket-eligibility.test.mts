@@ -7,6 +7,8 @@ import { BASE_USDC } from "../../../packages/fusion-read/src/routeQuotes.ts";
 import { VAULT_EXECUTION_ABI } from "../../../packages/fusion-read/src/vaultRoutes.ts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
+import { selectBasketAsset } from "../../../frontend/src/fusion/index/routeSelection.ts";
+import { UnregisteredVaultAsset } from "../../../packages/fusion-read/src/vaultRoutes.ts";
 import { IndexClient } from "../../../frontend/src/fusion/index/client.ts";
 import { vaultGross } from "../../../frontend/src/fusion/index/feePolicy.ts";
 import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
@@ -171,4 +173,74 @@ test("an over-limit simulated debit must pass another full round trip at the red
   const gross = (amount: bigint) => vaultGross(amount + settings.extra, 2_000_000n);
   assert.equal(gross(simulated[0].amount), 4_950_498n);
   assert.ok(gross(simulated[1].amount) * 10_100n <= 5_000_000n * 10_000n);
+});
+
+const candidate: Parameters<typeof selectBasketAsset>[1] = {
+  identity: { chainId: 8453, address: ax1 },
+  execution: { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "test",
+    forkBlock: { number: "10", hash: block.hash } },
+  provenance: ["clanker"], classification: "token",
+};
+const routeCheck = "/api/v1/assets/route-check";
+const routeRegister = "/api/v1/assets/route-register";
+
+test("repeated unregistered reads, other sources and a cancelled selection never register", async t => {
+  const { client, check, simulated } = fixture();
+  const sent: string[] = [];
+  const controller = new AbortController();
+  const input = { client, block, token: asAddress(ax1), count: 1, signal: controller.signal };
+  let cancel = false;
+  client.route = async () => { throw new UnregisteredVaultAsset(); };
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    sent.push(url);
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      chainId: 31337, factory: contracts.factory, executor: contracts.executor, token: input.token, readOnly: true,
+    });
+    if (cancel) controller.abort();
+    return Response.json({ status: "registration_required" });
+  });
+  for (const status of await Promise.all([check(input.token), check(input.token)]))
+    assert.deepEqual(status, { status: "registration_required" });
+  const refused: Parameters<typeof selectBasketAsset>[1][] = [
+    { ...candidate, classification: "stock-token" },
+    { ...candidate, provenance: ["stocks", "clanker"] },
+    { ...candidate, identity: { ...candidate.identity, address: address(9) } },
+    { ...candidate, execution: { kind: "source-chain" } },
+  ];
+  for (const row of refused) assert.equal((await selectBasketAsset(input, row)).status, "unavailable");
+  cancel = true;
+  assert.notEqual((await selectBasketAsset(input, candidate)).status, "available");
+  assert.deepEqual(sent, Array(7).fill(routeCheck));
+  assert.deepEqual(simulated, []);
+});
+
+test("a single registration needs a canonical receipt block and a fresh funded round trip before review", async t => {
+  const { client, settings, simulated } = fixture();
+  const input = { client, block, token: asAddress(ax1), count: 1, signal: new AbortController().signal };
+  const route = client.route.bind(client);
+  const unregistered = async () => { throw new UnregisteredVaultAsset(); };
+  const sent: string[] = [];
+  let hash = "0x" + "00".repeat(32);
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    sent.push(url);
+    if (url === routeCheck) return Response.json({ status: "registration_required" });
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      chainId: 31337, factory: contracts.factory, executor: contracts.executor, token: input.token,
+    });
+    client.route = route;
+    return Response.json({ status: "ready", block: block.number, hash });
+  });
+  client.route = unregistered;
+  assert.equal((await selectBasketAsset(input, candidate)).status, "error");
+  assert.deepEqual(sent, [routeCheck, routeRegister]);
+  assert.deepEqual(simulated, []);
+  hash = block.hash;
+  settings.failure = "SaleFailed";
+  client.route = unregistered;
+  assert.equal((await selectBasketAsset(input, candidate)).status, "unavailable");
+  assert.equal(simulated.length, 1);
+  settings.failure = "";
+  assert.equal((await selectBasketAsset(input, candidate)).status, "available");
+  assert.equal(simulated.length, 2);
+  assert.deepEqual(sent, [routeCheck, routeRegister, routeCheck, routeRegister]);
 });

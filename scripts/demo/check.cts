@@ -9,7 +9,9 @@ import { JsonRpcProvider, Contract, EventLog } from "ethers";
 import path = require("node:path");
 const root = present(process.env.DEMO_STATE_DIR);
 import { additionalBalances, balances, canFundFirstPurchase, verifyFunding } from "./funding.cts";
-import { indexedSlot, recovery, showcase } from "./showcase";
+import { recovery, showcase } from "./showcase";
+import { recordedSlot, reviewShowcase } from "./showcase-journal";
+import { loadDemoImages } from "./demo-images";
 import { parallel } from "./seed/batches";
 import { launchHoldings, verifyLaunch } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
@@ -36,7 +38,8 @@ async function main() {
   const manifest = active.executionVersion === 5 && seed.factory !== active.contracts.factory
     ? active.previousIndexDeployment : active;
   assert(manifest && manifest.contracts.factory === seed.factory, "Missing preset factory");
-  assert.equal(config.localWalletRpc, process.env.RPC_URL);
+  const wallet = indexed ? process.env.WALLET_RPC_URL : process.env.RPC_URL;
+  assert(wallet && config.localWalletRpc === wallet, "Unexpected wallet RPC");
   const batchStallTime = integer(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000);
   const provider = new JsonRpcProvider(process.env.RPC_URL, undefined, { batchStallTime });
   const app = new JsonRpcProvider(
@@ -117,17 +120,18 @@ async function main() {
       "Duplicate creation in population journal");
     const mixed = indexed && manifest.executionVersion === 5;
     const children = new Map<string, Address>();
-    if (mixed) {
-      const run = JSON.parse(fs.readFileSync(path.join(root, "population", "run.json"), "utf8"));
-      assert.deepEqual(run.scenario, showcase, recovery);
-      assert.equal(run.creatorAddress, seed.accounts[1]);
-      assert.equal(run.traderAddress, seed.accounts[2]);
-    }
+    const reviewed = mixed ? reviewShowcase(seed.scenario,
+      JSON.parse(fs.readFileSync(path.join(root, "population", "run.json"), "utf8")), {
+        history, manifest, creatorAddress: seed.accounts[1], traderAddress: seed.accounts[2],
+        imageCatalog: process.env.DEMO_IMAGES === "none" ? undefined
+          : loadDemoImages(path.resolve(__dirname, "../../frontend/config/demo-images.json")).digest,
+      }) : undefined;
+    if (reviewed) assert(reviewed.kind === "ok" && (await provider.getBlock(reviewed.value.block))?.hash === reviewed.value.hash, recovery);
     const width = integer(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16);
     const verify = async (index: number) => {
       const record = records[index];
-      if (mixed) {
-        const slot = indexedSlot(index, history, children);
+      if (reviewed?.kind === "ok") {
+        const slot = recordedSlot(reviewed.value, index, history, children);
         const address = await verifyLaunch(provider, manifest.contracts.factory, slot, record, seed.accounts[1], seed.accounts[2]);
         if (index < 2) children.set(slot.form.symbol, address);
         if (index < showcase.baskets.length) console.log(slot.form.name, address, launchHoldings(record, records.slice(0, 2)));

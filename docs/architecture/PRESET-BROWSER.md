@@ -1,7 +1,7 @@
 # Populated vault browser checks
 
-Use the indexed preset on http://127.0.0.1:3000 and Anvil on
-http://127.0.0.1:8545. Run from the release checkout with Chromium installed.
+Use the indexed preset on http://127.0.0.1:3000 and the restricted wallet listener on
+http://127.0.0.1:8546. Run from the release checkout with Chromium installed.
 The test reads the Docker Anvil volume through the running container.
 `FUSION_PRESET_PROJECT` defaults to `fusion-demo-indexed`. Keep the isolated
 3100 fixture and reset-based fork tests separate.
@@ -9,21 +9,29 @@ The test reads the Docker Anvil volume through the running container.
 ```sh
 npm run demo:preset -- verify
 node --import ./scripts/register.mjs --test tests/browser/preset-guards.test.mts
-node --import ./scripts/register.mjs tests/browser/preset-browser.mts inspect ax1
-node --import ./scripts/register.mjs tests/browser/preset-browser.mts register ax1
-node --import ./scripts/register.mjs tests/browser/preset-browser.mts review ax1
-node --import ./scripts/register.mjs tests/browser/preset-browser.mts trade ax1
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts inspect
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts review
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts trade
 ```
 
-Replace `ax1` with `emmet` or `boar` for a WETH route. Use one writer at a
-time. Leave normal browsing and the route scanner running.
+These commands default to the stock picker and work with an empty launch
+window. To exercise a Clanker, pass an in-window fixture address as the
+second argument, after the mode. Use a disposable fork with one writer.
+The following checks use the same token throughout.
+
+```sh
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts inspect "${TOKEN:?}"
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts register "${TOKEN:?}"
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts review "${TOKEN:?}"
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts trade "${TOKEN:?}"
+```
 
 - `inspect` is the default. It looks up the address in the browser, blocks
   registration and checks the receipt and route digest if registered.
 - `register` requires a zero digest and allows one matching picker request.
   It checks the verifier, mined receipt, route calldata and digest. After
   a timeout, run `inspect` and reconcile the registration before retrying.
-- `review` requires a registered token. It opens the single-asset launch
+- `review` requires a supported stock or a registered Clanker. It opens the single-asset launch
   review with wallet submissions disabled.
 - `trade` creates a single-asset control portfolio with wallet 18, then
   wallet 17 buys and redeems all its purchased shares. The seed and buy
@@ -33,15 +41,14 @@ time. Leave normal browsing and the route scanner running.
 - If a run failed in `sell-review` or `sell-sign` before any sell intent,
   `exit` checks the original launch and purchase receipts, verifies the
   unchanged position and obtains a new sale review. For example, run
-  `node --import ./scripts/register.mjs tests/browser/preset-browser.mts exit emmet`.
+  `node --import ./scripts/register.mjs tests/browser/preset-browser.mts exit "${TOKEN:?}"`.
   The recovery command claims one exit attempt. It cannot repeat the
   launch, approval or purchase.
 
 Each run prints its directory under `test-results/preset-browser/`. Archive
 the entire directory including the deployment claim, screenshots, block
 and wallet identities, route evidence, reviews, intents, receipts, settlement
-deltas in raw units and final status. Preserve the first registration before
-seeding a showcase. A trade claim blocks a second submission on the same
+deltas in raw units and final status. Preserve any registration evidence with its fork. A trade claim blocks a second submission on the same
 deployment even after a restart. On a partial run, reconcile the recorded
 intent, nonce and transaction hash before recovery. Keep claims intact.
 
@@ -91,7 +98,7 @@ node --import ./scripts/register.mjs tests/browser/preset-static.mts trade accep
 ```
 
 The default review is read-only. Each trade launches an equal-value AAPLc
-and AX1 portfolio (AXAPPLE or AXCHECK) with a 5 USDC ceiling and 1% entry
+and MSFTc portfolio (BIGTECH or BIGCHECK) with a 5 USDC ceiling and 1% entry
 and exit fees. After the protocol share, the creator receives all remaining
 fees. The holder rejects an approval, changes the spend to 3 USDC and lets
 that review expire on the local pending clock (about five minutes). The
@@ -136,7 +143,7 @@ node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts review L
 ```
 
 Use the following **submitting** modes only on a verified isolated copy
-on ports 3000 and 8545, with a single writer. Match the original pin,
+on ports 3000 and 8546, with a single writer. Match the original pin,
 deployment receipts, contracts and holdings before proceeding. Set
 `PARENT` to the checksummed address from a confirmed launch. For a mixed
 example use MUI plus GOOGLc, AMZNc, AAPLc, METAc, MSFTc, NVDAc and TSLAc.

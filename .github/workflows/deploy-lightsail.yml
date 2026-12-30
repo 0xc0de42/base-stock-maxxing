@@ -37,7 +37,7 @@ jobs:
           path: ${{ runner.temp }}/release-image
       - name: Load the image already built by the release gate
         run: |
-          test "$GITHUB_REPOSITORY" = 0xc0de42/base-stock-maxxing
+          test "$GITHUB_REPOSITORY" = investifi/base-stock-maxxing
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
           docker load --input "$RUNNER_TEMP/release-image/release-image.tar"
           test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
@@ -49,11 +49,11 @@ jobs:
       - name: Push by commit and select the immutable registry digest
         id: publish
         run: |
-          repository=ghcr.io/0xc0de42/base-stock-maxxing
+          repository=ghcr.io/investifi/base-stock-maxxing
           docker tag "fusion-release:$GITHUB_SHA" "$repository:$GITHUB_SHA"
           docker push "$repository:$GITHUB_SHA"
           digest=$(docker image inspect "$repository:$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
-          [[ "$digest" =~ ^ghcr\.io/0xc0de42/base-stock-maxxing@sha256:[a-f0-9]{64}$ ]]
+          [[ "$digest" =~ ^ghcr\.io/investifi/base-stock-maxxing@sha256:[a-f0-9]{64}$ ]]
           printf 'image=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
   preflight:

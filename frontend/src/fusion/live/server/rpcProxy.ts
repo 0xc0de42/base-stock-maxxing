@@ -1,14 +1,9 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { err, type Result } from "@fusion/catalog-contracts";
 import { matchesResponse, parseReads, type RpcRequest } from "../../../../../packages/fusion-read/src/readRpc";
-import {
-  createHttpClient,
-  type HttpClient,
-  type HttpError,
-  type ReplySchema,
-} from "../../../../../packages/http/src/client";
+import { walletReadOrigin } from "../../../../../packages/fusion-read/src/splitConfig";
+import { createHttpClient, type HttpError, type ReplySchema } from "../../../../../packages/http/src/client";
 import { RPC_UPSTREAM_MAX_BYTES } from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource } from "../../../config/env";
-import { serviceClient } from "../../catalog/service";
 import { loadApplicationConfiguration } from "./config";
 import { jsonResponse, limitedJson } from "./http";
 
@@ -76,19 +71,15 @@ async function forwardRpc(
   browser: AbortSignal,
   config: FrontendEnv,
 ): Promise<Result<unknown, UpstreamFailure>> {
-  // A split deployment reads through the gateway, the local app from its own fork.
-  let upstream: { http: HttpClient; url: string };
-  if (config.APP_ENV !== undefined) {
-    upstream = { http: serviceClient(fetch, () => ok(config)), url: "/api/v1/rpc" };
-  } else {
+  if (config.APP_ENV === undefined) {
     const deployment = await loadApplicationConfiguration(config);
     if (deployment.kind === "error") return err("RPC_UNAVAILABLE");
-    upstream = { http: createHttpClient({ fetcher: fetch }), url: config.RPC_URL };
   }
 
-  const reply = await upstream.http.read(
+  // A fork read never carries a service token or the browser's session.
+  const reply = await createHttpClient({ fetcher: fetch }).read(
     {
-      url: upstream.url,
+      url: config.APP_ENV === undefined ? config.RPC_URL : walletReadOrigin(config),
       method: "POST",
       headers: { "content-type": "application/json" },
       body: request.body,
@@ -96,6 +87,7 @@ async function forwardRpc(
       timeoutMs: config.RPC_REQUEST_TIMEOUT_MS,
       maxBytes: RPC_UPSTREAM_MAX_BYTES,
       cache: "no-store",
+      credentials: "omit",
       redirect: "error",
     },
     replySchema(request),
@@ -103,11 +95,9 @@ async function forwardRpc(
   return reply.kind === "error" ? err(upstreamFailure(reply.error)) : reply;
 }
 
-/** Answers the browser's read-only RPC requests. Each handler counts its own requests against the configured limits. */
+/** Answers the browser's read-only RPC requests. The fork listener applies the shared operation budget. */
 export function createRpcProxy(settings: FrontendEnvSource = frontendEnv): (request: Request) => Promise<Response> {
   let inFlight = 0;
-  let windowStart = 0;
-  let reads = 0;
 
   return async (request) => {
     const loaded = settings();
@@ -116,16 +106,7 @@ export function createRpcProxy(settings: FrontendEnvSource = frontendEnv): (requ
     const parsed = await readRpcRequest(request, config.PUBLIC_APP_ORIGIN);
     if (parsed.kind === "error") return failure(parsed.error);
 
-    const now = Date.now();
-    if (now - windowStart >= 60_000) {
-      windowStart = now;
-      reads = 0;
-    }
-    const count = parsed.value.ids.size;
-    if (inFlight >= config.RPC_MAX_IN_FLIGHT || reads + count > config.RPC_READS_PER_MINUTE)
-      return failure("RPC_CAPACITY");
-
-    reads += count;
+    if (inFlight >= config.RPC_MAX_IN_FLIGHT) return failure("RPC_CAPACITY");
     inFlight++;
     try {
       const result = await forwardRpc(parsed.value, request.signal, config);

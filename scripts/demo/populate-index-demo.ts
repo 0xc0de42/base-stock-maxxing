@@ -7,6 +7,7 @@ import {
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Contract, Interface, JsonRpcProvider, type JsonRpcSigner, formatUnits, parseUnits } from "ethers";
+import { z } from "zod";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
 import { VAULT_FEE_DEFAULTS, vaultFeeInput, VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
@@ -24,6 +25,7 @@ import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";
 import { originalStocks } from "./original-stocks";
 import { indexedSlot, showcase, recovery } from "./showcase";
+import { previousShowcase, reviewShowcase, verifyPreviousPopulation } from "./showcase-journal";
 import { verifyLaunch, launchReview } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
 import { demoImageMetadata, loadDemoImages } from "./demo-images";
@@ -153,6 +155,26 @@ export async function populateIndexDemo(
       ...(naming.kind === "release" && { batch: naming.tag.sha, since: options.batch?.since }),
     });
     const existing = read("run.json");
+    if (mixed && !options.batch) {
+      const bootstrap = z.object({ scenario: z.enum([showcase.version, previousShowcase]) })
+        .optional().safeParse(read("../bootstrap.json"));
+      if (!bootstrap.success) throw new Error(recovery);
+      const version = bootstrap.data?.scenario ?? showcase.version;
+      if (!existing && version === previousShowcase) throw new Error(recovery);
+      if (existing) {
+        const run = reviewShowcase(version, existing, {
+          history: options.history, manifest, creatorAddress, traderAddress, imageCatalog: artwork?.digest,
+        });
+        if (run.kind === "error" || (await rpc.getBlock(run.value.block))?.hash !== run.value.hash) throw new Error(recovery);
+        if (run.value.kind === "historical") {
+          const status = await verifyPreviousPopulation(run.value, options.history, options.live, read,
+            async (number, hash) => (await rpc.getBlock(number))?.hash === hash,
+            (slot, saved) => verifyLaunch(rpc, manifest.contracts.factory, slot, saved, creatorAddress, traderAddress));
+          if (status.kind === "error") throw new Error(status.error + ". " + recovery);
+          return;
+        }
+      }
+    }
     if (existing && (existing.identity !== identity || (mixed && fees &&
       (hashValue(existing.scenario ?? null) !== hashValue(showcase) ||
        hashValue(existing.fees ?? null) !== hashValue(fees.value))))) throw new Error(recovery);

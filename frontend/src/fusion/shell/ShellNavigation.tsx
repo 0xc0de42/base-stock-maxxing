@@ -1,4 +1,5 @@
 "use client";
+import type { Scope } from "../discover/scope";
 import { useEffect, useState } from "react";
 import { ArrowUp, Compass, Layers, Menu, Rocket, Send, Star, Twitter, Wallet } from "lucide-react";
 import { shortAddress, type Tab } from "../core";
@@ -20,12 +21,15 @@ interface NavItem {
   current?: boolean;
   dot?: boolean;
   expanded?: boolean;
+  /** Its keyboard shortcut, shown on the button while shortcuts are on. */
+  shortcut?: string;
 }
 
 export function ShellNavigation({
   t,
   homeStyle,
   goTab,
+  showScope,
   goMarkets,
   onHome,
   chainReady,
@@ -36,10 +40,13 @@ export function ShellNavigation({
   connecting,
   moreOpen,
   setMoreOpen,
+  shortcutsOn,
+  onShortcutHelp,
 }: {
   t: Ui["t"];
   homeStyle: boolean;
   goTab: (tab: Tab) => void;
+  showScope: (scope: Scope) => void;
   goMarkets: () => void;
   onHome: boolean;
   chainReady: boolean;
@@ -50,12 +57,10 @@ export function ShellNavigation({
   connecting: boolean;
   moreOpen: boolean;
   setMoreOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  shortcutsOn: boolean;
+  onShortcutHelp: () => void;
 }) {
   const [showTop, setShowTop] = useState(false);
-  const showScope = (scope: "favorites" | "holdings") => {
-    goTab("discover");
-    setTimeout(() => window.dispatchEvent(new CustomEvent("fusion:scope", { detail: scope })), 0);
-  };
   useEffect(() => {
     const onScroll = () => setShowTop(window.scrollY > 600);
     onScroll();
@@ -75,6 +80,7 @@ export function ShellNavigation({
       : []),
     {
       key: "markets",
+      shortcut: "M",
       label: t("nav.markets"),
       icon: Layers,
       onClick: goMarkets,
@@ -82,6 +88,7 @@ export function ShellNavigation({
     },
     {
       key: "launch",
+      shortcut: "L",
       label: t("hero.launch"),
       short: t("nav.launch"),
       icon: Rocket,
@@ -91,12 +98,14 @@ export function ShellNavigation({
     },
     {
       key: "favs",
+      shortcut: "F",
       label: t("discover.scope.favorites"),
       icon: Star,
       onClick: () => showScope("favorites"),
     },
     {
       key: "wallet",
+      shortcut: "H",
       label: walletView.isConnected && walletView.address ? shortAddress(walletView.address) : t("wallet.connect"),
       short: walletView.isConnected && walletView.address ? shortAddress(walletView.address) : t("nav.wallet"),
       icon: Wallet,
@@ -118,70 +127,89 @@ export function ShellNavigation({
 
   return (
     <>
-      {" "}
-      <nav
-        aria-label={t("side.label")}
-        className="fixed right-3 top-1/2 z-50 hidden -translate-y-1/2 flex-col items-center gap-2 lg:flex"
-      >
-        <style>{"@keyframes h-side-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}"}</style>
-        {[...navItems, ...linkItems, ...(showTop ? [topItem] : [])].map((item) => {
-          const cls = cx(
-            "relative grid h-12 w-12 place-items-center disabled:opacity-50 border-2 border-[#070808] bg-[var(--fusion-accent,#D0FF00)] text-[#070808]",
-            R_CTRL,
-          );
-          const inner = (
-            <>
-              <item.icon aria-hidden="true" className="h-5 w-5" />
-              {item.dot ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-1 top-1 h-2 w-2 rounded-full border border-[#070808] bg-[#3DD68C]"
-                />
-              ) : null}
-            </>
-          );
-          return item.href ? (
-            <a
-              key={item.key}
-              data-fusion-side=""
-              href={item.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={item.label}
-              title={item.label}
-              className={cls}
-            >
-              {inner}
-            </a>
-          ) : (
-            <button
-              key={item.key}
-              type="button"
-              data-fusion-side=""
-              style={
-                item.key === "top"
-                  ? {
-                      animation: "h-side-in .2s cubic-bezier(.2,.8,.2,1) both",
-                    }
-                  : undefined
-              }
-              aria-label={item.label}
-              title={item.label}
-              disabled={item.disabled}
-              aria-current={item.current ? "page" : undefined}
-              onClick={item.onClick}
-              className={cls}
-            >
-              {inner}
-            </button>
-          );
-        })}
-      </nav>
+      {/* The rail starts under the ticker, level with the first panel, and stays at the top left while scrolling.
+          Its wrapper has no height, so it takes no room from the page. */}
+      <div className="sticky top-0 z-50 hidden h-0 lg:block">
+        <nav aria-label={t("side.label")} className="absolute left-4 top-4 flex flex-col items-center gap-2">
+          <style>{"@keyframes h-side-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}"}</style>
+          {[...navItems, ...linkItems, ...(showTop ? [topItem] : [])].map((item) => {
+            const cls = cx(
+              "relative grid h-12 w-12 place-items-center disabled:opacity-50 border-2 border-ink bg-accent text-ink",
+              R_CTRL,
+            );
+            const shortcut = shortcutsOn ? item.shortcut : undefined;
+            const inner = (
+              <>
+                <item.icon aria-hidden="true" className="h-5 w-5" />
+                {item.dot ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-1 top-1 h-2 w-2 rounded-full border border-ink bg-up"
+                  />
+                ) : null}
+                {shortcut ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0.5 right-1 font-mono text-micro font-black leading-none"
+                  >
+                    {shortcut}
+                  </span>
+                ) : null}
+              </>
+            );
+            return item.href ? (
+              <a
+                key={item.key}
+                data-fusion-side=""
+                href={item.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={item.label}
+                title={item.label}
+                className={cls}
+              >
+                {inner}
+              </a>
+            ) : (
+              <button
+                key={item.key}
+                type="button"
+                data-fusion-side=""
+                style={
+                  item.key === "top"
+                    ? {
+                        animation: "h-side-in .2s cubic-bezier(.2,.8,.2,1) both",
+                      }
+                    : undefined
+                }
+                aria-label={item.label}
+                aria-keyshortcuts={shortcut}
+                title={shortcut ? `${item.label} (${shortcut})` : item.label}
+                disabled={item.disabled}
+                aria-current={item.current ? "page" : undefined}
+                onClick={item.onClick}
+                className={cls}
+              >
+                {inner}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={onShortcutHelp}
+            aria-label={t("keys.title")}
+            title={t("keys.title")}
+            className="mt-1 grid h-8 w-8 place-items-center border-2 border-white/15 font-mono text-sm font-bold text-muted hover:border-white/30 hover:text-white"
+          >
+            ?
+          </button>
+        </nav>
+      </div>
       {/* Phones and tablets: a labelled bottom bar replaces the rail so it never covers content. */}
       <nav
         aria-label={t("nav.label")}
         data-fusion-bottom=""
-        className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-white/80 bg-[#0A0C0B] pb-[env(safe-area-inset-bottom)] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-white/80 bg-panel pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         {moreOpen ? (
           <button
@@ -195,7 +223,7 @@ export function ShellNavigation({
         {moreOpen ? (
           <div
             id="h-more-menu"
-            className="absolute bottom-full right-2 mb-2 flex w-56 flex-col border-2 border-white/80 bg-[#0A0C0B] p-1 shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
+            className="absolute bottom-full right-2 mb-2 flex w-56 flex-col border-2 border-white/80 bg-panel p-1 shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
           >
             {linkItems.map((item) => (
               <a
@@ -241,20 +269,17 @@ export function ShellNavigation({
                 }}
                 data-fusion-tab=""
                 className={cx(
-                  "relative flex h-[60px] w-full flex-col disabled:opacity-50 items-center justify-center gap-1 px-1 text-[11px] font-semibold leading-none",
-                  item.current || item.expanded ? ACCENT_TEXT : "text-[#9BA19A] hover:text-white",
+                  "relative flex h-[60px] w-full flex-col disabled:opacity-50 items-center justify-center gap-1 px-1 text-micro font-semibold leading-none",
+                  item.current || item.expanded ? ACCENT_TEXT : "text-muted hover:text-white",
                 )}
               >
                 {item.current ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-3 top-0 h-[3px] bg-[var(--fusion-accent,#D0FF00)]"
-                  />
+                  <span aria-hidden="true" className="absolute inset-x-3 top-0 h-[3px] bg-accent" />
                 ) : null}
                 <span className="relative">
                   <item.icon aria-hidden="true" className="h-5 w-5" />
                   {item.dot ? (
-                    <span aria-hidden="true" className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#3DD68C]" />
+                    <span aria-hidden="true" className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-up" />
                   ) : null}
                 </span>
                 <span className="max-w-full truncate">{item.short ?? item.label}</span>

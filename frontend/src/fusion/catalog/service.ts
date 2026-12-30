@@ -15,10 +15,7 @@ const REFUSED_STATUS = 503;
 const refusedBody = () => new TextEncoder().encode(JSON.stringify({ code: "INVALID_SERVICE_CONFIG" }));
 const refused = () => err<HttpError>({ code: "STATUS", status: REFUSED_STATUS, retryAtMs: none() });
 
-/**
- * Addresses a request to the backend service: the catalog of the local app, or the gateway of a split deployment. The
- * gateway gets the service token and never the browser's cookies.
- */
+/** Only Fusion receives the service token. Browser cookies stay on the frontend origin. */
 async function serviceRequest(
   request: HttpRequest,
   settings: FrontendEnvSource,
@@ -31,7 +28,7 @@ async function serviceRequest(
     const url = new URL(request.url, config.BACKEND_URL);
     if (url.origin !== config.BACKEND_URL || !url.pathname.startsWith("/api/v1/")) return refused();
     const token =
-      config.APP_ENV === "dev"
+      config.BACKEND_AUTH_MODE === "token"
         ? config.BACKEND_SERVICE_TOKEN
         : await (await import("@vercel/oidc")).getVercelOidcToken();
     const headers = new Headers(request.headers);
@@ -69,7 +66,7 @@ const runtimeSchema: ReplySchema<PublicRuntime> = {
   },
 };
 
-/** Asks the gateway of a split deployment for the deployment it serves. */
+/** Read the deployment verified by Fusion. */
 export function remoteRuntime(settings: FrontendEnvSource): Promise<Result<PublicRuntime, HttpError>> {
   return serviceClient(fetch, settings).read(
     { url: "/api/v1/runtime", timeoutMs: RUNTIME_UPSTREAM_TIMEOUT_MS, maxBytes: RUNTIME_UPSTREAM_MAX_BYTES },

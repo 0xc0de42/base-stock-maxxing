@@ -253,7 +253,10 @@ jobs:
         run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"
       - name: UI faults
         id: ui-faults
-        run: npm run test:faults 2>&1 | tee "$RUNNER_TEMP/fusion-ci/ui-faults.log"
+        run: |
+          npm run test:faults 2>&1 | tee "$RUNNER_TEMP/fusion-ci/ui-faults.log"
+          npm run test:discover-rpc 2>&1 | tee "$RUNNER_TEMP/fusion-ci/discover-rpc.log"
+          npm run test:route-selection 2>&1 | tee "$RUNNER_TEMP/fusion-ci/route-selection.log"
       - name: Record step outcomes for the CI report
         if: always()
         env:
@@ -298,8 +301,8 @@ jobs:
       - name: Install locked dependencies
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       # The repository layout check verifies the start command's bundles; the backend job reports these builds.
-      - name: Build the backend and gateway bundles
-        run: npm run build:backend && npm run build:gateway
+      - name: Build the API, migration and reader bundles
+        run: npm run build:backend && npm run build:migrator && npm run build:reader
       - name: Run the tooling suites
         id: suites
         env:
@@ -358,7 +361,37 @@ jobs:
         env:
           FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
         run: npm run validate -- integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
-      - name: Split runtime, gateway and frontend contracts
+      - name: PostgreSQL role and publication contracts
+        id: indexer-database
+        run: |
+          docker pull postgres:16-bookworm
+          npm run test:indexer:db 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-database.log"
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.5.1
+      - name: V5 creation, consumer recovery and canonical replacement
+        id: indexer-recovery
+        run: |
+          npm run compile 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-compile.log"
+          npm run test:indexer:integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-recovery.log"
+      - name: Rebuild local history after pruning and restart
+        id: indexer-replay
+        run: npm run test:indexer:replay 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-replay.log"
+      - name: Independent chain verification and pinned reads
+        id: indexer-reader
+        run: |
+          npm run build:reader
+          npm run test:indexer:reader 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-reader.log"
+      - name: Restricted wallet on an isolated fork
+        id: indexer-wallet
+        run: npm run test:indexer:wallet 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-wallet.log"
+      - name: Verify executor registrations across fork restarts
+        id: indexer-registration
+        run: npm run test:indexer:registration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-registration.log"
+      - name: Bounded Base launches and cached restart
+        id: indexer-launches
+        run: npm run test:indexer:launches 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-launches.log"
+      - name: Direct Fusion API and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
       - name: Fork startup contracts
@@ -399,6 +432,33 @@ jobs:
             test -f "$file" || { echo "::error::Missing $file. Integrate the source of the current split staging deployment before merging."; exit 1; }
           done
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build the private indexer
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/indexer.Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=indexer
+          cache-to: type=gha,scope=indexer,mode=max
+      - name: Build the one-shot database installer
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/indexer.Dockerfile
+          target: migrator
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=indexer
+      - name: Build the private chain reader
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/indexer.Dockerfile
+          target: reader
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=indexer
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -416,8 +476,11 @@ jobs:
         run: |
           docker load --input "$RUNNER_TEMP/release-image.tar"
           test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
-          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/gateway.cjs
-          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/server.cjs
+          for artifact in server.cjs migrator.mjs reader.mjs bootstrap.sql; do
+            docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s "/app/backend/dist/$artifact"
+          done
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -x /app/node_modules/.bin/ponder
+          docker run --rm --network none --user 10002:10002 -e HOME=/tmp -w /app/contracts "fusion-release:$GITHUB_SHA" npm run compile
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:

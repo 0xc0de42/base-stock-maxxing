@@ -2,6 +2,8 @@
 import { assertNever, err, ok, type Result } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import { createHttpClient, type HttpError } from "../../../../packages/http/src/client";
+import { LIVE_CHAIN_ONLY, servesChain } from "../../config/liveChain";
+import { isLiveBuild } from "../../config/publicEnv";
 import { APP_CONFIGURATION_MAX_BYTES, APP_CONFIGURATION_TIMEOUT_MS } from "../../config/constants";
 import { parseIndexDeployment, type IndexDeployment } from "../index/types";
 import { errorMessage } from "../live/units";
@@ -34,7 +36,10 @@ export function readAppConfiguration(answer: unknown): Result<AppConfiguration, 
   if (localWalletRpc !== undefined && typeof localWalletRpc !== "string")
     return invalidDeployment("The local wallet RPC must be text.");
   try {
-    return ok({ manifest: parseIndexDeployment(manifest), localWalletRpc });
+    const deployment = parseIndexDeployment(manifest);
+    if (!servesChain(deployment.chainId)) return invalidDeployment(LIVE_CHAIN_ONLY);
+    // A live page never offers to add a local network to the wallet.
+    return ok({ manifest: deployment, localWalletRpc: isLiveBuild() ? undefined : localWalletRpc });
   } catch (error) {
     return invalidDeployment(errorMessage(error));
   }

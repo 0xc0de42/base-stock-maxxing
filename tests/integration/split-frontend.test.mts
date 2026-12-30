@@ -10,7 +10,7 @@ test("split frontend uses only the configured service and does not leak browser 
   let calls = 0;
   const fake: typeof fetch = async (target, options) => {
     calls++;
-    assert.equal(String(target), "http://gateway:8080/api/v1/health");
+    assert.equal(String(target), "http://backend:3001/api/v1/health");
     const headers = new Headers(options?.headers);
     assert.equal(headers.get("authorization"), "Bearer " + "x".repeat(32));
     assert.equal(headers.has("cookie"), false);

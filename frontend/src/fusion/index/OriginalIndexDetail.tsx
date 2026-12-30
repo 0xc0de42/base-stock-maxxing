@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Interface, type Signer } from "ethers";
 import { none, type AssetRow } from "@fusion/catalog-contracts";
 import { BASE_CHAIN_ID, BLOCK_EXPLORER_URL, CLANKER_TOKEN_PAGE_URL } from "../../config/constants";
@@ -15,6 +15,7 @@ import type { WalletAnswer, WalletSession } from "../live/walletFailure";
 import { portfolioPath } from "../shell/navigation";
 import { AddressText } from "../ui/AddressText";
 import { Amount } from "../ui/Amount";
+import { cx } from "../ui/classNames";
 import { SectionTitle } from "../ui/SectionTitle";
 import { Segmented } from "../ui/Segmented";
 import { TokenAvatar } from "../ui/TokenAvatar";
@@ -24,55 +25,21 @@ import type { IndexQuote } from "./types";
 import { INDEX_VAULT_ABI } from "./abi";
 import { NestedVaultFeeNote, VaultFeeBreakdown } from "./VaultFeeBreakdown";
 import { feesComplete, isFeeVault } from "./vaultFees";
-import messages from "../i18n.json";
+import type { Ui } from "../shell/context";
 
-const panel = `${R_PANEL} border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5`;
+const panel = `${R_PANEL} border border-white/[0.08] bg-panel p-4 sm:p-5`;
 const field =
-  "mt-2 h-11 w-full border border-white/15 bg-[#0A0C0B] px-3 font-mono text-sm text-white outline-none focus:border-[var(--fusion-accent,#D0FF00)]/70 disabled:opacity-50";
-const caption = "font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]";
+  "mt-2 h-11 w-full border border-white/15 bg-panel px-3 font-mono text-sm text-white outline-none focus:border-accent/70 disabled:opacity-50";
+const caption = "font-mono text-micro font-bold uppercase tracking-wider text-muted";
 const vaultInterface = new Interface(INDEX_VAULT_ABI);
-interface ActionCopy {
-  tab: string;
-  amount: string;
-  amountLabel: string;
-  confirm: string;
-  note: string;
-}
-const DEPOSIT_COPY: Record<"deposit" | "redeem", ActionCopy> = {
-  deposit: {
-    tab: "Deposit",
-    amount: "USDC amount (maximum)",
-    amountLabel: "Deposit USDC amount",
-    confirm: "Confirm deposit",
-    note: "Shares are minted after buying proportional backing. Unspent USDC is returned.",
-  },
-  redeem: {
-    tab: "Redeem",
-    amount: "Shares to redeem",
-    amountLabel: "Shares to redeem",
-    confirm: "Confirm redemption",
-    note: "Redeemed shares are burned. Execution fees and slippage affect USDC received.",
-  },
-};
-/** Fee vaults settle both directions in USDC and charge the vault's own fee on each. */
-const FEE_VAULT_COPY: typeof DEPOSIT_COPY = {
-  deposit: {
-    tab: "Buy with USDC",
-    amount: "USDC to spend (maximum, fee included)",
-    amountLabel: "USDC to spend",
-    confirm: "Confirm buy",
-    note: "The buy fee comes out of your USDC. The rest buys proportional backing and mints your shares. Unspent USDC is returned.",
-  },
-  redeem: {
-    tab: "Sell to USDC",
-    amount: "Shares to sell",
-    amountLabel: "Shares to sell",
-    confirm: "Confirm sale",
-    note: "Your shares are burned and their backing is sold for USDC. The sell fee comes out of the proceeds.",
-  },
-};
+/** Copy per side. Fee vaults settle both directions in USDC and charge the vault's own fee on each. */
+const COPY = {
+  basic: { deposit: "market.deposit", redeem: "market.redeem" },
+  fee: { deposit: "market.buy", redeem: "market.sell" },
+} as const;
 
 export interface OriginalIndexDetailProps {
+  t: Ui["t"];
   client: IndexClient;
   snapshot: LiveSnapshot;
   market: LiveMarket;
@@ -94,12 +61,6 @@ export interface OriginalIndexDetailProps {
 
 /** What the action button is waiting for, named by who has to act next. */
 type ActionPhase = "idle" | "quoting" | "checking" | "wallet" | "confirming";
-const PHASE_LABEL: Record<Exclude<ActionPhase, "idle">, string> = {
-  quoting: "Getting quote…",
-  checking: "Checking…",
-  wallet: "Confirm in your wallet",
-  confirming: "Confirming…",
-};
 function actionPhase(stage: QuickBuyProgress["stage"]): Exclude<ActionPhase, "idle"> {
   switch (stage) {
     case "approving":
@@ -115,6 +76,7 @@ function actionPhase(stage: QuickBuyProgress["stage"]): Exclude<ActionPhase, "id
 
 /** Deposit-model content inside the existing Fusion detail slot and visual system. */
 export function OriginalIndexDetail({
+  t,
   client,
   snapshot,
   market,
@@ -198,7 +160,7 @@ export function OriginalIndexDetail({
         const active = await session();
         if (active.kind === "error") return stop(active.error.message);
         if (active.value.account.toLowerCase() !== quote.binding.account.toLowerCase())
-          return stop("Wallet changed. Review this action again.");
+          return stop(t("market.walletChanged"));
         const wallet = await signer();
         if (wallet.kind === "error") return stop(wallet.error.message);
         await client.execute({
@@ -226,7 +188,8 @@ export function OriginalIndexDetail({
     }
   };
   const side = mode === "deposit" ? "deposit" : "redeem";
-  const copy = feeVault ? FEE_VAULT_COPY : DEPOSIT_COPY;
+  const copy = (of: "deposit" | "redeem", part: "tab" | "amount" | "amountLabel" | "confirm" | "note") =>
+    t(`${COPY[feeVault ? "fee" : "basic"][of]}.${part}`);
   const minReturn =
     quote?.kind === "redeem"
       ? (vaultInterface.decodeFunctionData("redeemQuote", quote.data).minQuote as bigint)
@@ -239,15 +202,15 @@ export function OriginalIndexDetail({
   };
   // The button always names the next step, so a missing wallet or wrong network is an action rather than a dead end.
   const primary = busy
-    ? { label: PHASE_LABEL[phase], disabled: true }
+    ? { label: t(`market.phase.${phase}`), disabled: true }
     : wrongNetwork
-      ? { label: "Switch to Base", disabled: false, run: onSwitchNetwork }
+      ? { label: t("market.switchBase"), disabled: false, run: onSwitchNetwork }
       : !wallet
-        ? { label: connecting ? "Connecting…" : "Connect wallet", disabled: connecting, run: onConnect }
+        ? { label: t(connecting ? "load.connecting" : "wallet.connect"), disabled: connecting, run: onConnect }
         : !account
-          ? { label: "Connecting…", disabled: true }
+          ? { label: t("load.connecting"), disabled: true }
           : {
-              label: quote ? copy[side].confirm : "Review quote",
+              label: quote ? copy(side, "confirm") : t("market.review"),
               disabled: feesMissing,
               run: () =>
                 quote
@@ -257,6 +220,19 @@ export function OriginalIndexDetail({
   const usdc = (raw?: bigint, up = false, places?: number) => (
     <Amount raw={raw} token={snapshot.quote} up={up} places={places} />
   );
+  const line = (label: string, value: ReactNode, strong = false) => (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="text-muted">{label}</dt>
+      <dd className={cx("min-w-0 break-words text-right font-mono", strong && "text-base font-bold")}>{value}</dd>
+    </div>
+  );
+  /** What part of the basket's spot value a holding makes up. Unknown while any holding has no price. */
+  const weight = (i: number) => {
+    const values = mark?.assetValuesQuote;
+    if (!values || values.some((value) => value === undefined)) return undefined;
+    const sum = values.reduce<bigint>((total, value) => total + (value ?? 0n), 0n);
+    return sum > 0n ? Number(((values[i] ?? 0n) * 10_000n) / sum) / 100 : undefined;
+  };
   const image = (address: string) => {
     const row = assets?.get(address.toLowerCase());
     const listed = row ? rowImage(row) : none<string>();
@@ -275,14 +251,14 @@ export function OriginalIndexDetail({
   };
   return (
     <div className="space-y-4" data-snapshot-block={snapshot.block.number}>
-      <BackButton onBack={onBack} />
       {error && (
         <p role="alert" className="border border-red-400/20 bg-red-400/5 p-3 text-sm text-red-200">
           {error}
         </p>
       )}
-      <section className={panel}>
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <section className={cx(panel, "pt-2 sm:pt-3")}>
+        <BackButton t={t} onBack={onBack} />
+        <div className="mt-1 flex flex-wrap items-start justify-between gap-4 lg:mt-2">
           <div className="flex min-w-0 items-start gap-3">
             <TokenAvatar
               seed={token.address}
@@ -292,65 +268,68 @@ export function OriginalIndexDetail({
               pending={assetsPending}
             />
             <div className="min-w-0">
-              <h2 className="text-2xl font-black">{token.symbol}</h2>
-              <p>{token.name}</p>
+              <h2 className="text-3xl font-black leading-none">{token.symbol}</h2>
+              <p className="mt-1 text-muted">{token.name}</p>
               <AddressText address={vault} href={fork ? undefined : `${BLOCK_EXPLORER_URL}/address/${vault}`} />
             </div>
           </div>
-          <div className="text-right">
-            <p className={caption}>Backing per share</p>
-            <p className="font-mono text-xl font-bold">{usdc(mark?.navQuote, false, 6)}</p>
+          <div className="max-sm:w-full sm:text-right">
+            <p className={caption}>{t("market.perShare")}</p>
+            <p className="mt-1 font-mono text-3xl font-black leading-none sm:text-4xl">
+              {usdc(mark?.navQuote, false, 6)}
+            </p>
           </div>
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06] sm:grid-cols-3">
           {(
             [
-              ["Basket spot value", usdc(mark?.backingQuote)],
-              ["Outstanding shares", <Amount key="outstanding" raw={market.outstanding} token={token} />],
-              ["Your shares", <Amount key="yours" raw={userShares} token={token} />],
+              [t("market.spot"), usdc(mark?.backingQuote)],
+              [t("market.outstanding"), <Amount key="outstanding" raw={market.outstanding} token={token} />],
+              [t("market.yours"), <Amount key="yours" raw={userShares} token={token} />],
             ] as const
           ).map(([name, value]) => (
-            <div key={name} className="min-w-0 bg-[#0A0C0B] p-3">
+            <div key={name} className="min-w-0 bg-panel p-3 last:col-span-2 sm:last:col-span-1">
               <dt className={caption}>{name}</dt>
-              <dd className="mt-1 break-words font-mono text-sm font-bold">{value}</dd>
+              <dd className="mt-1 break-words font-mono text-lg font-bold">{value}</dd>
             </div>
           ))}
         </dl>
       </section>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <section className={`${panel} lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1`}>
-          <SectionTitle n={1} wide={2} title={feeVault ? "Buy and sell" : "Deposit and redeem"} />
+          <SectionTitle title={t(feeVault ? "market.trade" : "market.tradeDeposit")} />
           {market.closed ? (
-            <p className="mt-3 text-sm text-[#9BA19A]">All shares were redeemed. This portfolio is closed.</p>
+            <p className="mt-3 text-sm text-muted">{t("market.closed")}</p>
           ) : (
             <>
               <div className="mt-3">
                 <Segmented
-                  label="Action"
+                  label={t("market.action")}
                   disabled={busy}
                   value={side}
                   onChange={setAction}
                   options={[
-                    { id: "deposit", label: copy.deposit.tab },
-                    { id: "redeem", label: copy.redeem.tab },
+                    { id: "deposit", label: copy("deposit", "tab"), trade: "buy" },
+                    { id: "redeem", label: copy("redeem", "tab") },
                   ]}
                 />
               </div>
               {!feeVault && mode !== "deposit" && (
-                <label className="mt-4 flex items-center gap-2 text-xs text-[#9BA19A]">
+                <label className="mt-4 flex items-center gap-2 text-xs text-muted">
                   <input
                     type="checkbox"
                     checked={mode === "redeemInKind"}
                     disabled={busy}
                     onChange={(e) => setAction(e.target.checked ? "redeemInKind" : "redeem")}
                   />
-                  Receive basket assets instead of USDC
+                  {t("market.inKind")}
                 </label>
               )}
-              <label className="mt-5 block text-xs text-[#9BA19A]">
-                {copy[side].amount}
+              <label className="mt-5 block text-xs text-muted">
+                {copy(side, "amount")}
                 <input
-                  aria-label={copy[side].amountLabel}
+                  data-fusion-amount=""
+                  aria-label={copy(side, "amountLabel")}
                   value={amount}
                   inputMode="decimal"
                   disabled={busy}
@@ -359,10 +338,10 @@ export function OriginalIndexDetail({
                 />
               </label>
               {mode !== "redeemInKind" && (
-                <label className="mt-4 block text-xs text-[#9BA19A]">
-                  Slippage (%)
+                <label className="mt-4 block text-xs text-muted">
+                  {t("market.slippage")}
                   <input
-                    aria-label="Action slippage percent"
+                    aria-label={t("market.slippageLabel")}
                     inputMode="decimal"
                     className={field}
                     value={slippage}
@@ -371,61 +350,48 @@ export function OriginalIndexDetail({
                   />
                 </label>
               )}
+              {/* What the trade costs and returns comes first, then its fees, then the basket's own amounts. */}
+              {quote && (
+                <dl className="mt-5 space-y-2 border-t border-white/[0.08] pt-4 text-sm">
+                  {!feeVault &&
+                    line(
+                      t(mode === "deposit" ? "market.estPurchase" : "market.estReturn"),
+                      mode === "redeemInKind" ? t("market.basketAssets") : usdc(quote.estimatedUsdc),
+                    )}
+                  {mode === "deposit" && line(t("market.maxSpend"), usdc(quote.maxUsdc, true), true)}
+                  {minReturn !== undefined && line(t(feeVault ? "market.minFee" : "market.min"), usdc(minReturn), true)}
+                  {line(
+                    t(mode === "deposit" ? "market.minted" : feeVault ? "market.sold" : "market.redeemed"),
+                    <Amount raw={quote.shares} token={token} />,
+                    true,
+                  )}
+                </dl>
+              )}
               {quote && reviewedFees && quote.kind !== "redeemInKind" && (
-                <div className="mt-5 space-y-3">
-                  <VaultFeeBreakdown kind={quote.kind} fees={reviewedFees} />
-                  <NestedVaultFeeNote quote={quote} />
+                <div className="mt-4 space-y-3">
+                  <VaultFeeBreakdown t={t} kind={quote.kind} fees={reviewedFees} />
+                  <NestedVaultFeeNote t={t} quote={quote} />
                 </div>
               )}
               {feesMissing && (
-                <p role="alert" className="mt-4 text-xs text-[#F0B90B]">
-                  {messages.en["vaultFee.tradeMismatch"]}
+                <p role="alert" className="mt-4 text-xs text-warning">
+                  {t("vaultFee.tradeMismatch")}
                 </p>
               )}
-              {quote && (
-                <dl className="mt-5 space-y-3 border-t border-white/[0.08] pt-4 text-xs">
-                  {!feeVault && (
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#9BA19A]">
-                        {mode === "deposit" ? "Estimated purchase" : "Estimated return"}
-                      </dt>
-                      <dd className="font-mono">
-                        {mode === "redeemInKind" ? "Basket assets" : usdc(quote.estimatedUsdc)}
-                      </dd>
-                    </div>
-                  )}
-                  {mode === "deposit" && (
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#9BA19A]">Maximum spend</dt>
-                      <dd className="font-mono">{usdc(quote.maxUsdc, true)}</dd>
-                    </div>
-                  )}
-                  {minReturn !== undefined && (
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#9BA19A]">{feeVault ? "Minimum received after fee" : "Minimum received"}</dt>
-                      <dd className="font-mono">{usdc(minReturn)}</dd>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-[#9BA19A]">
-                      {mode === "deposit" ? "Shares minted" : feeVault ? "Shares sold" : "Shares redeemed"}
-                    </dt>
-                    <dd className="break-all text-right font-mono">
-                      <Amount raw={quote.shares} token={token} />
-                    </dd>
-                  </div>
-                  {quote.rows.map((row) => (
-                    <div key={row.token.address} className="flex justify-between gap-3">
-                      <dt className="text-[#9BA19A]">{row.token.symbol}</dt>
-                      <dd className="break-all text-right font-mono">
-                        <Amount raw={row.amount} token={row.token} />
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
+              {quote && quote.rows.length > 0 && (
+                <div className="mt-4 text-xs">
+                  <h4 className="font-semibold">{t(mode === "deposit" ? "market.bought" : "market.taken")}</h4>
+                  <dl className="mt-2 space-y-2">
+                    {quote.rows.map((row) => (
+                      <Fragment key={row.token.address}>
+                        {line(row.token.symbol, <Amount raw={row.amount} token={row.token} />)}
+                      </Fragment>
+                    ))}
+                  </dl>
+                </div>
               )}
               {progress && (
-                <p role="status" className="mt-4 break-all text-xs text-[#B8F78A]">
+                <p role="status" className="mt-4 break-all text-xs text-up">
                   {progress}
                 </p>
               )}
@@ -439,15 +405,17 @@ export function OriginalIndexDetail({
               >
                 {primary.label}
               </button>
-              <p className="mt-3 text-xs leading-5 text-[#9BA19A]">{copy[side].note} Gas is additional.</p>
+              <p className="mt-3 text-xs leading-5 text-muted">
+                {copy(side, "note")} {t("market.gas")}
+              </p>
             </>
           )}
         </section>
         <section className={`${panel} lg:col-start-1 lg:row-start-1`}>
-          <SectionTitle n={2} wide={1} title="Vault backing" />
+          <SectionTitle title={t("market.backing")} />
           <ul className="mt-3 divide-y divide-white/[0.06]">
             {market.assets.map((asset, i) => (
-              <li key={asset.address} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+              <li key={asset.address} className="flex items-center justify-between gap-3 py-3 text-sm">
                 <div className="flex min-w-0 items-center gap-3">
                   <TokenAvatar
                     seed={asset.address}
@@ -457,32 +425,32 @@ export function OriginalIndexDetail({
                     pending={assetsPending}
                   />
                   <div className="min-w-0">
-                    {asset.name}
-                    <p className="font-mono text-xs text-[#9BA19A]">
+                    <span className="text-base font-semibold">{asset.name}</span>
+                    <div className="flex flex-wrap items-center gap-x-3 font-mono text-xs text-muted">
                       <Amount raw={market.collateral[i]} token={asset} />
-                    </p>
-                    <AddressText address={asset.address} {...link(asset.address)} />
+                      <AddressText address={asset.address} {...link(asset.address)} />
+                    </div>
                   </div>
                 </div>
-                <span className="font-mono">{usdc(mark?.assetValuesQuote[i])}</span>
+                <span className="shrink-0 text-right font-mono">
+                  {weight(i) === undefined ? null : (
+                    <span className="block text-lg font-bold leading-tight">{weight(i)?.toFixed(1)}%</span>
+                  )}
+                  <span className="text-muted">{usdc(mark?.assetValuesQuote[i])}</span>
+                </span>
               </li>
             ))}
             {retainedFees > 0n && (
               <li className="flex justify-between gap-3 py-3 text-sm">
                 <div className="min-w-0">
-                  USDC retained from fees
-                  <p className="text-xs text-[#9BA19A]">
-                    Held for all shares. Counted in spot value and backing per share.
-                  </p>
+                  {t("market.retained")}
+                  <p className="text-xs text-muted">{t("market.retainedNote")}</p>
                 </div>
                 <span className="shrink-0 font-mono">{usdc(retainedFees)}</span>
               </li>
             )}
           </ul>
-          <p className="mt-3 text-xs leading-5 text-[#9BA19A]">
-            Shares represent proportional ownership of this basket. Basket spot values are indicative; they are not
-            redemption quotes.
-          </p>
+          <p className="mt-3 text-xs leading-5 text-muted">{t("market.indicative")}</p>
         </section>
       </div>
     </div>

@@ -59,6 +59,17 @@ export function verifyGeneration(root: string): Result<void, "INVALID_CHECKPOINT
   }
 }
 
+// SHA-256 of the five v2 sources superseded in the v3 showcase. Recompute
+// every other input (including Anvil, funding, stock and image catalogs) so
+// an archived generation can only be used with the same preset settings.
+const previousSources = new Map([
+  ["scripts/demo/bootstrap.ts", "c3561f2e8138b7a5588e86b71e3b87412c1af9b850702bed74849d1be7fba0a2"],
+  ["scripts/demo/showcase.ts", "f7ffab4db66a900b11de1b6e28e36ab570f29ee17f143f4a42fa6b575449824b"],
+  ["scripts/demo/curated/recipes.ts", "e0d30d1b1224c2d19159db158a3660ca8647d9b2263cc9dfe0036fc322768a4a"],
+  ["scripts/demo/curated/collection.ts", "b6c7be1e61b5de721cddcd7331a72f49a105c2939a061fb6d2c88e4b002cd5e4"],
+  ["scripts/demo/curated/artwork.json", "dc7b8ca6304925ed46882b4fdf39744d0eea0131160bda3172bdd465ab5ff51d"],
+]);
+
 // Only deterministic, non-secret inputs belong here. The generation seal also
 // covers the selected fork pin, deployed contracts, balances and journals.
 export function presetIdentity(env: NodeJS.ProcessEnv): Result<string, "INVALID_PRESET_INPUT" | "CHECKPOINT_IO"> {
@@ -76,7 +87,11 @@ export function presetIdentity(env: NodeJS.ProcessEnv): Result<string, "INVALID_
   try {
     const inputs = names.map(name => [name, env[name]]);
     const sources = files.map(file => [file, digest(file)]);
-    return ok(createHash("sha256").update(JSON.stringify({ version: 1, inputs, sources })).digest("hex"));
+    const fingerprint = (sources: string[][]) =>
+      createHash("sha256").update(JSON.stringify({ version: 1, inputs, sources })).digest("hex");
+    const previous = sources.map(([file, hash]) => [file, previousSources.get(file) ?? hash]);
+    // A single CLI argument. Only the current hash may initialize a fork.
+    return ok(fingerprint(sources) + "." + fingerprint(previous));
   } catch {
     return err("CHECKPOINT_IO");
   }

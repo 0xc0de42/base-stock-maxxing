@@ -14,9 +14,9 @@ import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { launchReview, verifyLaunch } from "../launch-evidence";
 import { reviewRead } from "./read";
-import { activity, identity } from "./collection";
+import { activity } from "./collection";
 import { CollectionProvider, reconcile, type Run, type Terms, type Operation } from "./journal";
-import type { Recipe } from "./recipes";
+
 import type { Naming } from "../batch/naming";
 
 const token = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 value)",
@@ -171,11 +171,16 @@ function done(op: Operation) {
   return op;
 }
 
-export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address: Address; weight: string }[],
+interface RecipeEvidence {
+  id: number; key: string; creator: number; name: string; symbol: string;
+  picks: readonly { kind: string }[];
+}
+
+export async function processRecipe(ctx: Runtime, row: RecipeEvidence, picks: { address: Address; weight: string }[],
   metadataURI: string, wallets: Address[], write: boolean) {
   const { client, rpc, run } = ctx;
   const creator = wallets[row.creator], factory = client.manifest.contracts.factory;
-  const { name, symbol } = identity(row, ctx.naming);
+  const { name, symbol } = row;
   const key = row.key + "-create";
   const creation = done(run.operations[key]);
   assert(creation.kind === "create" && creation.account === creator && creation.to === factory);

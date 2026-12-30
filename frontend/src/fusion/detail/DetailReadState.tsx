@@ -38,7 +38,7 @@ export function DetailReadState({
 }) {
   return (
     <div className="space-y-4">
-      <BackButton onBack={onBack} />
+      {state.status === "failed" ? <BackButton t={ui.t} onBack={onBack} /> : null}
       {state.status === "failed" ? (
         <StateNotice
           tone="danger"
@@ -48,18 +48,18 @@ export function DetailReadState({
           action={<RetryButton ui={ui} onRetry={onRetry} />}
         />
       ) : (
-        <LoadingMarket ui={ui} row={row} />
+        <LoadingMarket ui={ui} row={row} onBack={onBack} />
       )}
     </div>
   );
 }
 
 const block = "block animate-pulse bg-white/10";
-const panel = cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5");
-const caption = "font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]";
+const panel = cx(R_PANEL, "border border-white/[0.08] bg-panel p-4 sm:p-5");
+const caption = "font-mono text-micro font-bold uppercase tracking-wider text-muted";
 
 /** The opened market's layout with what the list already knows; everything else holds its place. */
-function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
+function LoadingMarket({ ui, row, onBack }: { ui: Ui; row?: AssetRow; onBack: () => void }) {
   const unit = row && unitValueCell(ui, row);
   const image = row ? rowImage(row) : none<string>();
   const price = row?.valuation.primary;
@@ -75,8 +75,9 @@ function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
       <span role="status" className="sr-only">
         {ui.t("detail.loading")}
       </span>
-      <section className={panel}>
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <section className={cx(panel, "pt-2 sm:pt-3")}>
+        <BackButton t={ui.t} onBack={onBack} />
+        <div className="mt-1 flex flex-wrap items-start justify-between gap-4 lg:mt-2">
           <div className="flex min-w-0 items-start gap-3">
             {row ? (
               <TokenAvatar
@@ -104,7 +105,7 @@ function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
             </div>
           </div>
           <div className="text-right">
-            <p className={caption}>Backing per share</p>
+            <p className={caption}>{ui.t("market.perShare")}</p>
             {backing ? (
               <p title={backing.title} className={cx("font-mono text-xl font-bold", backing.stale && "opacity-60")}>
                 {backing.text}
@@ -118,9 +119,9 @@ function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
           aria-hidden="true"
           className="mt-4 grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06] sm:grid-cols-3"
         >
-          {["Basket spot value", "Outstanding shares", "Your shares"].map((name) => (
-            <div key={name} className="min-w-0 bg-[#0A0C0B] p-3">
-              <span className={cx(caption, "block")}>{name}</span>
+          {["market.spot", "market.outstanding", "market.yours"].map((name) => (
+            <div key={name} className="min-w-0 bg-panel p-3">
+              <span className={cx(caption, "block")}>{ui.t(name)}</span>
               <span className={cx(block, "mt-1.5 h-4 w-24")} />
             </div>
           ))}

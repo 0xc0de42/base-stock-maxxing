@@ -48,6 +48,7 @@ export const sourceWarningSchema = z.strictObject({ source: sourceSchema,
   retryAtMs: optionSchema(timestampSchema) });
 export const sourceCoverageSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("complete"), source: sourceSchema, fetchedAtMs: timestampSchema }),
+  z.strictObject({ status: z.literal("partial"), source: sourceSchema, fetchedAtMs: timestampSchema, warning: sourceWarningSchema }),
   z.strictObject({ status: z.literal("failed"), source: sourceSchema, warning: sourceWarningSchema }),
 ]);
 export const catalogQuerySchema = z.strictObject({ search: z.string().max(200),
@@ -72,7 +73,7 @@ export const catalogPageSchema = z.strictObject({ query: catalogQuerySchema,
   if (page.sources.length !== requested.length || new Set(page.sources.map(s => s.source)).size !== requested.length ||
       page.sources.some(s => !requested.includes(s.source)))
     ctx.addIssue({ code: "custom", path: ["sources"], message: "Coverage must describe every requested source exactly once" });
-  for (const source of page.sources) if (source.status === "failed" && source.source !== source.warning.source)
+  for (const source of page.sources) if (source.status !== "complete" && source.source !== source.warning.source)
     ctx.addIssue({ code: "custom", path: ["sources"], message: "Warning source mismatch" });
   for (const [index, row] of page.rows.entries()) {
     if (row.provenance.some(source => !requested.includes(source)))
@@ -85,8 +86,8 @@ export const catalogPageSchema = z.strictObject({ query: catalogQuerySchema,
     }
   }
   const failed = page.sources.filter(s => s.status === "failed").length;
-  if ((page.coverage === "complete") !== (failed === 0) || failed === page.sources.length)
-    ctx.addIssue({ code: "custom", path: ["coverage"], message: "Usable page requires successful coverage; partial requires failed sources" });
+  if ((page.coverage === "complete") !== page.sources.every(s => s.status === "complete") || failed === page.sources.length)
+    ctx.addIssue({ code: "custom", path: ["coverage"], message: "Usable page requires successful coverage; partial requires degraded sources" });
   if (page.freshness.status === "cached") {
     const freshness = page.freshness;
     if (freshness.servedAtMs < freshness.cachedAtMs || freshness.failures.length !== requested.length ||

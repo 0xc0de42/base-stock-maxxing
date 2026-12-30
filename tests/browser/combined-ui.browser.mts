@@ -148,7 +148,10 @@ try {
     // Removing the chosen quote with several candidates left requires a new choice.
     await toggleStock("TSLAc");
     await page.getByRole("slider", { name: "NVDAc", exact: true }).press("Home");
-    await page.getByRole("slider", { name: "TSLAc", exact: true }).press("End");
+    // Only the freed 45%: more would come out of AAPLc.
+    const tesla = page.getByRole("textbox", { name: "TSLAc %", exact: true });
+    await tesla.fill("45");
+    await tesla.press("Enter");
     await page.locator("#launch-weights").getByRole("button", { name: "Remove asset: NVDAc" }).click();
     await expect(page.getByText("Choose a market quote again. The previous one is no longer in the basket or can no longer quote.")).toBeVisible();
     await expect(next).toBeDisabled();

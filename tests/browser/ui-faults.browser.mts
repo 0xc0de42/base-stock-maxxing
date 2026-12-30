@@ -220,7 +220,6 @@ async function composeLaunch(page: Page) {
   const picker = page.locator("#launch-assets");
   await picker.getByRole("button", { name: "Stocks", exact: true }).click();
   await picker.locator("tbody tr[data-row-key]").first().click();
-  await press("Spread 100%");
   await press(/^04 /);
 }
 
@@ -716,7 +715,112 @@ async function documentFails(contents: string, section: string) {
   await close([section]);
 }
 
+/** Every shortcut reaches its place from another page, and none of them acts while typing. */
+async function shortcutsReachEveryList() {
+  const { page, close } = await open(preview);
+  const press = (key: string) => page.keyboard.press(key);
+  const tab = (name: string) => page.locator("#markets").getByRole("button", { name, exact: true });
+  const search = page.locator("#markets input[data-fusion-search]");
+  await expect(markets(page).first()).toBeVisible();
+  await press("ArrowDown");
+  await expect(markets(page).nth(0).getByRole("button").first()).toBeFocused();
+  await press("ArrowDown");
+  await expect(markets(page).nth(1).getByRole("button").first()).toBeFocused();
+  await press("Enter");
+  await expect(page.getByRole("heading", { name: "Vault backing" })).toBeVisible();
+  await press("f");
+  await expect(tab("Favorites")).toHaveAttribute("aria-pressed", "true");
+  await press("l");
+  await expect(launchName(page)).toBeVisible();
+  await press("m");
+  await expect(page.locator("#markets")).toBeInViewport();
+  await press("l");
+  await expect(launchName(page)).toBeVisible();
+  await press("h");
+  await expect(tab("My holdings")).toHaveAttribute("aria-pressed", "true");
+  await press("l");
+  await press("/");
+  await expect(tab("All")).toHaveAttribute("aria-pressed", "true");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("fhl?");
+  await expect(search).toHaveValue("fhl?");
+  await press("Escape");
+  await press("?");
+  await expect(page.getByRole("dialog", { name: "Shortcuts" })).toBeVisible();
+  await press("h");
+  await expect(tab("All")).toHaveAttribute("aria-pressed", "true");
+  await press("Escape");
+  await expect(page.getByRole("dialog", { name: "Shortcuts" })).toHaveCount(0);
+  // The same physical keys with a Hebrew layout active.
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "כ", code: "KeyF" })));
+  await expect(tab("Favorites")).toHaveAttribute("aria-pressed", "true");
+  await close([]);
+}
+
+/** The title and toolbar stay in view while the list scrolls, and a new search shows its results from the start. */
+async function marketBarFloats() {
+  const { page, close } = await open(preview);
+  const search = page.locator("#markets input[data-fusion-search]"), title = page.locator("#markets-title");
+  await expect(markets(page).first()).toBeVisible();
+  for (const [width, height] of [[1280, 844], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    // The list may still be returning to where it was, so the scroll is repeated until it holds.
+    await expect.poll(() => page.evaluate(() => {
+      const held = window.scrollY > 2000;
+      window.scrollTo({ top: 2500, behavior: "instant" });
+      return held;
+    })).toBe(true);
+    await expect(search).toBeInViewport({ ratio: 1 });
+    if (width > 390) await expect(title).toBeInViewport({ ratio: 1 });
+    // The first arrow press picks a market that the bar doesn't cover.
+    await press(page, "ArrowDown");
+    const covered = await page.evaluate(() => (document.activeElement?.closest("li")?.getBoundingClientRect().top ?? 0)
+      - (document.querySelector("[data-fusion-marketbar]")?.getBoundingClientRect().bottom ?? 0));
+    assert(covered >= -1, `the focused market is ${-covered}px under the bar`);
+    // Enough results to scroll through, so an old position would hide the first ones.
+    await search.fill("a");
+    await expect(page.locator("#markets").getByText("“a”")).toBeVisible();
+    await expect(markets(page).first()).toBeInViewport();
+    await search.fill("");
+    await expect(page.locator("#markets").getByText("“a”")).toHaveCount(0);
+    await expect(markets(page).first()).toBeVisible();
+  }
+  await close([]);
+}
+const press = (page: Page, key: string) => page.keyboard.press(key);
+
+/** Resting on a market opens what it holds, one market at a time and without moving the rows further down. */
+async function rowsOpenOnHover() {
+  const { page, close } = await open(preview);
+  const row = (i: number) => markets(page).nth(i), details = page.locator("#markets [data-fusion-reveal=open]");
+  const top = async (i: number) => Math.round((await row(i).boundingBox())?.y ?? 0);
+  const rest = async (i: number) => {
+    const box = await row(i).boundingBox();
+    assert(box);
+    await page.mouse.move(box.x + 500, box.y + 30, { steps: 3 });
+  };
+  await expect(row(0)).toBeVisible();
+  const closed = await top(4);
+  await rest(1);
+  await expect(row(1).getByRole("list", { name: "Inside this market" }).getByRole("listitem").first()).toContainText("%");
+  await expect(row(1).getByText("Contract", { exact: true })).toBeVisible();
+  await expect.poll(() => top(4)).toBeGreaterThan(closed + 30);
+  await rest(2);
+  await expect(row(2).locator("[data-fusion-reveal=open]")).toBeVisible();
+  await expect(details).toHaveCount(1);
+  await page.mouse.move(2, 2);
+  await expect(details).toHaveCount(0);
+  await expect.poll(() => top(4)).toBe(closed);
+  // Keyboard focus opens a row as well.
+  await page.keyboard.press("ArrowDown");
+  await expect(row(0).locator("[data-fusion-reveal=open]")).toBeVisible();
+  await close([]);
+}
+
 const cases: Record<string, () => Promise<void>> = {
+  "shortcuts": shortcutsReachEveryList,
+  "market bar": marketBarFloats,
+  "row details": rowsOpenOnHover,
   "ticker": () => failsInPlace("AssetTicker", "ticker", (page) => page.getByLabel("Latest markets", { exact: true })),
   "stats": () => failsInPlace("AssetDiscoverStats", "stats", (page) => page.locator("[data-fusion-vault-total]")),
   "hero": () => failsInPlace("Hero", "hero", (page) => page.locator("[data-fusion-hero]")),

@@ -29,7 +29,9 @@ function child(
   const processChild = spawn(
     process.execPath,
     [path.join(root, file), ...args],
-    { env: { ...process.env, ...parseEnv(fs.readFileSync(path.join(root,".env.example"),"utf8")),
+    { cwd: temp(t), env: { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS,
+      ...parseEnv(fs.readFileSync(path.join(root, "deploy/env/dev/anvil.env.example"), "utf8")),
+      ...parseEnv(fs.readFileSync(path.join(root, ".env.example"), "utf8")),
       FUSION_BASE_FORK_FILE:path.join(root,"contracts/config/demo-pin.json"), ANVIL_CACHE_ROOT:temp(t), FUSION_IDENTITY_DIRECTORY:temp(t), ...env }, stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";
@@ -200,7 +202,7 @@ test("Anvil runtime forwards SIGTERM and waits for its child to exit", async (t)
   assert.equal(result.code, 0, result.output);
   assert.equal(fs.readFileSync(marker, "utf8"), "stopped");
 });
-test("native demo refuses an occupied port without touching another running service", async (t) => {
+test("foreground demo refuses an occupied port without touching another running service", async (t) => {
   const state = temp(t),
     server = net.createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -3,10 +3,13 @@ import fs = require("node:fs");
 import path = require("node:path");
 import { spawn } from "node:child_process";
 import { mnemonic as publicMnemonic } from "./accounts.cts";
-import { createLocalRpcServer } from "./local-rpc.cts";
+import { createLocalRpcQueue } from "./local-rpc.cts";
+import { openForkOperations } from "./fork-ops.cts";
+import { startWalletListener } from "./wallet-listener.cts";
+import { checkBackendHealth, statusSocket } from "./wallet-transport.cts";
 import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
-import { integer, scenario } from "./settings.cts";
+import { scenario } from "./settings.cts";
 import {anvilSettings,cacheHome} from "./anvil-settings.cts";
 import { trimTraces } from "./chain-state.cts";
 import {localRpc} from "../../packages/fusion-read/src/runtimeConfig";
@@ -56,6 +59,16 @@ function child(command: string, args: readonly string[], env = process.env) {
 async function main() {
   if (!["anvil","select-fork","prepare-fork","health-anvil","health-backend","health-frontend","populate","seed"].includes(process.argv[2]))
     throw new Error("Use anvil, select-fork, prepare-fork, health-anvil, health-backend, health-frontend, populate or seed.");
+  const indexed = process.argv[3] === "--indexed-fork";
+  if (["anvil", "health-backend"].includes(process.argv[2]) && process.argv.length !== (indexed ? 4 : 3))
+    throw new Error("INVALID_RUNTIME_ARGUMENT");
+  const profile = process.env.APP_ENV;
+  if (process.argv[2] === "health-backend") {
+    if (profile !== "demo" && profile !== "dev" && profile !== "stage") throw new Error("INVALID_SETTING APP_ENV");
+    const health = await checkBackendHealth(statusSocket(profile, "health"));
+    if (health.kind === "error") throw new Error(health.error);
+    return;
+  }
   const root = process.env.DEMO_STATE_DIR;
   if (!root || !path.isAbsolute(root)) throw new Error("INVALID_SETTING DEMO_STATE_DIR");
   switch (process.argv[2]) {
@@ -82,7 +95,7 @@ async function main() {
       return;
     }
     case "anvil": {
-      const parsed = anvilSettings(process.env);
+      const parsed = anvilSettings(process.env, indexed ? "indexed-fork" : "legacy");
       if (parsed.kind === "error") throw new Error(parsed.error);
       const settings = parsed.value;
       const fork = baseFork();
@@ -184,17 +197,44 @@ async function main() {
         // unbounded history runs the host out of memory. Older states are dropped, not
         // written to disk; blocks, receipts and logs stay available.
         "--prune-history", String(settings.ANVIL_PRUNE_HISTORY),
-      ], {...process.env, HOME:home.value});
+      ], { PATH: process.env.PATH, HOME: home.value });
       if (serialized) {
-        const server = createLocalRpcServer(internalPort, {
+        const queue = createLocalRpcQueue(internalPort, {
           postWriteDelayMs: settings.DEMO_RPC_POST_WRITE_DELAY_MS,
           readConcurrency: settings.DEMO_RPC_READ_CONCURRENCY,
         });
+        const { server } = queue;
         server.once("error", () => {
           console.error("Cannot start the indexed demo RPC listener.");
           node.kill("SIGTERM");
         });
         node.once("close", () => server.close());
+        if (indexed && (profile === "demo" || profile === "dev" || profile === "stage")) {
+          server.once("listening", () => {
+            const deployment = {
+              pin: { chainId: 8453 as const, blockNumber: fork.blockNumber, blockHash: fork.blockHash },
+              pinFile: settings.FUSION_BASE_FORK_FILE,
+              deploymentFile: path.join(root, "indexed.json"),
+              runtimeSocket: statusSocket(profile, "runtime"),
+            };
+            if (profile !== "demo") {
+              void openForkOperations(deployment, queue, process.env).then((opened) => {
+                if (opened.kind === "error") {
+                  console.error("Private fork operations disabled.", opened.error);
+                  return;
+                }
+                if (!server.listening) opened.value.close();
+                else node.once("close", () => opened.value.close());
+              }).catch(() => console.error("Cannot start private fork operations."));
+            }
+            // Only the wallet-facing interface has this alias. Binding all
+            // interfaces would expose wallet RPC on the private SQL network.
+            const host = profile === "demo" ? "127.0.0.1" : "wallet";
+            const wallet = startWalletListener(deployment, queue, { host, port: 8546 });
+            wallet.once("error", () => console.error("Cannot start the restricted wallet listener."));
+            node.once("close", () => wallet.close());
+          });
+        }
         server.listen(port, settings.DEMO_ANVIL_HOST);
       }
       break;
@@ -212,15 +252,6 @@ async function main() {
         false,
       ]);
       if (block?.hash !== fork.blockHash) throw new Error("Wrong pinned hash.");
-      break;
-    }
-    case "health-backend": {
-      const response = await fetch(`http://127.0.0.1:${integer(process.env.CATALOG_PORT,"CATALOG_PORT",1,65535)}/api/v1/health`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      const body: unknown = await response.json();
-      if (!response.ok || typeof body !== "object" || body === null || !("status" in body) || body.status !== "ok")
-        throw new Error("Catalog backend is not ready.");
       break;
     }
     case "health-frontend": {

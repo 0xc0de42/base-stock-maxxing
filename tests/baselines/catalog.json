@@ -2,15 +2,10 @@
   "version": 1,
   "files": [
     "aggregation.test",
-    "approved-launches.test",
-    "approved-vault-assets.test",
     "asset-contracts.test",
     "asset-load-v2.test",
     "asset-load.test",
-    "backend-config.test",
-    "backend.test",
     "basket-history.test",
-    "bootstrap.test",
     "bounded-io.test",
     "catalog.test",
     "clanker-index.test",
@@ -20,134 +15,19 @@
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
-    "gateway-config.test",
     "identity-store.test",
-    "index-start.test",
-    "indexed-pages.test",
-    "launch-hints.test",
-    "launch-pairs.test",
     "logger.test",
     "native-aggregation.test",
     "nested-catalog.test",
     "nested-http.test",
     "nested-simulation.test",
-    "receipt-exclusions.test",
-    "registry.test",
-    "route-discovery.test",
-    "route-sweep.test",
     "standalone-http.test",
-    "stock-pools-refresh.test",
-    "stock-routes.test"
+    "stock-pools-refresh.test"
   ],
   "cases": [
     {
       "file": "aggregation.test",
-      "name": "a deposit vault that can't be read or valued leaves the answer partial and logs why, once per pass",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "a final wave interrupted mid-read gets a fresh deposit valuation budget",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "a fusion read that fails answers RPC_UNAVAILABLE and logs its cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "a missing earlier registry remains partial while a mismatched V5 primary cannot publish V5 history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
       "name": "a vault deployment names its preview exactly when it uses the indexed route policy",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "an exhausted valuation budget is not logged as a failure",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "approved Clanker identities remain selectable when the provider fails without creating a market mark or rank",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "bounded deposit valuation reaches older vaults while registration continues newest first",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "cache hits validate canonical Fusion blocks and rebuild without orphaned observations",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "collection coalesces views and preserves observations through cache; healthy source survives outage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "collection retains Clanker provider order independently of normalized identity order",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "collection retains completed pages and stops scheduling after its scan budget",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "collection starts independent sources together and bounds a hung registry while retaining provider rows",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "deposit Newest leads with BASK096, preserves accepted pages and signals the next registration",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "deposit valuation gives priority to registered visible vaults while rotating older addresses",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -161,21 +41,7 @@
     },
     {
       "file": "aggregation.test",
-      "name": "failed refresh retains stale provider observations and expires the bounded fallback",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
       "name": "Fusion complete backing produces exact USDC NAV and partial backing never produces NAV",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "Fusion refresh fallback requires canonical validation and keeps original block context",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -189,13 +55,6 @@
     },
     {
       "file": "aggregation.test",
-      "name": "one local discovery scope pages both vault registries at the same head and retains factory ownership",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
       "name": "provider normalization retains zero volume and unpriced launch absence",
       "nesting": 0,
       "skip": false,
@@ -203,35 +62,7 @@
     },
     {
       "file": "aggregation.test",
-      "name": "provider rollback filters fresh and buffered rows, bypassing cached results after a trade",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "registry adapter pins every contract read, isolates fork identity, and rejects replaced block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
       "name": "registry identity keeps NAV and USD alternative from duplicate provider",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "schema-normalized fork execution survives collection and load equality checks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "stalled metadata does not hold registry identities or completed valuations",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -259,13 +90,6 @@
     },
     {
       "file": "aggregation.test",
-      "name": "V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
       "name": "V5 still accepts the preview deployed with 14 stocks, which differs only in its embedded source hashes",
       "nesting": 0,
       "skip": false,
@@ -274,55 +98,6 @@
     {
       "file": "aggregation.test",
       "name": "zero backing is observed, zero share supply does not fabricate NAV",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-launches.test",
-      "name": "ingestion records approved launches once, retries failures last and reports a receipt without the launch",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-launches.test",
-      "name": "the approved list is valid, fits the pin and holds every Clanker token the demo portfolios need",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-launches.test",
-      "name": "the index lists an approved launch below its start block and still rejects every other one there",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 approved identities remain available with partial coverage during a Clanker outage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 exact lookup checks only the requested approved identity and never fabricates market data",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 vault discovery excludes non-Clanker routes, unregistered tokens and replaced blocks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "approved-vault-assets.test",
-      "name": "v5 vault discovery fills a Clanker gap without altering provider observations or Trending",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -608,218 +383,8 @@
       "todo": false
     },
     {
-      "file": "backend-config.test",
-      "name": "launch index and stock supply requests take their endpoint and timeout from the settings",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the backend loader checks a split deployment before the RPC endpoint",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the backend loader keeps its stable codes and names the setting without its value",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the backend loader reports every indexing conflict as CLANKER_INDEX_FILE",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the backend loader returns the settings that startup used to read from the raw environment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the backend prints one config.invalid line and exits 1 before it listens",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the fork client takes its endpoint, timeout and batch limits from the settings",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend-config.test",
-      "name": "the frontend settings are checked against the publishing secret but leave it out",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "a failed provider continuation terminates an empty partial page",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "a provider read that can't be logged fails its own caller and doesn't hold up the next request",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "adapter preserves legitimate zero, unpriced observations, measurement absence and short window coverage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "an unavailable source cannot sustain empty pagination and refresh can recover it",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "Clanker and stock fixtures retain provider provenance and missing metrics",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "filtered provider continuations are scanned before declaring a complete empty result",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "filtering cannot leak unrelated rows and newest orders available candidates",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "handler and shared decoder distinguish empty, partial empty, cached outage and uncached outage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "independent Clanker evidence preserves a BNKR ticker without a retired provider read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "live Clanker fields retain creator, launch and all provider windows without inventing complete history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "mixed Clanker deployment pages retain admitted rows and the upstream continuation",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "pagination retains overflow, merges identities rather than symbols, and binds immutable cursors",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "provider transport honors cached original fetch time, validates payloads and surfaces retry time",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "query validation and concurrent request coalescing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "refresh repairs an evicted outgoing cursor during cached outage fallback",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "refresh repairs an evicted outgoing cursor during fresh cache reuse",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "simultaneous provider reads share one request, and a failed one is requested again",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "backend.test",
-      "name": "USD supply valuation survives the provider and the handler",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "basket-history.test",
       "name": "a factory or basket log that doesn't decode makes the trade history invalid, not an exception",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "basket-history.test",
-      "name": "a fork that isn't the deployment's own, or that is replaced during the scan, adds no history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "basket-history.test",
-      "name": "a history database or source that fails leaves the collection as it was and logs the cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "basket-history.test",
-      "name": "a slower registry refresh cannot erase a newer Markets checkpoint",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "basket-history.test",
-      "name": "checkpoint resume, reorg replay, quiet versus incomplete scan and instance isolation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -833,14 +398,14 @@
     },
     {
       "file": "basket-history.test",
-      "name": "purchases after refunds, net sales and factory seed records count once across replays",
+      "name": "missing coverage cannot become measured zero volume",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "basket-history.test",
-      "name": "reading the same block again scans no logs, keeps a known price and fills in a missing one",
+      "name": "purchases after refunds, net sales and factory seed records count once across replays",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -855,90 +420,6 @@
     {
       "file": "basket-history.test",
       "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "basket-history.test",
-      "name": "V5 markets page and registry report the active deployment's volume, while an earlier factory keeps no history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "a defect during a signal's shutdown still exits 1, and the service stops once",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "a gateway error with the headers already sent closes that connection, and the gateway keeps serving",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "a port already in use is logged, the service stops and the process exits 1",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "a signal exits 0 after the drain, and at the deadline when a request never ends",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "a start that returns an unexpected error is logged by the error's name only and exits 1",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "a start that throws is logged by the error's name only and exits 1",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "an uncaught exception is logged, open requests finish, the service stops and the process exits 1",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "an unhandled rejection is logged, open requests finish, the service stops and the process exits 1",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "the gateway drains on SIGTERM: it refuses new connections, answers the open request and exits 0",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "the gateway exits 1 with gateway.listen.failed when its service port is already in use",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bootstrap.test",
-      "name": "when the index stop fails, its cause is logged and the process exits 1",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -960,13 +441,6 @@
     {
       "file": "bounded-io.test",
       "name": "a bounded read counts string chunks in bytes",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "bounded-io.test",
-      "name": "loads name launch tokens only through a lookup or a Clanker address search",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1057,28 +531,7 @@
     },
     {
       "file": "clanker-index.test",
-      "name": "a provider page keeps what its request threw, and an error status has no cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
-      "name": "a storage failure carries its cause, also when SQLite has already rolled the write back",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
       "name": "Base receipt logs identify the emitter, token, and legacy LP positions without counting presale reservations",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
-      "name": "Base RPC rejects noncanonical receipts, wrong chains, and inconclusive block reconciliation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1092,49 +545,7 @@
     },
     {
       "file": "clanker-index.test",
-      "name": "discovery prioritizes the fork's launches and preserves anchors and explicit newest ordering",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
-      "name": "exact discovery shares in-flight hints, ignores unrelated records, respects throttling and serves saved evidence",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
-      "name": "Indexed search handles literal substrings, aliases and revision-pinned navigation across 100,000 identities",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
-      "name": "SQLite preserves explicit gaps and retry counts across restart, commits atomically, and rejects replaced revisions",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-index.test",
-      "name": "Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds a replaced canonical block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "cstocks.test",
-      "name": "a stock without a market reports its supply, says the rest is not reported and never shortens the cache",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "cstocks.test",
-      "name": "foreign pools, reversed assets, duplicate pairs and missing fields never replace independent observations",
+      "name": "launch events name the pair from v4 on, and earlier events leave it unread",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1162,7 +573,7 @@
     },
     {
       "file": "cstocks.test",
-      "name": "one verified pair batch and one Base multicall fill all L2 metrics across concurrent stock views",
+      "name": "missing executor evidence keeps every listing disabled, and measured zero supply survives",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1176,13 +587,6 @@
     },
     {
       "file": "cstocks.test",
-      "name": "prices from one market request survive the other one failing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "cstocks.test",
       "name": "stock admission rejects malformed snapshots atomically and deduplicates by contract, never by ticker",
       "nesting": 0,
       "skip": false,
@@ -1190,21 +594,14 @@
     },
     {
       "file": "cstocks.test",
+      "name": "stock directory preserves local search and the reviewed issuer images at the original source date",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
       "name": "the embedded issuer list keeps the exact issued Base contracts and never imports trading permissions or marks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "cstocks.test",
-      "name": "When market feeds fail, Stocks keeps local search and continuation across both APIs with the original source date",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "cstocks.test",
-      "name": "wrong chain and invalid block timestamps cannot supply token valuation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1245,41 +642,6 @@
       "todo": false
     },
     {
-      "file": "decode.test",
-      "name": "the gateway forwards only a signed transaction for the local chain",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "a failed read of registered routes or of a block is a retry, and its cause is logged",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "a missing pin file has its own code, and a pin path that is a directory returns the unexpected error with its cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "a pin file that changes after start fails the health check, because the readers keep the pin from startup",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "a route check that can't read the chain is a retry without the cause, which is logged",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "deployment-selection.test",
       "name": "both servers require explicit paths to load deployments.json, and the catalog keeps the native factories",
       "nesting": 0,
@@ -1309,20 +671,6 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "route registration starts for a plain vault only while its launch cap, preview and funding match",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
       "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
       "nesting": 0,
       "skip": false,
@@ -1344,21 +692,7 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "V5 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
       "name": "V5 configuration and catalog retain the fork identity and resolve each earlier factory separately",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "V5 route admission checks the selected factory, instance and head before serving a cached result",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1399,34 +733,6 @@
       "todo": false
     },
     {
-      "file": "gateway-config.test",
-      "name": "the approval route answers 404 without an operator record and 409 for a malformed one",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the gateway loader names the refused setting without its value",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the gateway loader returns typed settings and leaves the approval record to its route",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "gateway-config.test",
-      "name": "the gateway prints one config.invalid line and exits 1 before it listens",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "identity-store.test",
       "name": "a defect while publishing an identity isn't answered as an unavailable store",
       "nesting": 0,
@@ -1436,153 +742,6 @@
     {
       "file": "identity-store.test",
       "name": "an identity that can't be published leaves no pending file, and the next attempt succeeds",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "a start block above existing coverage ignores the coverage, failures and launches below it",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "coverage from the start block through the pin is complete and the worker requests no history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "provider hints for a launch below the start block are neither listed nor reported as indexing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "receipts below the start block are dropped before their block headers are read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "the index start block defaults to the earliest deployment and accepts only blocks from there through the pin",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "the launch index scans through the pin it is given and refuses logs after it",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "index-start.test",
-      "name": "the same coverage under the default start block still backfills the earlier history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "All interleaves unique owners, uses ranked observations and preserves approved identities and Trending",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "fork pagination pins successful probes, rejects a stale cursor, then enumerates the new head exactly once",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "fork picker joins current probes to verified compatible launches on every listing path",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "indexed lookup works during outages and failed continuations can retry without skipping a page",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "indexed v2 pages pin 100,000 launches, search past 20,000 and recover a deep anchor after restart",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "picker rows and lookups carry the stored pair and omit one that has not been read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "recent route candidates lead discovery once without overriding explicit sorts, search or eligibility",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "indexed-pages.test",
-      "name": "stocks that can't be bought come after every indexed launch",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "launch-hints.test",
-      "name": "a launch is located only for the requested token on a V0 or V1 factory",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "launch-hints.test",
-      "name": "a launch lookup that can't be answered returns a typed error with its reason",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "launch-hints.test",
-      "name": "launch hints keep an answer until it is forgotten, and reject and retry a failed lookup",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "launch-pairs.test",
-      "name": "a file written before the pair column keeps its launches, and the backfill resumes after a restart",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "launch-pairs.test",
-      "name": "launch events name the pair from v4 on, and earlier events leave it unread",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "launch-pairs.test",
-      "name": "pair reads use the LP position on either side, reread v4 events and reject a foreign position",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1624,13 +783,6 @@
     },
     {
       "file": "native-aggregation.test",
-      "name": "a native vault with a wrong binding is logged with its factory, and a failed read with its cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
       "name": "bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling",
       "nesting": 0,
       "skip": false,
@@ -1645,13 +797,6 @@
     },
     {
       "file": "native-aggregation.test",
-      "name": "invalid registry rows are omitted and cyclic/unpriced backing is partial without fabricated NAV",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
       "name": "native fractional USDC spot and backing NAV remain positive before large supply valuation",
       "nesting": 0,
       "skip": false,
@@ -1660,41 +805,6 @@
     {
       "file": "native-aggregation.test",
       "name": "native manifest accepts supported and legacy read scopes, rejects invalid deposit models",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
-      "name": "native Newest uses same-block transaction and log positions, keeping provider dates in a mixed picker",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
-      "name": "native public reader preserves cash split, separate NAV, block and legacy read boundary",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
-      "name": "native reader carries exact pool ratio through unit and total supply transport formatting",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
-      "name": "native registry rows reach public discover and picker load at one cached revision",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "native-aggregation.test",
-      "name": "native route-less reviewed constituent retains registered pool valuation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1736,21 +846,7 @@
     },
     {
       "file": "nested-catalog.test",
-      "name": "the nested catalog refuses a vault without the indexed policy, another factory and an RPC the deployment may not use",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-catalog.test",
       "name": "tracked shares determine reverse ownership and disappear at zero",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-catalog.test",
-      "name": "V5 basket page logs why a basket's eligibility or the whole page couldn't be read",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1833,421 +929,8 @@
       "todo": false
     },
     {
-      "file": "nested-simulation.test",
-      "name": "the simulation endpoint serves an indexed plain vault on a local RPC and refuses other deployments",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "receipt-exclusions.test",
-      "name": "a hinted receipt below the start block is read once across cycles and reopening the catalog",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "receipt-exclusions.test",
-      "name": "in-scope launches still index beside a receipt without a launch, which is read once",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "receipt-exclusions.test",
-      "name": "transient receipt failures and receipts missing from the fork are retried on every hint",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a long provider-only read rechecks fork origin before publishing without a second caller",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a malformed stored event invalidates its window and subsequent coverage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a new registry head bypasses a canonical cache and queues the new share ahead of the viewport",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a previously blocked provider never delays the independent five-second registry refresh",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a provider row that fails normalization is counted and logged once per read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a provider that rejects makes an exact lookup unavailable and logs its cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a registration event that doesn't decode stops the scan before its window is saved, and a thrown cause is logged",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a registration that can't be verified stays pending and logs one line per pass",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a registry database that can't be read or written fails the scan and logs the cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a source that rejects is unavailable, logs its cause and leaves the other sources alone",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "a warm registry read that rejects logs its cause and the job reschedules",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "an origin check that throws logs its cause and publishes nothing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "cached source observations become stale at their original deadline without another provider read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "configured valuation cadence gives twenty seconds refresh allowance before canonical prices become stale",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "durable registry resumes each factory at the first gap and decodes stored creation logs again",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "exact lookup uses the provider address search and retains only scoped V0/V1 receipt locators",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "failed origin checks block every source until reverified and reuse only the same fork",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "incremental partial valuation retains earlier canonical rows with original observations and expires them independently",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "pending valuation preserves verified identity, skips invalid bindings and never reports zero backing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "queued origin checks share one probe and start the freshness window on success",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "recent registration refresh cannot extend an old valuation through a subsequent RPC outage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "registry advances a bounded partial history instead of dropping older windows",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "registry deduplicates, skips covered ranges, retries gaps and rebuilds on restart",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "registry rejects malformed transaction positions without advancing the checkpoint",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "registry rewinds to a surviving checkpoint and rejects stale interior logs",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "registry subdivides saturated ranges and returns every registration above 20,000",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "registry.test",
-      "name": "restart rewinds replaced registry checkpoints and drops orphaned entries before resuming",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-discovery.test",
-      "name": "a V0 position attests the exact USDC path and verifies a sale of the purchased amount",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-discovery.test",
-      "name": "missing evidence, substituted V3 pools and insufficient liquidity never reach a sale",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-discovery.test",
-      "name": "probe failures remove a verified token from fork browse, search and lookup until liquidity recovers",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-discovery.test",
-      "name": "sale failures and zero net proceeds differ from RPC outages, post-fork assets and replaced blocks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-discovery.test",
-      "name": "V4 only accepts the reviewed locker hook and inverts its WETH bridge for an exact-input sale",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "a defect during a sweep is reported with its cause, and the next sweep runs",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "a new block on every turn neither starves other launches nor discards a slow approved check",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "a registered ticker match beyond the first three is checked first and still needs liquidity",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "approved launches are checked first and stay listed across blocks and time until a newer check fails",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "block replacement and an index rewind discard candidates including in-flight discoveries",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "cold probes complete in the background and expire even on an unchanged head",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "exact reads reach an old launch immediately and recheck liquidity after trades",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "one pending discovery blocks overlapping probes and drains on shutdown",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "only successful probes are promoted, transient retries back off and expire",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "saved passes survive a restart only while their newest block is on the chain",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "stage defers background scans during concurrent reads and releases the slot on failure",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "the sweep advances beyond the most recent launch page without dropping earlier successes",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "route-sweep.test",
-      "name": "the sweep prioritizes exact then visible indexed launches and skips unverified, duplicate and post-fork hints",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "a catalog error with the headers already sent closes the connection instead of adding an error body",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "a launch index database that can't be opened or read is logged with its cause, without the file's path",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "a load indexes the launch tokens it names before its handler runs, and hands the body on unchanged",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "an active index without a verifier reports disabled registration separately",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "an unexpected error answers a generic 500 and logs its cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "each index job logs the cause of a defect and runs again",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "health, runtime and identity answer 503 while the fork is unverified, and a generic 500 when its check fails unexpectedly",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "route checks accept local identities only and report when the launch index is missing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "standalone-http.test",
       "name": "same-origin proxy retains validated errors and bounds failures without forwarding credentials",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "standalone HTTP serves health, validates query and preserves partial/error protocol",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "standalone-http.test",
-      "name": "the launch index is absent without its file and refuses a wrong setup with a code",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2262,27 +945,6 @@
     {
       "file": "stock-pools-refresh.test",
       "name": "the refresh proposes nothing on another chain, a replaced block or a failed read, and keeps the endpoint private",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "stock-routes.test",
-      "name": "an incomplete, replaced, failed or slow read is no answer, and is retried soon",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "stock-routes.test",
-      "name": "lists and exact lookups mark a stock the executor refuses, and recover as soon as it is accepted",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "stock-routes.test",
-      "name": "the executor is asked once per window about every listed stock, and only kind 1 counts as a stock",
       "nesting": 0,
       "skip": false,
       "todo": false

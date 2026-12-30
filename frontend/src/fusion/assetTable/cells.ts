@@ -60,12 +60,12 @@ function span(ms: number): string {
 }
 const windowLabel = (hours: number) => (hours % 24 === 0 && hours > 24 ? `${hours / 24}d` : `${hours}h`);
 
-/** Display rounding of an exact decimal string. Unit values keep share-level precision. */
+/** Display rounding of an exact decimal string. The market page and each title show the longer figure. */
 function unitAmount(ui: CellUi, amount: string): string {
   const value = Number(amount);
   if (value === 0) return "0";
   if (value >= 10_000) return ui.f.big(value);
-  if (value >= 0.01) return new Intl.NumberFormat(locale(ui), { maximumFractionDigits: 6 }).format(value);
+  if (value >= 1) return new Intl.NumberFormat(locale(ui), { maximumFractionDigits: 4 }).format(value);
   return new Intl.NumberFormat(locale(ui), { maximumSignificantDigits: 4 }).format(value);
 }
 
@@ -392,26 +392,6 @@ export function typeSourceText(ui: CellUi, row: AssetRow): string {
   const sources =
     row.classification === "fusion-portfolio" ? [] : row.provenance.map((source) => sourceName(ui, source));
   return [ui.t(`table.class.${row.classification}`), ...sources].join(" · ");
-}
-
-/** How old the listed prices are, when any of them is stale: one line for the list instead of a note per value.
- * The oldest stale measurement is named, so the line never makes a price look newer than it is. */
-export function staleNotice(ui: CellUi, rows: readonly AssetRow[], nowMs: number): Option<string> {
-  const present = rows
-    .map((row) => row.valuation.primary)
-    .filter((price) => price.status === "available" || price.status === "stale");
-  const stale = present.filter((price) => price.status === "stale");
-  if (!stale.length) return none();
-  const measured = stale.flatMap(({ context }) =>
-    context.measuredAtMs.kind === "some" ? [context.measuredAtMs.value] : [],
-  );
-  const age = nowMs - Math.min(...measured);
-  if (measured.length !== stale.length || age < 0) return some(ui.t("table.pricesOutdated"));
-  return some(
-    ui.t(stale.length === present.length ? "table.pricesUpdated" : "table.somePricesUpdated", {
-      ago: ui.f.duration(age / 1000),
-    }),
-  );
 }
 
 /** Display source for a schema-validated image: https, relative demo images or inline raster data.

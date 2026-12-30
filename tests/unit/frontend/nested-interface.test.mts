@@ -6,10 +6,8 @@ import { adjacentPage, basketDetail, firstPage, requestCatalogPage } from "../..
 import { basketReview } from "../../../frontend/src/fusion/index/basketReview.ts";
 import { INDEX_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
-import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
-import { basePin } from "../../helpers/backend-settings.mts";
-import { silentLogger } from "../../helpers/log.mts";
-import { catalogPage } from "../../../backend/src/assets/nestedCatalog.ts";
+import { indexedVaults } from "../../helpers/indexed-vaults.mts";
+import { catalogPage } from "../../../backend/src/assets/nestedPage.ts";
 import { vaultFixture } from "../catalog/fixtures/vault.mts";
 
 function present<T>(option: Option<T>) {
@@ -44,20 +42,20 @@ test("token tab, changed weight, search and fork cannot reuse basket results", a
 });
 
 test("pinned market pages and detail links retain block, deployment and partial ownership", async () => {
-  const { manifest, provider, child, parent } = vaultFixture();
-  const read = await createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger })(undefined, "metrics");
-  assert.equal(read.kind, "ok");
-  const query = { factory: manifest.contracts.factory, execution: read.value.execution, kind: "markets",
+  const fixture = vaultFixture();
+  const { manifest, head, state, child, parent } = fixture;
+  const { collection } = indexedVaults(fixture, { number: head, hash: state.headHash, timestamp: 1800000000 });
+  const query = { factory: manifest.contracts.factory, execution: collection.execution, kind: "markets",
     search: "", composition: "all", limit: 1 } as const;
   const page = present(firstPage(query));
   const reply = await requestCatalogPage(page, signal, async () =>
-    Response.json(catalogPage(page.request, read.value, new Map(), new Set()).body));
+    Response.json(catalogPage(page.request, collection, new Map(), new Set()).body));
   assert.equal(reply.kind, "ok");
   const next = present(adjacentPage(reply.value, "next"));
   assert.equal(next.request.offset, 1);
   assert.deepEqual(next.request.block, reply.value.block);
   assert.deepEqual(adjacentPage(reply.value, "previous"), none());
-  const leaf = read.value.rows.find(row => row.identity.address === child);
+  const leaf = collection.rows.find(row => row.identity.address === child);
   assert.ok(leaf && leaf.extension.kind === "fusion" && leaf.extension.basket);
   const detail = present(basketDetail(leaf, "partial"));
   const snapshot = present(detail.snapshot);
@@ -67,7 +65,7 @@ test("pinned market pages and detail links retain block, deployment and partial 
   assert.equal(detail.history.kind, "none");
   leaf.extension.basket.supply = some("0");
   assert.deepEqual(present(present(basketDetail(leaf, "partial")).snapshot).ownership.parents[0].ownershipPercent, none());
-  const nested = read.value.rows.find(row => row.identity.address === parent);
+  const nested = collection.rows.find(row => row.identity.address === parent);
   assert.ok(nested);
   const parentView = present(basketDetail(nested, "complete"));
   assert.equal(parentView.composition, "nested");
@@ -99,14 +97,14 @@ test("review shows child fees, refund and calldata minimum, refusing incomplete 
 
 test("quoted draft combines proportional child cash and overlapping tokens at the same block", async () => {
   const { draftExposure } = await import("../../../frontend/src/fusion/index/draftExposure.ts");
-  const { manifest, provider, child } = vaultFixture();
-  const read = await createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger })(undefined, "metrics");
-  assert.equal(read.kind, "ok");
-  const execution = read.value.execution;
+  const fixture = vaultFixture();
+  const { manifest, head, state, child } = fixture;
+  const { collection } = indexedVaults(fixture, { number: head, hash: state.headHash, timestamp: 1800000000 });
+  const execution = collection.execution;
   const query = present(firstPage({ kind: "markets", factory: manifest.contracts.factory, execution, search: child,
     composition: "all", limit: 1 }));
   const result = await requestCatalogPage(query, signal, async () =>
-    Response.json(catalogPage(query.request, read.value, new Map(), new Set()).body));
+    Response.json(catalogPage(query.request, collection, new Map(), new Set()).body));
   assert.equal(result.kind, "ok");
   const page = result.value;
   const ext = page.rows[0].extension;

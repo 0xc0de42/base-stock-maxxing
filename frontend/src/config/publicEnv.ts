@@ -15,6 +15,11 @@ export function isDevelopmentBuild(): boolean {
   );
 }
 
+/** True in the build that serves real funds. It accepts a deployment on Base mainnet and on no other chain. */
+export function isLiveBuild(): boolean {
+  return process.env.NEXT_PUBLIC_FUSION_ENV === "production";
+}
+
 /** True for the one origin that may recover a stage approval. Without the setting, no origin may. */
 export function isStageRecoveryOrigin(origin: string): boolean {
   return origin === process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN;

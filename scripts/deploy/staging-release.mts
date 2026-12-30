@@ -6,12 +6,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
-import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
+import { APP_ORIGIN, APPLICATIONS, COMPOSE_PROJECT, HOST_ROOT, PREVIEW_FILE, VOLUMES,
   candidateAllowlist, composeOverride, configuredOrigins, coordinateRelease, imageDigest, imageId,
-  parseHandoff, preservedRuntime, record, refusalHint, releasePath, revision,
+  parseHandoff, preservedRuntime, refusalHint, releasePath, revision,
   shellQuote as q, transactionId, verifyTopology,
   type DeployError, type Handoff, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
-import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, lock, proof,
+import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, lock, previewGuard, proof,
   publicIngress, writeRemote, type Host } from "./staging-host.mjs";
 import { batchChanges } from "./batch-selection.mjs";
 import { POPULATE_TIMEOUT_SECONDS, completedBatchBody, parseCompletedBatch, parsePopulateOutput, populateBody, populateEvidence, stopBatchJob,
@@ -24,10 +24,10 @@ const releaseDirectory = (plan: Handoff) => `${HOST_ROOT}/releases/${plan.source
 const sourceFiles = (plan: Handoff) => deployComposeFiles(releaseDirectory(plan));
 const deployedCompose = (plan: Handoff) => compose([releaseDirectory(plan) + "/candidate.compose.json"], plan.image);
 
-async function snapshot(host: Host, expected: StagingOrigins, checkpoint?: string, requireEnvironment = false): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
+async function snapshot(host: Host, expected: StagingOrigins, checkpoint?: string): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
   const inspected = await containers(host);
   if (inspected.kind === "error") return inspected;
-  const topology = verifyTopology(inspected.value, requireEnvironment);
+  const topology = verifyTopology(inspected.value);
   if (topology.kind === "error") return topology;
   const config = await bindings(host, expected);
   if (config.kind === "error") return config;
@@ -39,7 +39,7 @@ async function snapshot(host: Host, expected: StagingOrigins, checkpoint?: strin
   const runtime = await proof(host, topology.value.anvil.id, checkpoint);
   if (runtime.kind === "error") return runtime;
   return ok({ snapshot: { current: lines[0], containers: topology.value, binarySha256, ...config.value,
-    runtime: runtime.value.runtime, head: runtime.value.head }, checkpointHash: runtime.value.checkpointHash });
+    runtime: runtime.value.runtime, indexGeneration: runtime.value.indexGeneration, head: runtime.value.head }, checkpointHash: runtime.value.checkpointHash });
 }
 
 async function preflight(host: Host, origins: StagingOrigins, sha: string, image: string, transaction: string, output: string): Promise<Result<void, DeployError>> {
@@ -65,7 +65,7 @@ async function preflight(host: Host, origins: StagingOrigins, sha: string, image
 }
 
 function preservedGuard(plan: Handoff): string {
-  return [plan.before.containers.anvil, plan.before.containers.ingress].map(container =>
+  return [plan.before.containers.anvil, plan.before.containers.ingress, plan.before.containers.postgres].map(container =>
     `test "$(docker inspect --format '{{.Id}} {{.Image}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}}' ${q(container.id)})" = ` +
     q(`${container.id} ${container.imageId} ${container.startedAt} ${container.restarts} true`)).join("\n") + "\n";
 }
@@ -77,8 +77,8 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   if (current.kind === "error") return current;
   const unchanged = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
   if (unchanged.kind === "error") return unchanged;
-  if (current.value.snapshot.current !== plan.before.current || current.value.snapshot.containers.backend.id !== plan.before.containers.backend.id ||
-    current.value.snapshot.containers.gateway.id !== plan.before.containers.gateway.id ||
+  if (current.value.snapshot.current !== plan.before.current ||
+    APPLICATIONS.some(service => current.value.snapshot.containers[service].id !== plan.before.containers[service].id) ||
     JSON.stringify(current.value.snapshot.authorizedDeployments) !== JSON.stringify(plan.before.authorizedDeployments)) return err({ code: "STAGING_CHANGED_AFTER_PREFLIGHT" });
   const directory = releaseDirectory(plan);
   const begin = await host(lock(`test ! -e ${q(ACTIVE)}\n${preservedGuard(plan)}` +
@@ -86,7 +86,7 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
     `mkdir -m 700 ${q(directory)}\nmkdir -m 700 ${q(directory + "/deploy")}\n` +
     `printf '%s\\n' preparing > ${q(directory + "/phase")}\n` +
     `printf '%s\\n' ${q(plan.transaction)} > ${q(ACTIVE)}\n` +
-    `cp -p ${q(ROOT_ENV + "/gateway.env")} ${q(directory + "/previous.gateway.env")}\n` +
+    previewGuard + `test "$(cat ${q(PREVIEW_FILE)})" = ${q(plan.before.authorizedDeployments.join(","))}\n` +
     `if test -e ${q(HOST_ROOT + "/previous")}; then test -L ${q(HOST_ROOT + "/previous")}; readlink -e ${q(HOST_ROOT + "/previous")} > ${q(directory + "/previous-pointer")}; else : > ${q(directory + "/previous-pointer")}; fi\n` +
     `ln -s ${q(HOST_ROOT + "/env")} ${q(directory + "/deploy/env")}`), "begin-release");
   if (begin.kind === "error") return begin;
@@ -101,11 +101,6 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   }
   const override = composeOverride(plan.before, plan.image);
   const priorOverride = composeOverride(plan.before, plan.before.containers.backend.imageId);
-  if (!record(priorOverride.services) || !record(priorOverride.services.gateway) || !record(priorOverride.services.backend)) return err({ code: "ROLLBACK_CONFIG_INVALID" });
-  priorOverride.services.gateway.image = plan.before.containers.gateway.imageId;
-  // Rollback retains the previous image's exact environment, including legacy APP_ENV-only deployments.
-  delete priorOverride.services.backend.environment;
-  delete priorOverride.services.gateway.environment;
   for (const [filename, contents] of [
     ["deploy/release.override.json", JSON.stringify(override)],
     ["previous.override.json", JSON.stringify(priorOverride)],
@@ -117,7 +112,7 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   }
   const previousFiles = [...plan.before.containers.backend.configFiles, directory + "/previous.override.json"];
   const saved = await host(lock(ownerGuard(plan) + preservedGuard(plan) +
-    `${compose(previousFiles, plan.before.containers.backend.imageRef)} config --format json > ${q(directory + "/previous.compose.json")}\n` +
+    `${compose(previousFiles, plan.before.containers.backend.imageRef)} --profile jobs config --format json > ${q(directory + "/previous.compose.json")}\n` +
     `chmod 600 ${q(directory + "/previous.compose.json")}\n` +
     `${compose(sourceFiles(plan), plan.image)} config --quiet`), "snapshot-compose");
   if (saved.kind === "error") return saved;
@@ -134,10 +129,19 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   return pulled.kind === "error" ? pulled : ok(undefined);
 }
 
+/** Rename within the directory mounted read-only in Fusion. No rewrites of role credentials. */
 function setAllowlist(ids: string[]): string {
-  return `awk -v ids=${q(ids.join(","))} ${q('BEGIN { found=0 } /^STAGE_DEPLOYMENT_IDS=/ { print "STAGE_DEPLOYMENT_IDS=" ids; found++; next } { print } END { if(found != 1) exit 1 }')} ` +
-    `${q(ROOT_ENV + "/gateway.env")} > ${q(ROOT_ENV + "/gateway.env.next")}\n` +
-    `chmod 600 ${q(ROOT_ENV + "/gateway.env.next")}\nmv -f ${q(ROOT_ENV + "/gateway.env.next")} ${q(ROOT_ENV + "/gateway.env")}\n`;
+  return previewGuard + `next=$(mktemp ${q(PREVIEW_FILE + ".XXXXXXXX")})\ntrap 'rm -f -- "$next"' EXIT\n` +
+    `printf '%s\\n' ${q(ids.join(","))} > "$next"\nchown 0:11006 "$next"\nchmod 0640 "$next"\n` +
+    `mv -Tf "$next" ${q(PREVIEW_FILE)}\ntrap - EXIT\n`;
+}
+
+/** The current generation is retained. Only compatible migrations and view updates belong in an ordinary release. */
+function startApplications(composeCommand: string): string {
+  return `${composeCommand} --profile jobs run --rm --no-deps -T migrate\n` +
+    `timeout --signal=TERM --kill-after=15s 330 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder\n` +
+    `${composeCommand} --profile jobs run --rm --no-deps -T publish\n` +
+    `timeout --signal=TERM --kill-after=15s 330 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend\n`;
 }
 
 async function apply(host: Host, plan: Handoff, candidate: string, previous: string): Promise<Result<void, DeployError>> {
@@ -147,11 +151,10 @@ async function apply(host: Host, plan: Handoff, candidate: string, previous: str
   const result = await host(lock(ownerGuard(plan) + preservedGuard(plan) +
     `test "$(cat ${q(directory + "/phase")})" = prepared\n` +
     `printf '%s\\n' applying > ${q(directory + "/phase")}\n` +
-    `${compose([directory + "/previous.compose.json"], plan.before.containers.backend.imageId)} stop --timeout 90 gateway backend\n` +
+    `${compose([directory + "/previous.compose.json"], plan.before.containers.backend.imageId)} stop --timeout 90 backend reader ponder\n` +
     setAllowlist(allowed.value) +
-    `${compose(sourceFiles(plan), plan.image)} config --format json > ${q(directory + "/candidate.compose.json")}\n` +
-    `timeout --signal=TERM --kill-after=15s 330 ${deployedCompose(plan)} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend\n` +
-    `timeout --signal=TERM --kill-after=15s 120 ${deployedCompose(plan)} up -d --no-deps --no-build --pull never --force-recreate gateway\n` +
+    `${compose(sourceFiles(plan), plan.image)} --profile jobs config --format json > ${q(directory + "/candidate.compose.json")}\n` +
+    startApplications(deployedCompose(plan)) +
     `printf '%s\\n' applied > ${q(directory + "/phase")}`), "apply-application-containers", undefined, 800_000);
   if (result.kind === "error") return result;
   return await verify(host, plan, allowed.value);
@@ -166,12 +169,12 @@ async function verify(host: Host, plan: Handoff, expectedIds: string[]): Promise
   const deadline = Date.now() + 5 * 60_000;
   for (let attempt = 0; attempt < 18 && Date.now() < deadline; attempt++) {
     if (cancellation.signal.aborted) return err({ code: "RELEASE_CANCELLED" });
-    const current = await snapshot(host, plan.before.origins, plan.before.head.number, true);
+    const current = await snapshot(host, plan.before.origins, plan.before.head.number);
     if (current.kind === "ok") {
       const preserved = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
       if (preserved.kind === "error") return preserved;
       const running = current.value.snapshot;
-      if (running.containers.backend.imageId !== expectedImage || running.containers.gateway.imageId !== expectedImage)
+      if (APPLICATIONS.some(service => running.containers[service].imageId !== expectedImage))
         return err({ code: "CANDIDATE_CONTAINER_IMAGE_MISMATCH" });
       if (JSON.stringify(running.authorizedDeployments) !== JSON.stringify(expectedIds)) return err({ code: "CANDIDATE_ALLOWLIST_MISMATCH" });
       const ingress = await publicIngress(running.origins, running.head);
@@ -188,9 +191,11 @@ async function finalize(host: Host, plan: Handoff, candidate: string): Promise<R
   const result = await host(lock(ownerGuard(plan) + preservedGuard(plan) +
     `test "$(cat ${q(directory + "/phase")})" = applied\n` +
     `printf '%s\\n' finalizing > ${q(directory + "/phase")}\n` + setAllowlist([candidate]) +
-    `${compose(sourceFiles(plan), plan.image)} config --format json > ${q(directory + "/candidate.compose.json")}\n` +
-    `timeout --signal=TERM --kill-after=15s 120 ${deployedCompose(plan)} up -d --no-deps --no-build --pull never --force-recreate gateway\n` +
-    `printf '%s\\n' finalized > ${q(directory + "/phase")}`), "finalize-gateway-authorization", undefined, 800_000);
+    `api=$(${deployedCompose(plan)} ps -q backend)\ntest -n "$api"\nsince=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)\n` +
+    `docker kill --signal=SIGHUP "$api" >/dev/null\n` +
+    `for attempt in $(seq 1 10); do\n` +
+    `  if docker logs --since "$since" "$api" 2>&1 | grep -F '"event":"fusion.preview.reloaded"' >/dev/null; then\n` +
+    `    printf '%s\\n' finalized > ${q(directory + "/phase")}\n    exit 0\n  fi\n  sleep 1\ndone\nexit 1`), "finalize-preview-authorization");
   return result.kind === "error" ? result : await verify(host, plan, [candidate]);
 }
 
@@ -292,10 +297,10 @@ async function rollbackHost(host: Host, plan: Handoff): Promise<Result<void, Dep
   if (expected.kind === "error") return expected;
   const candidateImage = expected.value.trim();
   if (!imageId(candidateImage)) return err({ code: "ROLLBACK_CANDIDATE_ID_INVALID" });
-  for (const service of ["backend", "gateway"] as const) {
+  for (const service of APPLICATIONS) {
     const current = inspected.value.filter(container => container.service === service);
     if (current.length > 1 || current.some(container => ![candidateImage, plan.before.containers[service].imageId].includes(container.imageId) ||
-      container.networkMode !== "container:" + plan.before.containers.anvil.id)) return err({ code: "ROLLBACK_CONTAINER_OWNERSHIP_CHANGED" });
+      container.networkMode !== plan.before.containers[service].networkMode)) return err({ code: "ROLLBACK_CONTAINER_OWNERSHIP_CHANGED" });
   }
   const previousCompose = compose([directory + "/previous.compose.json"], plan.before.containers.backend.imageId);
   const restored = await host(lock(ownerGuard(plan) + preservedGuard(plan) +
@@ -303,11 +308,8 @@ async function rollbackHost(host: Host, plan: Handoff): Promise<Result<void, Dep
     `test "$current" = ${q(plan.before.current)} || test "$current" = ${q(directory)}\n` +
     `rm -rf -- ${q(directory + "/registry")}\n` +
     `printf '%s\\n' rolling-back > ${q(directory + "/phase")}\n` +
-    `${previousCompose} stop --timeout 90 gateway backend\n` +
-    `cp ${q(directory + "/previous.gateway.env")} ${q(ROOT_ENV + "/gateway.env.next")}\nchmod 600 ${q(ROOT_ENV + "/gateway.env.next")}\n` +
-    `mv -f ${q(ROOT_ENV + "/gateway.env.next")} ${q(ROOT_ENV + "/gateway.env")}\n` +
-    `timeout --signal=TERM --kill-after=15s 330 ${previousCompose} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend\n` +
-    `timeout --signal=TERM --kill-after=15s 120 ${previousCompose} up -d --no-deps --no-build --pull never --force-recreate gateway\n` +
+    `${previousCompose} stop --timeout 90 backend reader ponder\n` +
+    setAllowlist(plan.before.authorizedDeployments) + startApplications(previousCompose) +
     `current=$(readlink -e ${q(HOST_ROOT + "/current")})\n` +
     `test "$current" = ${q(plan.before.current)} || test "$current" = ${q(directory)}\n` +
     `ln -s ${q(plan.before.current)} ${q(HOST_ROOT + "/current.rollback-" + plan.transaction)}\n` +
@@ -325,9 +327,11 @@ async function rollbackHost(host: Host, plan: Handoff): Promise<Result<void, Dep
     if (current.kind === "ok") {
       const preserved = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
       if (preserved.kind === "error") return preserved;
-      if ((["backend", "gateway"] as const).some(service => current.value.snapshot.containers[service].imageId !== plan.before.containers[service].imageId) ||
+      if (APPLICATIONS.some(service => current.value.snapshot.containers[service].imageId !== plan.before.containers[service].imageId) ||
         JSON.stringify(current.value.snapshot.authorizedDeployments) !== JSON.stringify(plan.before.authorizedDeployments))
         return err({ code: "ROLLBACK_IMAGE_OR_AUTHORIZATION_MISMATCH" });
+      const ingress = await publicIngress(current.value.snapshot.origins, plan.before.head);
+      if (ingress.kind === "error") return ingress;
       const done = await host(lock(ownerGuard(plan) + `printf '%s\\n' rolled-back > ${q(directory + "/phase")}\nrm -f ${q(ACTIVE)}`), "record-rollback");
       return done.kind === "error" ? done : ok(undefined);
     }
@@ -386,7 +390,7 @@ async function main(): Promise<Result<void, DeployError>> {
     !path.resolve(filename).startsWith(path.resolve(temporary) + path.sep) ||
     !revision(sha) || !transactionId(transaction) || process.env.GITHUB_ACTIONS !== "true" ||
     process.env.GITHUB_EVENT_NAME !== "push" || process.env.GITHUB_REF !== "refs/heads/master" ||
-    process.env.GITHUB_REPOSITORY !== "0xc0de42/base-stock-maxxing") return err({ code: "MASTER_RELEASE_CONTEXT_REQUIRED" });
+    process.env.GITHUB_REPOSITORY !== "investifi/base-stock-maxxing") return err({ code: "MASTER_RELEASE_CONTEXT_REQUIRED" });
   const head = await command("git", ["rev-parse", "HEAD"], "source-identity");
   if (head.kind === "error") return head;
   if (head.value.trim() !== sha) return err({ code: "RELEASE_SOURCE_SHA_MISMATCH" });
@@ -437,7 +441,7 @@ async function main(): Promise<Result<void, DeployError>> {
 }
 
 // Adapters allow CI to exercise real command generation and recovery without a host.
-export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch, appendBatch, changedFiles };
+export { apply as applyApplication, finalize as finalizeAuthorization, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch, appendBatch, changedFiles };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   process.on("SIGINT", cancelOperations);

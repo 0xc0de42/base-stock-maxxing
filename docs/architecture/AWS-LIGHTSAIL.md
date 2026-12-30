@@ -23,9 +23,10 @@ Lightsail resources, not EC2 resources with a different instance type.
 
 [infra/aws/lightsail](../../infra/aws/lightsail/README.md) owns cloud resource
 configuration. `docker/` owns the existing container build and demo scenarios.
-The separate split-runtime branch's `deploy/` directory owns application Compose
-and environment configuration; it must be integrated before that runtime can be
-deployed from this branch.
+[Deployment files](../../deploy/) define the indexed Compose services, private
+networks and role settings. The [operator runbook](MANUAL-STAGING.md)
+covers host prerequisites and the [first switch](INDEXER-CUTOVER.md)
+requires a separate manual dispatch.
 
 The Terraform root defines:
 
@@ -33,7 +34,8 @@ The Terraform root defines:
   account, region, availability zone, environment, and existing SSH key pair.
 - A persistent public IPv4 address.
 - A public firewall allowing HTTP/HTTPS and SSH from explicitly supplied /32s.
-  Backend, gateway and Anvil ports are not opened directly.
+  Only Caddy publishes the application ports. Keep the API, wallet listener,
+  Anvil, Ponder and PostgreSQL private behind their respective network boundaries.
 - A dedicated S3 state backend with locking, configured at initialization.
   Its bucket is separately owned and must already exist.
 
@@ -43,16 +45,17 @@ validation remain separate deployment responsibilities. The base Terraform root
 contains no secrets, application bootstrap, or provisioning commands.
 
 The instance's root disk will contain runtime data unless deployment configures
-separate storage. Deletion protection is not data durability: a working backup
-and restore procedure is required before migrating the chain and catalog.
+separate storage. Keep PostgreSQL 16 on a persistent volume and monitor disk,
+memory, CPU and database connections alongside Anvil. Verify matching chain
+and database recovery, including application data and journals, before
+cutover. Deletion protection alone cannot recover a checkpoint.
 
 ## Validation and release boundaries
 
 `.github/workflows/terraform.yml` runs formatting, initialization without a remote
-backend, schema validation, and mocked plan tests on feature/fix/refactor/master
-pushes and PRs targeting master. It needs no AWS credentials and never applies.
-The application release workflow also calls these checks before its Lightsail
-deployment job. Application CD and its provisioning/runtime prerequisites are
+backend, schema validation and mocked plan tests when selected by
+`Validate`, including every master push. It needs no AWS credentials and
+never applies. Application CD and its provisioning/runtime prerequisites are
 documented in [CI and Lightsail release boundary](CI-CD.md); Terraform validation
 never provisions or deploys the application.
 

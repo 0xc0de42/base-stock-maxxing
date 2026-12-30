@@ -22,7 +22,7 @@ import { isFeeVault, VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } f
 import type { LaunchEvidence } from "../live/launchReceipt";
 import type { Ctx } from "../shell/context";
 import { removeSaved } from "../shell/storage";
-import { bpsText } from "./bps";
+import { bpsText, evenBps } from "./bps";
 import { LAUNCH_DRAFT, type LaunchDraft, persistLaunchDraft, readLaunchDraft } from "./launchDraft";
 import { readImagePreview } from "./launchImage";
 import { openVerifiedLaunch } from "./openVerifiedLaunch";
@@ -88,7 +88,11 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   const [enteredTotal, setTotal] = useState(saved?.total ?? DEFAULT_TOTAL);
   const total = feeVault ? VAULT_FIRST_PURCHASE.budgetUsdc : enteredTotal;
   const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
-  const basketEligibility = useIndexBasketEligibility(
+  const {
+    results: basketEligibility,
+    select,
+    deselect,
+  } = useIndexBasketEligibility(
     ctx.indexClient,
     live?.block,
     form.picks.map((item) => item.asset),
@@ -153,15 +157,25 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   const togglePick = (asset: Address) => {
     const has = form.picks.some((item) => same(item.asset, asset));
     if (!has && form.picks.length >= MAX_ASSETS) return;
+    if (has) deselect(asset);
+    else {
+      const row = pages.flatMap((page) => page.rows).find((entry) => same(entry.identity.address, asset));
+      if (row) select(asset, row);
+    }
     setSelectedMetadata((previous) => {
       const next = { ...previous };
       if (has) delete next[low(asset)];
       else if (snap.assets[low(asset)]) next[low(asset)] = pickerMetadata(snap.assets[low(asset)]);
       return next;
     });
-    set({
-      picks: has ? form.picks.filter((item) => !same(item.asset, asset)) : [...form.picks, { asset, weight: "0" }],
-    });
+    const picks = has ? form.picks.filter((item) => !same(item.asset, asset)) : [...form.picks, { asset, weight: "0" }];
+    // Until a weight is set by hand the basket stays an even split, so most launches need no weighting at all.
+    const untouched = locked.size === 0 && pickValues.every((v, i) => v === evenBps(pickValues, 10_000)[i]);
+    const split = evenBps(
+      picks.map(() => 0),
+      10_000,
+    );
+    set({ picks: untouched ? picks.map((item, i) => ({ ...item, weight: bpsText(split[i]) })) : picks });
     if (has)
       setLocked((prev) => {
         const next = new Set(prev);
@@ -197,11 +211,13 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   currentHost.current = ctx;
   const onConfirmed = (evidence: LaunchEvidence) => {
     if (!openVerifiedLaunch(currentHost.current, evidence)) return;
+    currentHost.current.onLaunched(evidence.share);
     setCreated(evidence.share);
     removeSaved(draftKey);
   };
   const connectWallet = () => (wallet.isConnected ? ctx.switchNetwork() : ctx.connect());
   const startOver = () => {
+    for (const pick of form.picks) deselect(pick.asset);
     setForm(startingForm());
     setImage({ status: "idle" });
     setPickScope("all");

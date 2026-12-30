@@ -1,5 +1,5 @@
 import { Interface, ZeroHash } from "ethers";
-import { none, some, type Option } from "@fusion/catalog-contracts";
+import { err, none, ok, some, type Option, type Result, type RouteStatus } from "@fusion/catalog-contracts";
 import { BASE_USDC, BASKET_WETH } from "../../../../packages/fusion-read/src/routeQuotes";
 import { UnregisteredVaultAsset } from "../../../../packages/fusion-read/src/vaultRoutes";
 import { isRetryableConstituentError } from "../live/constituentAvailability";
@@ -15,15 +15,17 @@ import { VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
 
 export type BasketEligibility =
   | { status: "checking" }
+  | { status: "registration_required" }
   | { status: "available"; description: string }
   | { status: "unavailable"; reason: string }
   | { status: "error"; reason: string };
-type Eligibility = Exclude<BasketEligibility, { status: "checking" }>;
+export type Eligibility = Exclude<BasketEligibility, { status: "checking" }>;
 type Resolved = Awaited<ReturnType<IndexClient["route"]>>;
 const factory = new Interface(FEE_VAULT_FACTORY_ABI);
 const { budget, slippageBps } = VAULT_FIRST_PURCHASE_RAW;
 const fees = DEFAULT_VAULT_FEES;
-const retry = (reason: string): Eligibility => ({ status: "error", reason });
+type EligibilityError = Extract<Eligibility, { status: "error" }>;
+const retry = (reason: string): EligibilityError => ({ status: "error", reason });
 const unavailable = (reason: string): Eligibility => ({ status: "unavailable", reason });
 const snapshotChanged = () => retry("The route confirmation changed. Refresh eligibility.");
 
@@ -167,19 +169,38 @@ async function probe({
   return unavailable(unavailableReasons.INSUFFICIENT_LIQUIDITY);
 }
 
+export interface EligibilityRequest {
+  client: IndexClient;
+  block: BlockRef;
+  token: Address;
+  count: number;
+  signal: AbortSignal;
+}
+
+/** A ready reply is only a pointer to a block. The browser verifies it before reading the route again. */
+export async function confirmedBlock(
+  client: IndexClient,
+  block: BlockRef,
+  status: Extract<RouteStatus, { status: "ready" }>,
+): Promise<Result<BlockRef, EligibilityError>> {
+  try {
+    const current = await client.block();
+    if (current.number < status.block || (await client.provider.getBlock(status.block))?.hash !== status.hash)
+      return err(snapshotChanged());
+    await client.unchanged(block);
+    return ok(current);
+  } catch (error) {
+    return err(retry(errorMessage(error)));
+  }
+}
+
 export async function checkIndexBasketEligibility({
   client,
   block,
   token,
   count,
   signal,
-}: {
-  client: IndexClient;
-  block: BlockRef;
-  token: Address;
-  count: number;
-  signal: AbortSignal;
-}): Promise<Eligibility> {
+}: EligibilityRequest): Promise<Eligibility> {
   const { manifest } = client;
   async function classifyFailure(error: unknown): Promise<Eligibility> {
     try {
@@ -222,11 +243,13 @@ export async function checkIndexBasketEligibility({
       );
       if (status.status === "retry") return retry(retryReasons[status.reason]);
       if (status.status === "unavailable") return unavailable(unavailableReasons[status.reason]);
-      const current = await client.block();
-      if (current.number < status.block || (await client.provider.getBlock(status.block))?.hash !== status.hash)
-        return snapshotChanged();
-      await client.unchanged(block);
-      block = current;
+      if (status.status === "registration_required") {
+        await client.unchanged(block);
+        return status;
+      }
+      const confirmation = await confirmedBlock(client, block, status);
+      if (confirmation.kind === "error") return confirmation.error;
+      block = confirmation.value;
       await client.validate(block);
       resolved = await client.route(token, block);
     }

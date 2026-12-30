@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { Interface, getAddress, id, keccak256 } from "ethers";
+import { Interface, Transaction, getAddress, id, keccak256 } from "ethers";
+import { z } from "zod";
+import { accounts } from "../../scripts/demo/accounts.cts";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { executionFlows, swapFlows } from "../helpers/preset-swaps.mts";
 import { origin, checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
@@ -171,4 +173,37 @@ test("only a matching pruned historical registration permits receipt-based verif
   assert(!prunedRegistration(failure, 8, 250, 259));
   assert(!prunedRegistration({ ...failure, data: "0xdeadbeef" }, 8, 250, 260));
   assert(!prunedRegistration(new Error("missing revert data"), 8, 250, 260));
+});
+
+
+test("preset wallet submits one signed transaction on the restricted listener and verifies the response hash", async t => {
+  const wallet = accounts()[17];
+  const current = { number: 12, hash: id("canonical") };
+  const fork = testDouble<BrowserFork>({
+    endpoint: presetEndpoint, identity: { instance: id("anvil"), buyer: wallet.address },
+    head: async () => current,
+    rpc: {
+      getNetwork: async () => ({ chainId: 31337n }), getTransactionCount: async () => 8,
+      getFeeData: async () => ({ gasPrice: 1n, maxFeePerGas: null, maxPriorityFeePerGas: null }),
+    },
+  });
+  let submitted = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
+    assert.equal(url, "http://127.0.0.1:8546");
+    assert.equal(request.redirect, "error");
+    assert(typeof request.body === "string");
+    const payload = z.object({ method: z.literal("eth_sendRawTransaction"), params: z.tuple([z.string()]) })
+      .parse(JSON.parse(request.body));
+    const tx = Transaction.from(payload.params[0]);
+    assert.deepEqual([tx.from, tx.to, tx.nonce, tx.value, tx.chainId, tx.data], [wallet.address, to, 8, 0n, 31337n, "0x1234"]);
+    submitted++;
+    return Response.json({ id: 1, jsonrpc: "2.0", result: submitted === 1 ? tx.hash : id("unexpected") });
+  });
+  const send = (dir: string) => broadcast(fork, dir, "buy", { from: wallet.address, to, data: "0x1234", gas: "0x10000" },
+    { block: current, nonceHint: 8 });
+  await send(temp(t));
+  const ambiguous = temp(t);
+  await assert.rejects(send(ambiguous), /WALLET_HASH_MISMATCH/);
+  await assert.rejects(send(ambiguous), { code: "EEXIST" });
+  assert.equal(submitted, 2);
 });

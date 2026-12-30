@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { id, toBeHex } from "ethers";
+import { toBeHex } from "ethers";
 import { nestedCatalogResponseSchema, ok, some, none, validateBasketDraft, type NestedCatalogRequest } from "@fusion/catalog-contracts";
 import { integer, linkParents, sum, usdc, valueVault, type VaultSpot } from "../../../backend/src/assets/spotBacking.ts";
-import { catalogPage, createNestedCatalogService } from "../../../backend/src/assets/nestedCatalog.ts";
-import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
-import { probeChild } from "../../../backend/src/assets/childProbe.ts";
-import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
-import { recordedLog, silentLogger } from "../../helpers/log.mts";
-import { serveFork } from "./fixtures/fork.mts";
+import { catalogPage } from "../../../backend/src/assets/nestedPage.ts";
+import { probeCandidate } from "../../../packages/indexer/reader/review/child.ts";
+import { indexedVaults } from "../../helpers/indexed-vaults.mts";
 import { vaultFixture } from "./fixtures/vault.mts";
 
 const addr = (n: number) => toBeHex(n, 20);
@@ -68,72 +62,15 @@ test("draft counts repeated underlying legs independently and enforces leaf dept
     assert.equal(validateBasketDraft(entries.map((e,i) => i === 1 ? {...e,...patch} : e)).kind,"error");
   }
 });
-test(`V5 basket page logs why a basket's eligibility or the whole page couldn't be read`, async (t) => {
-  const { manifest, provider, child } = vaultFixture();
-  const simulate = id("simulate(bytes)").slice(0, 10);
-  let failing: "simulate" | "blocks" = "simulate";
-  const endpoint = await serveFork(t, provider, (method, data) => {
-    if (failing === "simulate" && data.startsWith(simulate)) throw new Error("simulation refused");
-    if (failing === "blocks" && method === "eth_getBlockByNumber") throw new Error("blocks refused");
-  });
-  const directory = await mkdtemp(join(tmpdir(), "nested-catalog-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = join(directory, "deployment.json");
-  await writeFile(file, JSON.stringify(manifest));
-  const { logger, lines } = recordedLog();
-  const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint,
-    FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
-  const request: NestedCatalogRequest = { kind: "picker", factory: manifest.contracts.factory, draftKey: "fixture",
-    selected: [child], search: "", composition: "all", offset: 0, limit: 1 };
-
-  const page = await service(request);
-  assert.equal(page.status, 200, JSON.stringify(lines));
-  const { selected, coverage } = nestedCatalogResponseSchema.parse(page.body);
-  assert.deepEqual([selected, coverage], [[{ address: child, reason: "unknown" }], "partial"]);
-  const partial = lines.filter(line => line.event === "catalog.admission.partial");
-  assert.equal(partial.length, 1);
-  const { error, ...fields } = partial[0];
-  assert.deepEqual(fields, { level: "warn", event: "catalog.admission.partial", factory: manifest.contracts.factory, count: 1, vault: child });
-  assert.match(JSON.stringify(error), /missing revert data/);
-
-  lines.length = 0;
-  failing = "blocks";
-  assert.deepEqual(await service(request), { status: 503, body: { code: "UNAVAILABLE" } });
-  assert.deepEqual(lines.map(({ level, event, kind }) => ({ level, event, kind })),
-    [{ level: "warn", event: "catalog.nested.failed", kind: "picker" }]);
-  assert.match(JSON.stringify(lines[0].error), /could not coalesce error/);
-});
-test("the nested catalog refuses a vault without the indexed policy, another factory and an RPC the deployment may not use", async (t) => {
-  const plain = vaultFixture().manifest;
-  const directory = await mkdtemp(join(tmpdir(), "nested-catalog-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = join(directory, "deployment.json");
-  t.mock.method(globalThis, "fetch", () => assert.fail("no RPC request"));
-  const { logger, lines } = recordedLog();
-  const local = "http://127.0.0.1:1";
-  for (const [manifest, endpoint, factory] of [
-    [{ ...plain, routePolicyVersion: undefined, preview: undefined }, local, plain.contracts.factory],
-    [plain, local, addr(999)],
-    [plain, "https://mainnet.base.org", plain.contracts.factory],
-  ] as const) {
-    await writeFile(file, JSON.stringify(manifest));
-    const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint, FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
-    const request: NestedCatalogRequest = { kind: "markets", factory, draftKey: "fixture", selected: [], search: "",
-      composition: "all", offset: 0, limit: 1 };
-    assert.deepEqual(await service(request), { status: 503, body: { code: "UNAVAILABLE" } });
-  }
-  // A refusal before the first read logs nothing; a failed read would.
-  assert.deepEqual(lines, []);
-});
 test(`fixture V5 preview admission requires funded round trip, owning factory and capacity before pagination`, async () => {
-  const { manifest, provider, state, child, parent } = vaultFixture();
-  const snapshot = await createFusionReader(manifest,provider,{ pin: basePin, logger: silentLogger })(undefined,"metrics");
-  assert.equal(snapshot.kind,"ok");
-  const { rows, checkpoint } = snapshot.value;
+  const fixture = vaultFixture();
+  const { manifest, provider, state, child, parent, head } = fixture;
+  const { collection } = indexedVaults(fixture, { number: head, hash: state.headHash, timestamp: 1800000000 });
+  const { rows, checkpoint } = collection;
   assert.ok(checkpoint);
   const leaf = rows.find(r => r.identity.address === child);
   assert.ok(leaf);
-  const probe = () => probeChild(leaf,{ manifest,provider,block:checkpoint,count:1,signal:AbortSignal.timeout(1000) });
+  const probe = () => probeCandidate({ address: child, supply: 2n * 10n**18n, tokens:[manifest.settlementToken], tvl:8n * 10n**18n },{ manifest,provider,block:checkpoint,count:1,signal:AbortSignal.timeout(1000) });
   assert.deepEqual(await probe(),ok("eligible"));
   state.funded = false;
   assert.deepEqual(await probe(),ok("unavailable"));
@@ -144,7 +81,7 @@ test(`fixture V5 preview admission requires funded round trip, owning factory an
   const q: NestedCatalogRequest = { kind:"picker", factory:manifest.contracts.factory, draftKey:"fixture",
     selected:[], search:"", composition:"all",offset:0,limit:1 };
   const page = (patch: Partial<NestedCatalogRequest>) => nestedCatalogResponseSchema.parse(
-    catalogPage({...q,...patch},snapshot.value,new Map([[child,"eligible"]]),new Set()).body);
+    catalogPage({...q,...patch},collection,new Map([[child,"eligible"]]),new Set()).body);
   for (const search of ["","Portfolio","leaf",child]) assert.equal(page({search}).rows[0].identity.address,child);
   for (const search of [parent,"0x12","AAPLc"]) assert.equal(page({search}).total,0);
   assert.equal(page({selected:[child]}).total,0);
@@ -154,7 +91,6 @@ test(`fixture V5 preview admission requires funded round trip, owning factory an
   assert.equal(page({kind:"markets",composition:"standard"}).total,2);
   assert.equal(page({kind:"markets",block:mixed.block,offset:1}).rows.length,1);
   assert.equal(nestedCatalogResponseSchema.safeParse({...mixed,block}).success,false);
-  assert.equal((await createNestedCatalogService(backendSettings(), basePin, silentLogger)({})).status,400);
 
   const tied = structuredClone(leaf), missing = structuredClone(leaf);
   tied.identity.address = addr(78);
@@ -165,7 +101,7 @@ test(`fixture V5 preview admission requires funded round trip, owning factory an
   const candidates = [missing,leaf,tied];
   const admitted = new Map(candidates.map(row => [row.identity.address,"eligible"] as const));
   const ranking = [0,1,2].map(offset => {
-    const response = catalogPage({...q,offset,block:mixed.block},{...snapshot.value,rows:candidates},admitted,new Set());
+    const response = catalogPage({...q,offset,block:mixed.block},{...collection,rows:candidates},admitted,new Set());
     return nestedCatalogResponseSchema.parse(response.body).rows[0].identity.address;
   });
   assert.deepEqual(ranking,[addr(78),child,addr(79)]);
@@ -183,7 +119,7 @@ test(`fixture V5 preview admission requires funded round trip, owning factory an
   other.identity.address = addr(78);
   const stocks = Array.from({ length:7 },(_,i) => addr(500+i));
   const forDraft = (selected: string[]) => nestedCatalogResponseSchema.parse(
-    catalogPage({...q,selected},{...snapshot.value,rows:[ten,other]},admitted,new Set(stocks)).body);
+    catalogPage({...q,selected},{...collection,rows:[ten,other]},admitted,new Set(stocks)).body);
   assert.equal(forDraft(stocks).total,2);
   assert.equal(forDraft([...stocks,addr(78)]).total,0);
   assert.equal(forDraft(stocks).total,2);

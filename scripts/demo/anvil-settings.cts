@@ -33,9 +33,10 @@ const schema = z.object({
   FUSION_BASE_FORK_FILE: z.string().refine(isAbsolute),
 });
 
-export function anvilSettings(env: NodeJS.ProcessEnv) {
+export function anvilSettings(env: NodeJS.ProcessEnv, mode: "legacy" | "indexed-fork" = "legacy") {
   if (env.APP_ENV !== undefined) {
-    if (env.APP_ENV !== "dev" && env.APP_ENV !== "stage") return err("INVALID_SETTING APP_ENV");
+    if (env.APP_ENV !== "dev" && env.APP_ENV !== "stage" && !(mode === "indexed-fork" && env.APP_ENV === "demo"))
+      return err("INVALID_SETTING APP_ENV");
     if (env.DEMO_ANVIL_HOST !== "127.0.0.1") return err("INVALID_SETTING DEMO_ANVIL_HOST");
     const archive = URL.parse(env.BASE_FORK_UPSTREAM_RPC_URL ?? "");
     if (!archive || (archive.protocol !== "https:" && !(env.APP_ENV === "dev" && archive.protocol === "http:")))
@@ -44,6 +45,9 @@ export function anvilSettings(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) return err("INVALID_SETTING " + String(parsed.error.issues[0]?.path[0]));
   const settings = parsed.data;
+  if (mode === "indexed-fork" && (!env.APP_ENV || settings.DEMO_SERIAL_RPC !== "1" ||
+      settings.DEMO_RPC_PORT !== 8545 || settings.ANVIL_INTERNAL_PORT !== 18567))
+    return err("INVALID_INDEXED_FORK_QUEUE");
   if (settings.RPC_URL !== "http://127.0.0.1:" + settings.DEMO_RPC_PORT) return err("RPC_URL_INVALID");
   if (settings.DEMO_SERIAL_RPC === "1" && settings.ANVIL_INTERNAL_PORT === settings.DEMO_RPC_PORT)
     return err("ANVIL_PORT_CONFLICT");

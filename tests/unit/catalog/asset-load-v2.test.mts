@@ -1,5 +1,4 @@
 import { once } from "node:events";
-import { createCatalogServer } from "../../../backend/src/http/server.js";
 import { createAssetLoadService } from "../../../backend/src/assets/load.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -10,12 +9,11 @@ import {
 import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import { createAssetLoadHandler } from "../../../backend/src/assets/http.js";
 import { createAssetLoadProxy } from "../../../frontend/src/fusion/catalog/load-proxy.js";
-import { createAssetCollection, type AssetCollection, type CollectionRead } from "../../../backend/src/assets/collection.js";
-import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
-import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
+import type { AssetCollection, CollectionRead } from "../../../backend/src/assets/collection.js";
+import { launchRow } from "./fixtures/observations.mts";
+import { normalizeCatalog, qualifyFreshness } from "../../../backend/src/assets/normalize.js";
 import { SNAPSHOT_TTL_MS } from "../../../backend/src/assets/load.js";
-import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
-import { localSettings } from "../../helpers/frontend-settings.mts";
+import { apiHeaders, apiListener, proxySettings } from "../../helpers/api-listener.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
 
 const scope = { chainId: 8453, deploymentId: "base" };
@@ -281,7 +279,6 @@ test("v2 Discover can opt into ten scoped ticker rows on anchored refresh and a 
 
 test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only freshness transitions", async () => {
   let time = 1_000;
-  const execution = { kind: "source-chain" } as const;
   const rows = Array.from({ length: 50 }, (_, index) => row(index, "fusion"));
   const observed = rows[2];
   const price = (fetchedAtMs: number): AssetRow["valuation"]["primary"] => ({
@@ -289,9 +286,10 @@ test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only f
     context: { source: "fusion", fetchedAtMs, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } },
   });
   observed.valuation.primary = price(time);
-  const read = createAssetCollection([{ ...scope, chainId: 8453, execution, fusionFreshnessMs: 15_000,
-    fusion: async () => ok({ rows, execution, enumeration: "complete", fetchedAtMs: time }) }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
+  const read: CollectionRead = async () => ok({
+    ...data(rows.map(r => qualifyFreshness(r, time, 15_000))),
+    sources: [{ ...health("fusion"), fetchedAtMs: some(time) }],
+  });
   const service = createAssetLoadServiceV2(read, { logger: silentLogger, now: () => time });
   const discover = assetDestinationQuery(scope, "discover");
   const initial = await first(service, discover);
@@ -330,25 +328,14 @@ test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only f
   assert.deepEqual(refetched.sources[0].fetchedAtMs, some(time));
 });
 
-function clankerInput(i: number) {
-  return { chain_id: 8453, factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4", contract_address: address(i), name: "Demo", symbol: "DEMO",
-    related: { market: { priceUsd: 1, marketCap: 100, volume24h: 50, priceChangePercent24h: 5 } } };
-}
-
 test("v2 ignores rolling Clanker fetch windows and delivers only the corrected row with its current intervals", async t => {
   let time = 1_750_000_000_000;
   const now = () => time, execution = { kind: "source-chain" } as const;
-  const rows = Array.from({ length: 50 }, (_, i) => clankerInput(i + 1));
-  const read = createAssetCollection([{ ...scope, chainId: 8453, execution,
-    fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
-    assert.equal(source, "clanker");
-    const candidates = rows.map(input => {
-      const result = decodeCandidate(source, input, time);
-      if (result.kind === "error") assert.fail(JSON.stringify(result.error));
-      return result.value;
-    });
-    return ok({ rows: candidates, next: none(), fetchedAtMs: time });
-  }, { logger: silentLogger, now });
+  const volumes = Array<number>(50).fill(50);
+  const read: CollectionRead = async () => ok({
+    ...data(volumes.map((volume, i) => normalizeCatalog(launchRow(address(i + 1), time, volume), "base", execution))),
+    sources: [{ ...health("clanker"), fetchedAtMs: some(time) }],
+  });
   const service = createAssetLoadServiceV2(read, { logger: silentLogger, now });
   const initial = await first(service, assetDestinationQuery(scope, "clanker"));
   const addresses = initial.pages[0].rows.map(r => r.identity.address);
@@ -365,7 +352,7 @@ test("v2 ignores rolling Clanker fetch windows and delivers only the corrected r
   assert.ok(bytes < 2_000);
 
   time += 31_000;
-  rows[2].related.market.volume24h = 51;
+  volumes[2] = 51;
   const corrected = await check(service, initial, addresses, beat.dataRevision);
   t.diagnostic(`Clanker correction: ${corrected.rows.length} rows, ${Buffer.byteLength(JSON.stringify(corrected))} bytes`);
   assert.equal(corrected.status, "metrics");
@@ -382,12 +369,7 @@ test("v2 ignores rolling Clanker fetch windows and delivers only the corrected r
 
 test("v2 preserves partial starts, coverage and measured interval corrections in a watch", async () => {
   const time = 1_750_000_000_000;
-  const input = { ...clankerInput(1), deployed_at: new Date(time - 60_000).toISOString() };
-  const at = (fetchedAtMs: number) => {
-    const result = decodeCandidate("clanker", input, fetchedAtMs);
-    if (result.kind === "error") assert.fail();
-    return normalizeCatalog(result.value.row, "base", { kind: "source-chain" });
-  };
+  const at = (now: number) => normalizeCatalog(launchRow(address(1), now, 50, time - 60_000), "base", { kind: "source-chain" });
   const current = data([at(time)]);
   const service = createAssetLoadServiceV2(async () => ok(current), fixedClock);
   const initial = await first(service, assetDestinationQuery(scope, "clanker"));
@@ -509,7 +491,7 @@ test("v2 lookup limits requested identities through the POST handler and same-or
     return ok({ ...records, launchHints: hints });
   };
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read, fixedClock) });
-  const proxy = createAssetLoadProxy(async (url, init) => handler(new Request(url, init)), "/api/v1/load", localSettings);
+  const proxy = createAssetLoadProxy(async (url, init) => handler(new Request(url, init)), "/api/v1/load", proxySettings);
   const send = (addresses: string[]) => proxy(new Request("http://example/api/v1/load", { method: "POST",
     body: JSON.stringify({ version: 2, kind: "lookup", scope, addresses }) }));
   const result = await send([address(3), address(1), address(4)]);
@@ -585,7 +567,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
   const current = createAssetLoadServiceV2(read, { logger: silentLogger, now: () => time });
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read, () => time), v2: current });
   const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read, () => time) });
-  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load: handler, trending });
+  const server = apiListener({ load: handler, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
@@ -596,7 +578,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
       assert.equal(init?.credentials, "omit");
       assert.equal(new Headers(init?.headers).has("cookie"), false);
       return fetch(new URL(new URL(String(target)).pathname, origin), init);
-    }, "/api/v1/load", localSettings);
+    }, "/api/v1/load", proxySettings);
     const send = (input: unknown) => proxy(new Request(`${origin}/api/v1/load`, {
       method: "POST", body: JSON.stringify(input), headers: { cookie: "private" },
     }));
@@ -621,12 +603,12 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
     assert.equal((await send({ ...continuation, count: 4 })).status, 400);
     assert.equal((await send({ ...continuation, query: { ...query, sort: "name" } })).status, 409);
     assert.equal((await send({ kind: "continue", snapshotId: snapshot.snapshotId, cursor: snapshot.pages[0]?.cursor })).status, 409);
-    assert.equal((await fetch(`${origin}/api/v1/assets/trending`, { method: "POST", body: JSON.stringify(continuation) })).status, 400);
+    assert.equal((await fetch(`${origin}/api/v1/assets/trending`, { method: "POST", headers: apiHeaders, body: JSON.stringify(continuation) })).status, 400);
     const searched = decodeAssetLoadResponseV2(await (await send({ version: 2, kind: "query",
       query: { ...query, filters: { ...query.filters, search: "Asset 250" } } })).json());
     if (searched.kind !== "ok" || searched.value.kind !== "query") assert.fail();
     assert.deepEqual(searched.value.snapshot.pages[0]?.rows.map(item => item.identity.address), [address(250)]);
-    const mismatchedProxy = createAssetLoadProxy(async () => Response.json(await (await send({ version: 2, kind: "query", query })).json()), "/api/v1/load", localSettings);
+    const mismatchedProxy = createAssetLoadProxy(async () => Response.json(await (await send({ version: 2, kind: "query", query })).json()), "/api/v1/load", proxySettings);
     assert.equal((await mismatchedProxy(new Request(`${origin}/api/v1/load`, { method: "POST", body: JSON.stringify(bootstrap) }))).status, 503);
     time += SNAPSHOT_TTL_MS;
     assert.equal((await send(continuation)).status, 409);
@@ -638,16 +620,16 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
 
 test("a destination completing during eligibility checks retains a usable hydration token", async () => {
   const delayed = Promise.withResolvers<Awaited<ReturnType<CollectionRead>>>();
+  const fetched = new Set<string>();
   const service = createAssetLoadServiceV2(async ({ sources }) => {
     if (sources?.includes("clanker")) return delayed.promise;
-    return ok({
-      ...data([row(1, "fusion")]),
-      async stillEligible() {
-        delayed.resolve(ok(data([row(2)])));
-        await new Promise<void>(resolve => setImmediate(resolve));
-        return true;
-      },
-    });
+    const key = JSON.stringify(sources);
+    if (fetched.has(key)) {
+      delayed.resolve(ok(data([row(2)])));
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    fetched.add(key);
+    return ok({ ...data([row(1, "fusion")]), eligibilityRevision: "verified" });
   }, { ...fixedClock, budgets: { readinessMs: 10, deadlineMs: 2_000 } });
   const initial = await load(service, bootstrap);
   if (initial.kind !== "bootstrap" || initial.hydration.kind !== "some") assert.fail();

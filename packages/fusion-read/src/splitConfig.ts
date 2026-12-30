@@ -1,38 +1,22 @@
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { devSettings, hostSetting, portSetting, stageOrigin, stageSettings } from "./serviceSettings";
 
-const stageOrigin = z.string().refine((value) => {
-  const url = URL.parse(value);
-  return (
-    url?.protocol === "https:" &&
-    url.origin === value &&
-    url.hostname.includes(".") &&
-    !url.hostname.endsWith(".localhost") &&
-    !/^[0-9.]+$/.test(url.hostname)
-  );
-});
-/** Settings the frontend and the gateway must agree on, by deployment. */
-export const devSettings = z.object({
-  APP_ENV: z.literal("dev"),
-  PUBLIC_APP_ORIGIN: z
-    .string()
-    .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/)
-    .refine((value) => !!URL.parse(value)),
-  BACKEND_AUTH_MODE: z.literal("token"),
-  BACKEND_SERVICE_TOKEN: z.string().regex(/^\S{32,}$/),
-});
-export const stageSettings = z.object({
-  APP_ENV: z.literal("stage"),
-  PUBLIC_APP_ORIGIN: stageOrigin,
-  BACKEND_AUTH_MODE: z.literal("oidc"),
-  BACKEND_SERVICE_TOKEN: z.never().optional(),
-});
+export { devSettings, stageSettings };
+
 const frontend = z
   .discriminatedUnion("APP_ENV", [
     devSettings.extend({
-      APP_HOST: z.literal("0.0.0.0"),
+      APP_ENV: z.literal("demo"),
+      APP_HOST: hostSetting,
+      PORT: portSetting,
+      BACKEND_URL: z.literal("http://127.0.0.1:3001"),
+      WALLET_RPC_URL: z.literal("http://127.0.0.1:8546"),
+    }),
+    devSettings.extend({
+      APP_HOST: z.literal("web"),
       PORT: z.literal("3000"),
-      BACKEND_URL: z.literal("http://gateway:8080"),
+      BACKEND_URL: z.literal("http://backend:3001"),
       WALLET_RPC_URL: z.literal("http://127.0.0.1:8546"),
     }),
     stageSettings.extend({ BACKEND_URL: stageOrigin, WALLET_RPC_URL: stageOrigin }),
@@ -48,7 +32,6 @@ const client = frontend.and(
     EXPECTED_CHAIN_ID: z.literal("31337"),
     METADATA_PUBLISHING: z.literal("0"),
     RPC_MAX_IN_FLIGHT: limit(1000),
-    RPC_READS_PER_MINUTE: limit(1_000_000, 1000),
     RPC_REQUEST_TIMEOUT_MS: limit(120000),
     CLANKER_BATCH_MAX_COUNT: limit(1000),
     CLANKER_PREPARE_TIMEOUT_MS: limit(60000),
@@ -57,6 +40,11 @@ const client = frontend.and(
 
 export type SplitFrontend = z.infer<typeof client>;
 export type SplitConfigError = { code: "INVALID_SETTING"; field: string };
+
+/** Inside Compose, the browser's loopback port is the fork service's restricted listener. */
+export function walletReadOrigin(config: SplitFrontend): string {
+  return config.APP_ENV === "dev" ? "http://anvil:8546" : config.WALLET_RPC_URL;
+}
 
 /** Refuses the settings that belong to the backend, Anvil or the archive, then applies the role's schema. */
 export function parseSplitSettings<T>(schema: z.ZodType<T>, env: unknown): Result<T, SplitConfigError> {

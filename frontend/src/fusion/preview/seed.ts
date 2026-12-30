@@ -1,9 +1,9 @@
 import demoImages from "../../../config/demo-images.json";
 import { buildDemoChain, DEMO_ASSETS, demoAddr, demoAssetAddress } from "../demo";
-import messages from "../i18n.json";
 import { DEFAULT_VAULT_FEES } from "../index/feePolicy";
 import type { Address } from "../live/types";
 import { asAddress } from "../live/units";
+import messages from "./messages.json";
 import { WAD, type PreviewHolding, type PreviewSeed, type PreviewToken, type PreviewVault } from "./market";
 
 const PREVIEW_ACCOUNT = asAddress(demoAddr(0xacc7, "f00d"));
@@ -70,7 +70,7 @@ function clankerTokens(now: number): PreviewToken[] {
 }
 
 function vaults(now: number, tokens: readonly PreviewToken[]): PreviewVault[] {
-  const copy: Record<string, string> = messages.en;
+  const copy: Record<string, string> = messages;
   const prices = new Map(tokens.map((token) => [token.address.toLowerCase(), token.price]));
   const memes = tokens.filter((token) => token.source === "clanker");
   const priceOf = (address: Address) => {

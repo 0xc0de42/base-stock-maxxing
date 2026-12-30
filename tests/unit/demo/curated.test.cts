@@ -9,7 +9,7 @@ import { ZeroHash, type JsonRpcPayload, type JsonRpcProvider } from "ethers";
 import { testDouble } from "../../helpers/test-double.cts";
 import { activity, collection, identity, nested, resolvePicks } from "../../../scripts/demo/curated/collection";
 import { recipes, type Recipe } from "../../../scripts/demo/curated/recipes";
-import { localOrigin, safeToRelease } from "../../../scripts/demo/curated/routes";
+import { localOrigin } from "../../../scripts/demo/curated/routes";
 import { artwork } from "../../../scripts/demo/curated/artwork";
 import { evidence, nextApproval } from "../../../scripts/demo/curated/trades";
 import { CollectionProvider, matchCall, readRun, reconcile, save, type Operation } from "../../../scripts/demo/curated/journal";
@@ -17,17 +17,18 @@ import { CollectionProvider, matchCall, readRun, reconcile, save, type Operation
 test("curated slots retain their creator, exact address references and child-first execution order", () => {
   const ordered = collection([...recipes].reverse());
   assert(ordered.kind === "ok");
-  assert.equal(ordered.value.length, 36);
-  assert.equal(new Set(recipes.map(row => row.creator)).size, 8);
-  assert(ordered.value.slice(0, 28).every(r => !nested(r)));
-  assert(ordered.value.slice(28).every(nested));
+  assert.deepEqual(recipes.map(row => row.id), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 14, 15, 16, 19, 23, 24, 26]);
+  assert.equal(ordered.value.length, 17);
+  assert.equal(new Set(recipes.map(row => row.creator)).size, 6);
+  assert(ordered.value.slice(0, 16).every(r => !nested(r)));
+  assert(ordered.value.slice(16).every(nested));
   assert.equal(identity(ordered.value[0]).name, "FC @siliconvalley · AI Overlords");
   assert.equal(identity(recipes[4]).symbol, "FCMAG7");
-  assert.equal(identity(recipes[35]).name, "FC @architect · Meme Museum");
-  assert.equal(resolvePicks(recipes[9], new Map()).kind, "error");
-  const zoo = resolvePicks(recipes[30], new Map());
-  assert(zoo.kind === "ok");
-  assert.equal(zoo.value[0].address, "0xb334eC47d648f1874f6DcA64706A5cC6cd5eCccc");
+  assert.equal(identity(ordered.value[16]).name, "FC @architect · The AI Supply Chain");
+  assert.equal(resolvePicks(ordered.value[16], new Map()).kind, "error");
+  const boomer = resolvePicks(recipes[15], new Map());
+  assert(boomer.kind === "ok");
+  assert.equal(boomer.value[0].address, "0xb200000000000000000000C2e324d24d7eEcd1fb");
   const traders = new Set(recipes.flatMap(row => activity(row.id).purchases.map(p => p.buyer)));
   assert.deepEqual([...traders].sort(), [12, 17, 18]);
 });
@@ -47,7 +48,7 @@ test("curated artwork is unique, content-addressed, served under the demo prefix
     assert(Buffer.byteLength(metadataURI) <= 2048);
     hashes.add(sha256);
   }
-  assert.equal(hashes.size, 36);
+  assert.equal(hashes.size, 17);
 });
 
 test("curated validation blocks invalid weights, collisions, excessive depth and repeated direct assets", () => {
@@ -56,7 +57,7 @@ test("curated validation blocks invalid weights, collisions, excessive depth and
     { title: "FC @fake" }, { title: "x".repeat(50) }, { key: "FCMAG7" },
     { picks: first.picks.slice(1) }, { picks: [{ ...first.picks[0], bps: 5000 }, { ...first.picks[0], bps: 5000 }] },
     { picks: [{ kind: "child", key: first.key, bps: 10000 }] },
-    { picks: [{ kind: "child", key: "WTF", bps: 10000 }] },
+    { picks: [{ kind: "child", key: "STACK", bps: 10000 }] },
     { picks: [{ kind: "child", key: "NOTFOUND", bps: 10000 }] },
   ] satisfies Partial<Recipe>[]) assert.equal(collection([{ ...first, ...changes }, ...recipes.slice(1)]).kind, "error");
   assert.equal(collection([...recipes, { ...first, id: 37, key: "DIFFERENT" }]).kind, "error");
@@ -153,11 +154,4 @@ test("preview transport failures get a new read while economic failures are fina
     throw Object.assign(new Error("sale failed"), { code: "SALE" });
   }), /sale failed/);
   assert.equal(calls, 3);
-});
-
-test("failed route lookups release a verifier claim only with evidence of no submission", () => {
-  assert(safeToRelease({ status: "unavailable", reason: "INSUFFICIENT_LIQUIDITY" }));
-  assert(safeToRelease({ status: "retry", reason: "RPC_FAILURE", submission: "not_attempted" }));
-  assert(!safeToRelease({ status: "retry", reason: "RPC_FAILURE" }));
-  assert(!safeToRelease({ status: "retry", reason: "BLOCK_REPLACED" }));
 });

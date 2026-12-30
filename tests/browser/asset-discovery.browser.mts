@@ -1,21 +1,19 @@
 /** Run with node --import ./scripts/register.mjs tests/browser/asset-discovery.browser.mts.
- * Two isolated browser contexts use the real client, proxy, catalog server and wall-clock TTLs.
- * Only the registry and external providers are fixtures. This measures browser discovery, not chain inclusion. */
+ * Two isolated browser contexts use the real client, proxy, authenticated listener and refresh timers.
+ * The registered portfolios are fixtures. This measures browser discovery, not chain inclusion. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { chromium, type Page } from "@playwright/test";
 import { build } from "esbuild";
 import { none, ok, type AssetRow } from "@fusion/catalog-contracts";
-import { createAssetCollection } from "../../backend/src/assets/collection.js";
+import type { CollectionRead } from "../../backend/src/assets/collection.js";
 import { projectFusion } from "../../backend/src/assets/fusion.js";
 import { createAssetLoadHandler } from "../../backend/src/assets/http.js";
 import { createAssetLoadService } from "../../backend/src/assets/load.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
-import { createCatalogServer } from "../../backend/src/http/server.js";
+import { apiListener, proxySettings } from "../helpers/api-listener.mts";
 import { createAssetLoadProxy } from "../../frontend/src/fusion/catalog/load-proxy.js";
-import { backendSettings, basePin } from "../helpers/backend-settings.mts";
-import { localSettings } from "../helpers/frontend-settings.mts";
 import { silentLogger } from "../helpers/log.mts";
 import { frontend } from "../helpers/paths.cts";
 
@@ -41,13 +39,12 @@ async function stop(server: Server) {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 async function launchCatalog() {
-  const read = createAssetCollection([{
-    ...fixture, fusion: async () => ok({
-      rows: [...rows], execution: fixture.execution, enumeration: "complete" as const, fetchedAtMs: Date.now(),
-    }),
-  }], async () => ok({ rows: [], next: none(), fetchedAtMs: Date.now() }), { logger: silentLogger });
+  const read: CollectionRead = async () => ok({
+    rows: [...rows], execution: fixture.execution, createdAtMs: Date.now(), dataRevision: String(rows.length),
+    sources: [{ source: "fusion", status: "healthy", enumeration: "complete", fetchedAtMs: none(), refresh: "idle", reason: none() }],
+  });
   const load = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
-  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load });
+  const server = apiListener({ load });
   return { server, origin: await listen(server) };
 }
 
@@ -79,7 +76,7 @@ const bundle = await build({
 });
 let backend = await launchCatalog();
 const proxy = createAssetLoadProxy((url, init) => fetch(new URL(new URL(String(url)).pathname, backend.origin), init),
-  "/api/v1/load", localSettings);
+  "/api/v1/load", proxySettings);
 let failures = 0;
 const web = createServer(async (req, res) => {
   if (req.url === "/api/v1/load") {

@@ -13,7 +13,7 @@ const origin = "https://fusion-candidate-team.vercel.app";
 const automationSecret = "test-only-existing-automation-credential";
 const project = {
   id: bindings.projectId, accountId: bindings.orgId, name: "fusion", rootDirectory: "frontend", framework: "nextjs",
-  nodeVersion: "22.x", link: { type: "github", org: "0xc0de42", repo: "base-stock-maxxing", productionBranch: "master" },
+  nodeVersion: "22.x", link: { type: "github", org: "investifi", repoId: 1488484666, repo: "base-stock-maxxing", productionBranch: "master" },
   env: [{ key: "SENSITIVE_TEST_FIXTURE", value: "must-not-be-emitted" }],
   buildCommand: "do-not-emit-custom-commands",
   protectionBypass: { [automationSecret]: { scope: "automation-bypass", createdAt: 1 } },
@@ -32,6 +32,13 @@ test("project diagnostics never return environment values, commands, or protecti
     assert.equal(output.includes(sensitive), false);
   assert.equal(validateProject({ ...project, accountId: "team_other" }, bindings).kind, "error");
   assert.equal(validateProject({ ...project, rootDirectory: null }, bindings).kind, "error");
+  const linked = (link: unknown) => validateProject({ ...project, link }, bindings).kind;
+  const cached = { ...project.link, org: "0xc0de42" };
+  assert.equal(linked(cached), "ok");
+  for (const link of [cached, project.link]) {
+    for (const change of [{ repoId: undefined }, { repoId: 2 }, { repo: "other" }, { org: "unknown" }])
+      assert.equal(linked({ ...link, ...change }), "error");
+  }
 });
 
 test("manual project settings are reported without assuming unverified Node or Git defaults", () => {
@@ -81,7 +88,7 @@ test("current staging binds the known team, exact alias deployment, project, rea
   assert.equal(validateCandidate(manual, currentBindings, sha, "STAGING").kind, "error");
 });
 
-test("current staging observes production or Preview while new releases require Preview gateway credentials", () => {
+test("current staging observes production or Preview while new releases require Preview API credentials", () => {
   const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
   for (const target of [null, undefined, "preview"]) {
     const preview = { ...deployment, target };
@@ -258,10 +265,10 @@ test("candidate domain diagnostics distinguish a complete observation from an un
 
 test("staging mutation requires the exact master push context and repository", () => {
   const context = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/master",
-    GITHUB_SHA: sha, GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing" };
+    GITHUB_SHA: sha, GITHUB_REPOSITORY_ID: "1488484666", GITHUB_REPOSITORY: "investifi/base-stock-maxxing" };
   assert.equal(githubReleaseContext(context, sha).kind, "ok");
   for (const changed of [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REF: "refs/heads/feat/example" },
-    { GITHUB_SHA: "b".repeat(40) }, { GITHUB_REPOSITORY: "other/base-stock-maxxing" }, { GITHUB_ACTIONS: undefined }])
+    { GITHUB_SHA: "b".repeat(40) }, { GITHUB_REPOSITORY_ID: "2" }, { GITHUB_REPOSITORY: "other/base-stock-maxxing" }, { GITHUB_ACTIONS: undefined }])
     assert.equal(githubReleaseContext({ ...context, ...changed }, sha).kind, "error");
 });
 

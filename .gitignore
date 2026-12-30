@@ -21,6 +21,8 @@ local-test-deployment.json
 .demo-local/
 
 backend/dist/
+packages/indexer/.ponder/
+packages/indexer/generated/
 
 # Terraform local state, downloaded providers, inputs and saved plans.
 **/.terraform/

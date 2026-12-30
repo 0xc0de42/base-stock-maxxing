@@ -5,7 +5,7 @@ import { readIdentity } from "./identityStore";
 
 type IdentityContext = { params: Promise<{ hash: string }> };
 
-/** Serves a stored portfolio identity by its hash: from the local app's folder or from the gateway. */
+/** Serves a stored portfolio identity by its hash: from the local app's folder or from Fusion. */
 export function createIdentityRead(
   settings: FrontendEnvSource = frontendEnv,
 ): (request: Request, context: IdentityContext) => Promise<Response> {
@@ -13,7 +13,7 @@ export function createIdentityRead(
     const { hash } = await context.params;
     const loaded = settings();
     // Refused settings name no folder. The service client answers them with 503 and sends nothing.
-    if (loaded.kind === "error" || loaded.value.APP_ENV !== undefined) return gatewayIdentity(request, hash, settings);
+    if (loaded.kind === "error" || loaded.value.APP_ENV !== undefined) return remoteIdentity(request, hash, settings);
     const identity = await readIdentity(hash, loaded.value.FUSION_IDENTITY_DIRECTORY);
     // A wrong hash and a folder that can't be read are answered like an identity that isn't there.
     if (identity.kind === "error" || identity.value.kind === "none")
@@ -28,7 +28,7 @@ export function createIdentityRead(
   };
 }
 
-async function gatewayIdentity(request: Request, hash: string, settings: FrontendEnvSource): Promise<Response> {
+async function remoteIdentity(request: Request, hash: string, settings: FrontendEnvSource): Promise<Response> {
   if (!/^[a-f0-9]{64}$/.test(hash)) return new Response(null, { status: 404 });
   const reply = await serviceClient(fetch, settings).send({
     url: "/api/v1/identity/" + hash,

@@ -10,36 +10,21 @@ An existing Clanker market is configured with its asset and original tick spacin
 
 ## On-demand registration
 
-The [indexed local demo](CLANKER-VAULT-DEMO.md#indexed-local-deployment)
-deploys `LocalClankerVaultFactory` and `LocalClankerVaultExecution` on
-chain 31337. A picker selection can cause a **local verifier transaction**
-even before a wallet connects. `POST /api/v1/assets/route-check` accepts
-only `chainId`, `factory`, `executor` and `token` in a JSON body.
-The [response contract](../../packages/catalog-contracts/src/vault-route.ts)
-returns `ready` with a block and hash, `unavailable` with a reason or
-`retry` for temporary failures. A missing index returns `INDEX_UNAVAILABLE`.
-An exact miss during backfill returns `INDEXING` when the receipt provider
-responds successfully. RPC failures remain retryable. Disabled local
-registration returns `REGISTRATION_DISABLED`. A mismatched deployment
-returns `WRONG_DEPLOYMENT`. Invalid request data returns HTTP 400.
+The [route contract](../../packages/catalog-contracts/src/vault-route.ts)
+requires `chainId`, `factory`, `executor`, `token` and `readOnly: true` for
+`POST /api/v1/assets/route-check`. Fusion reads the saved path and current
+evidence. It returns `ready` with a block and hash, `registration_required`,
+`unavailable` or `retry`. A launch miss during backfill yields `INDEXING`.
+A definitive miss yields `NO_LAUNCH`. No check can register a path.
 
-The verifier checks the registered route digest against the launch route
-on repeat requests. Unregistered paths must pass a read-only simulation of
-the deployed registration validator. Unsupported quote addresses return
-`UNSUPPORTED_CURRENCY`, including native ETH. A V4 locker reporting a
-consistent but unapproved hook returns `UNSUPPORTED_HOOK`. Inconsistent
-factory and locker evidence remains `UNSUPPORTED_POOL`. A transport failure
-with missing revert data can be retried. A reverted reverse quote or zero
-net sale proceeds returns `SALE_FAILED`.
-
-For an unregistered token the backend checks Base launch evidence, the
-local fork pin and token code. It derives the original V3 or V4 pool and
-quotes both directions at a single block for approximately 1 USDC of
-spot output. The allowed path uses USDC directly or one internal WETH hop.
-Account 16 submits the registration separately from the creator's purchase.
-The executor checks both routes, enforces the issuer and pool policy and
-stores an immutable route per token. V0 and v1 depend on the verifier for
-receipt-derived position IDs. This trust model is limited to the local demo.
+Only [explicit selection](../../frontend/src/fusion/index/routeSelection.ts)
+on a capable 31337 fork can request `POST /api/v1/assets/route-register`
+with the four identity fields. The private reader repeats the buy and
+reverse sale on the saved path. The launcher independently validates the
+binding, launch and route digest, simulates registration and owns the
+verifier signer. A matching registration needs no write. Draft restoration,
+refresh and retry never submit. Preserve uncertain submissions for
+[read-only reconciliation](INDEXER-RUNTIME.md#restart-after-an-uncertain-registration).
 
 A ready route establishes registration. The actual basket still needs a
 funded simulation. `LocalVaultPreview` uses one discarded `eth_call` to
@@ -51,7 +36,7 @@ liquidity can change after review.
 
 ## Local Base markets
 
-The Base fork pins state at block 68,001,374. Ordinary Anvil 1.5.1 fails
+The separate historical fixed-market fixture pins Base block 68,001,374. Ordinary Anvil 1.5.1 fails
 with `OpcodeNotFound` on native cStock calls. The expanded deployment uses
 [Base Anvil](https://github.com/base/base-anvil/releases/tag/v1.5.1) with
 `--base` for B20 execution. All stocks in the bundled registry use their
@@ -62,9 +47,8 @@ using constructor-supplied paths. LUM and DIME use Uniswap v3 via WETH.
 boar, Emmet and ClawBank use Uniswap v4 via WETH with their original hook.
 The executor validates the buy and reverse sell paths during registration.
 Quotes use the stored path. The app cannot supply a replacement path.
-The catalog can recover an older token's identity when it is listed in the
-local registry, has the matching route kind on chain and is present in the
-reviewed address list. This fallback carries no price history or ranking.
+Existing positions retain their execution evidence. Only a current
+[eligible launch](CLANKER-INDEX.md) can enter the picker.
 
 The funded fork check covers every stock the executor accepts in baskets of up to ten, the six
 requested Clanker assets together and an AAPLc/AX1 basket. Each case

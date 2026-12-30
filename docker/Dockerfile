@@ -5,6 +5,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY package*.json ./
 COPY packages/catalog-contracts ./packages/catalog-contracts
+COPY packages/indexer/package.json ./packages/indexer/
 RUN npm ci --no-audit --no-fund
 COPY contracts/package*.json ./contracts/
 COPY frontend/package*.json ./frontend/
@@ -12,9 +13,11 @@ RUN npm --prefix contracts ci --no-audit --no-fund && npm --prefix frontend ci -
 COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
 COPY contracts ./contracts
 COPY frontend/config ./frontend/config
-RUN npm --prefix contracts run compile
+# Hardhat updates its file cache even when the deployment artifacts are current.
+RUN npm --prefix contracts run compile && chown -R 10002:10002 contracts/cache
 COPY frontend ./frontend
 COPY packages/catalog-domain ./packages/catalog-domain
+COPY packages/indexer ./packages/indexer
 COPY packages/fusion-read ./packages/fusion-read
 COPY packages/http ./packages/http
 COPY backend ./backend
@@ -22,7 +25,10 @@ COPY docker ./docker
 COPY scripts ./scripts
 ENV NODE_OPTIONS="--import=/app/scripts/register.mjs"
 COPY tests ./tests
-RUN npm run build:backend && npm run build:gateway
+RUN npm run build:backend && npm run build:reader && npm run build:migrator && npm run build:indexer
+# Ponder refreshes generated declarations and its build cache at start.
+RUN mkdir -p packages/indexer/.ponder packages/indexer/generated \
+    && chown -R 10003:10003 packages/indexer/.ponder packages/indexer/generated packages/indexer/ponder-env.d.ts
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \

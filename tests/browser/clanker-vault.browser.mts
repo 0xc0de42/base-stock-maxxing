@@ -372,7 +372,7 @@ async function run() {
       await row.click();
       await expect(row).toHaveAttribute("aria-selected", "true");
     }
-    await page.locator("#launch-weights").getByRole("button", { name: "Spread 100%", exact: true }).click();
+    await expect(page.locator("#launch-weights")).toContainText("All assigned");
     await expect(page.locator("#fusion-create-budget, #fusion-create-slippage")).toHaveCount(0);
     if (pair) {
       await expect(page.getByLabel("Selected asset funding routes")).toContainText(": Ready");

@@ -9,10 +9,9 @@ import { readSaved, saveText } from "../shell/storage";
 import { startWalletAction } from "../shell/walletAction";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
-import { SecNo } from "../ui/SectionTitle";
-import { ACCENT_TEXT, R_PANEL, TOOL_BTN } from "../ui/tokens";
+import { ACCENT_TEXT, R_PANEL, SURFACE, TOOL_BTN } from "../ui/tokens";
 import type { ViewMode } from "../ui/viewMode";
-import { MarketList } from "./MarketList";
+import { MarketList, scrollToStart } from "./MarketList";
 import { PortfolioView } from "./PortfolioView";
 import { type Scope, SCOPES } from "./scope";
 import { useFavorites } from "./useFavorites";
@@ -69,14 +68,18 @@ export function DiscoverView({
     const onScope = (event: Event) => {
       const next = (event as CustomEvent<Scope>).detail;
       setScope(next);
-      const el = listRef.current;
-      if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 16, behavior: "smooth" });
+      listRef.current?.scrollIntoView({ block: "start" });
     };
     window.addEventListener("fusion:scope", onScope);
     return () => window.removeEventListener("fusion:scope", onScope);
   }, []);
+  const chooseScope = (next: Scope) => {
+    // Another tab is a shorter list, so it is shown from its start. All returns to where it was left.
+    if (next !== "all") scrollToStart(listRef.current);
+    setScope(next);
+  };
   const toolBtn = TOOL_BTN;
-  const panel = cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]");
+  const panel = cx(R_PANEL, "border border-white/[0.08] bg-panel");
   const listProps = { favs, toggleFav, view, setView, qb, setQb, onLaunch };
   return (
     <div className={panel}>
@@ -89,9 +92,15 @@ export function DiscoverView({
         aria-labelledby="markets-title"
         className="scroll-mt-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4">
-          <h2 id="markets-title" className="text-base font-bold">
-            <SecNo n={2} />
+        {/* On desktop the title and tabs stay in view with the toolbar below them (MarketList), which starts at this
+            row's height. Phones keep only the toolbar, so the list has room. */}
+        <div
+          className={cx(
+            "flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4 lg:sticky lg:top-0 lg:z-20 lg:h-[60px] lg:flex-nowrap lg:py-0",
+            SURFACE,
+          )}
+        >
+          <h2 id="markets-title" className="text-xl font-bold">
             {ui.t("discover.title")}
           </h2>
           {/* One row on phones: the decorative icons drop and padding tightens below `sm`; narrower than ~390px the row scrolls. */}
@@ -109,8 +118,8 @@ export function DiscoverView({
                   type="button"
                   disabled={id === "holdings" && !snap}
                   aria-pressed={scope === id}
-                  onClick={() => setScope(id)}
-                  className={cx(toolBtn, "max-sm:gap-1.5 max-sm:px-2", scope === id ? "" : "text-[#D4D4D4]")}
+                  onClick={() => chooseScope(id)}
+                  className={cx(toolBtn, "max-sm:gap-1.5 max-sm:px-2", scope === id ? "" : "text-soft")}
                 >
                   <Icon
                     aria-hidden="true"
@@ -164,7 +173,7 @@ export function DiscoverView({
             <div className="mt-3 flex flex-col items-start gap-3 border-t border-white/[0.06] p-4">
               <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
               <h3 className="text-lg font-black">{ui.t("favs.guestTitle")}</h3>
-              <p className="text-sm leading-6 text-[#9BA19A]">{ui.t("favs.guestBody")}</p>
+              <p className="text-sm leading-6 text-muted">{ui.t("favs.guestBody")}</p>
               <Button data-fusion-btn="primary" onClick={ctx.connect}>
                 <Wallet aria-hidden="true" className="h-4 w-4" />
                 {ui.t("favorites.connect")}

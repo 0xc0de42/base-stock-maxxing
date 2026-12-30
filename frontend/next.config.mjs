@@ -1,12 +1,12 @@
 import { fileURLToPath } from "node:url";
 
-// Supported launchers perform fork preflight before Next can bind a socket.
+// The frontend resolves runtime identity through the authenticated product API.
 export default function config(phase) {
   const serving = phase === "phase-development-server" || phase === "phase-production-server";
   // Split requests verify the remote runtime. Vercel does not run the local launcher.
-  const split = process.env.APP_ENV === "dev" || process.env.APP_ENV === "stage";
-  if (serving && !split && (!process.env.RPC_URL || process.env.FUSION_PREFLIGHT_COMPLETE !== "1")) {
-    throw new Error("Run the validated frontend launcher with RPC_URL configured.");
+  const split = ["dev", "stage", "demo"].includes(process.env.APP_ENV);
+  if (serving && !split) {
+    throw new Error("Set APP_ENV to a supported frontend profile.");
   }
   return settings;
 }

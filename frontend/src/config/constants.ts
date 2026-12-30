@@ -9,7 +9,7 @@ export const ANVIL_CHAIN_ID = 31337;
 export const SUPPORTED_CHAIN_IDS: readonly number[] = [BASE_CHAIN_ID, ANVIL_CHAIN_ID];
 
 // Server routes: how long a route waits for the service behind it
-/** Catalog, asset, nested index and route check reads. The gateway gives up on them after 45 seconds too. */
+/** Catalog, asset, nested index and route check reads. One upstream request per operation. */
 export const CATALOG_UPSTREAM_TIMEOUT_MS = 45_000;
 /** The deployment that the catalog server runs with. */
 export const RUNTIME_UPSTREAM_TIMEOUT_MS = 25_000;
@@ -29,13 +29,13 @@ export const ASSET_UPSTREAM_MAX_BYTES = 8_000_000;
 export const CATALOG_UPSTREAM_MAX_BYTES = 2_000_000;
 /** The deployment that the catalog server runs with. */
 export const RUNTIME_UPSTREAM_MAX_BYTES = 1_000_000;
-/** An index's name and picture. The gateway stores at most 5 MiB and passes on at most 8 MB. */
+/** An index's name and picture. Fusion stores at most 5 MiB. */
 export const IDENTITY_UPSTREAM_MAX_BYTES = 8_000_000;
 /** The answer to an upload: the address of the stored identity, about 150 bytes. */
 export const IDENTITY_STORED_UPSTREAM_MAX_BYTES = 16_384;
 /** The proof that an approval was removed, about 700 bytes. */
 export const APPROVAL_PROOF_UPSTREAM_MAX_BYTES = 16_384;
-/** A batch of chain reads. The gateway passes on at most 8 MB, and the local app's node has no limit of its own. */
+/** A batch of chain reads. Cap the response size independently of the provider. */
 export const RPC_UPSTREAM_MAX_BYTES = 32_000_000;
 
 // Page requests: how long the browser waits. The first three outlast `CATALOG_UPSTREAM_TIMEOUT_MS`, so that the
@@ -50,7 +50,7 @@ export const ROUTE_CHECK_TIMEOUT_MS = 47_000;
 export const STAGE_REPAIR_TIMEOUT_MS = 15_000;
 /** The approval proof on a local fork. */
 export const LOCAL_REPAIR_TIMEOUT_MS = 5_000;
-/** Storing an index's name and picture. The route waits up to 50 seconds for its two requests to the gateway, and the
+/** Storing an index's name and picture. The route waits up to 50 seconds for its two requests to Fusion, and the
  * rest is for sending up to 5 MiB over a slow connection. */
 export const IDENTITY_UPLOAD_TIMEOUT_MS = 300_000;
 /** The deployment that the page starts with. */
@@ -63,11 +63,11 @@ export const ASSET_LOAD_MAX_BYTES = 16_000_000;
 export const NESTED_REPLY_MAX_BYTES = 16_000_000;
 /** The route check: a status with a block or a reason, about 100 bytes. */
 export const ROUTE_CHECK_MAX_BYTES = 16_000;
-/** The approval proof, about 700 bytes. The route reads at most 16,384 bytes from the gateway. */
+/** The approval proof, about 700 bytes. The route reads at most 16,384 bytes from Fusion. */
 export const APPROVAL_PROOF_MAX_BYTES = 64_000;
 /** The answer to an upload: the address of the stored identity, about 150 bytes, or the reason it was refused. */
 export const IDENTITY_STORED_MAX_BYTES = 64_000;
-/** The deployment that the page starts with. The route reads at most 1 MB from the gateway. */
+/** The deployment that the page starts with. The route reads at most 1 MB from Fusion. */
 export const APP_CONFIGURATION_MAX_BYTES = 2_000_000;
 
 // Polling: how often the page reads again
@@ -79,10 +79,14 @@ export const CLOCK_TICK_MS = 1_000;
 // Local forks
 
 // External services
+/** Base's public node. Only for a wallet that does not know Base yet: the app reads through its own server. */
+export const BASE_PUBLIC_RPC_URL = "https://mainnet.base.org";
 /** Base's block explorer. Callers add `/address/` or `/tx/` and the hash. */
 export const BLOCK_EXPLORER_URL = "https://basescan.org";
 /** A token's page at Clanker. Callers add the token's address. Only for links: the backend alone requests Clanker. */
 export const CLANKER_TOKEN_PAGE_URL = "https://www.clanker.world/clanker/";
+/** Opens a prepared post on X. Callers add the text and link. */
+export const X_POST_URL = "https://x.com/intent/post";
 /** The gateway that serves `ipfs://` files. Callers add the content path. */
 export const IPFS_GATEWAY_URL = "https://ipfs.io/ipfs/";
 

@@ -12,6 +12,9 @@ const previewRuntimeHashes = new Set([
   "0x67aa5e94061f37077d5390a8a0d45c8ff9f67e554b9a6a03ca58baa625eae1e3",
   "0x67e687985f76cfa1af14513e2cc72a3d9d3c1dbc0737c5cfe79cd816e2a9e0dd",
 ]);
+export function approvedPreviewHash(hash: string): boolean {
+  return previewRuntimeHashes.has(hash);
+}
 const factoryAbi = [...INDEX_FACTORY_ABI, "function MAX_LAUNCH_USDC() view returns(uint256)"];
 const policyAbi = [
   "function settlementToken() view returns(address)",
@@ -33,7 +36,7 @@ function nonzeroAddress(value: unknown): value is string {
 /** Every address, limit and funding that a launch relies on, read at one block.
  * The caller rechecks its block hash after all number-tagged contract reads. */
 export async function verifyVaultWiring(provider: AbstractProvider, manifest: IndexedVaultDeployment,
-  blockNumber: number): Promise<void> {
+  blockNumber: number, expectedPreviewHash?: string): Promise<void> {
   if (manifest.routePolicyVersion !== 1 || manifest.chainId !== 31337 ||
       !Number.isSafeInteger(blockNumber) || blockNumber < manifest.deploymentBlock ||
       (await provider.getNetwork()).chainId !== 31337n)
@@ -56,7 +59,8 @@ export async function verifyVaultWiring(provider: AbstractProvider, manifest: In
       !sameAddress(quote, settlementToken) || !sameAddress(marketQuote, settlementToken) ||
       policy !== BigInt(manifest.routePolicyVersion) || !nonzeroAddress(verifier))
     throw new VaultWiringError("Vault factory or route policy mismatch.");
-  if (!isHexString(code, true) || !previewRuntimeHashes.has(keccak256(code)) ||
+  if (!isHexString(code, true) || !approvedPreviewHash(keccak256(code)) ||
+      (expectedPreviewHash !== undefined && keccak256(code) !== expectedPreviewHash) ||
       !sameAddress(target, contracts.factory) || !nonzeroAddress(funder))
     throw new VaultWiringError("Vault preview binding mismatch.");
 

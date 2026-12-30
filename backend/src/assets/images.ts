@@ -33,17 +33,18 @@ function parseMetadata(json: string, chainId: number): Option<string> {
   const metadata = parseJson(json);
   return metadata.kind === "some" ? imageFromMetadata(metadata.value, chainId) : none();
 }
+export function inlineImage(uri: string, chainId: number): Option<string> {
+  const prefix = "data:application/json,";
+  if (!uri.startsWith(prefix) || Buffer.byteLength(uri) > INLINE_LIMIT) return none();
+  const json = tryDecode(() => some(decodeURIComponent(uri.slice(prefix.length))));
+  return json.kind === "some" ? parseMetadata(json.value, chainId) : none();
+}
 /** No remote metadata fetches. Local identities require explicitly configured origin and directory. */
 export function createImageReader(context: ImageContext, { logger, now = Date.now }: ImageReaderOptions): ImageRead {
   const identityOrigin = parseIdentityOrigin(context.identityOrigin);
   const cache = new Map<string, { expires: number; image: Promise<Option<string>> }>();
   const read = async (uri: string): Promise<Option<string>> => {
-    const prefix = "data:application/json,";
-    if (uri.startsWith(prefix)) {
-      if (Buffer.byteLength(uri) > INLINE_LIMIT) return none();
-      const json = tryDecode(() => some(decodeURIComponent(uri.slice(prefix.length))));
-      return json.kind === "some" ? parseMetadata(json.value, context.chainId) : none();
-    }
+    if (uri.startsWith("data:application/json,")) return inlineImage(uri, context.chainId);
     if (context.chainId !== ANVIL_CHAIN_ID || identityOrigin.kind === "error" || !context.identityDirectory)
       return none();
     const url = URL.parse(uri);

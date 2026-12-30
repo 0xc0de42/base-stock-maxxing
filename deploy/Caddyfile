@@ -1,19 +1,35 @@
 {
-	# The admin API would be reachable from every process in Anvil's namespace.
-	# Configuration changes restart the container instead of reloading.
 	admin off
 	servers {
-		# The Lightsail firewall opens TCP only, so HTTP/3 is not offered.
 		protocols h1 h2
 	}
 }
 
-# Backend API: the service gateway, which requires Vercel OIDC.
 {$FUSION_API_HOST} {
-	reverse_proxy 127.0.0.1:8080
+	bind ingress
+	reverse_proxy backend:3001
 }
 
-# Wallet RPC: the wallet gateway, which restricts methods and checks writes.
 {$FUSION_RPC_HOST} {
-	reverse_proxy 127.0.0.1:8546
+	bind ingress
+	reverse_proxy anvil:8546
+}
+
+# Fusion can only fetch the public Preview verification keys. The private
+# interface has no HTTPS listener, wallet routes or general outbound access.
+http://caddy:9081 {
+	bind jwks
+	@keys {
+		method GET
+		path /.well-known/jwks
+	}
+	handle @keys {
+		rewrite * /gil7788s-projects/.well-known/jwks?
+		reverse_proxy https://oidc.vercel.com {
+			method GET
+			header_up -*
+			header_up Host oidc.vercel.com
+		}
+	}
+	respond 404
 }

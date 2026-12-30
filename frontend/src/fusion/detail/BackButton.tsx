@@ -1,19 +1,18 @@
 "use client";
 import { ArrowLeft } from "lucide-react";
-import { Button } from "../ui/Button";
+import type { Ui } from "../shell/context";
 
-/** The one way back to the list, identical while a market loads, fails and is open. */
-export function BackButton({ onBack }: { onBack: () => void }) {
+/** The one way back to the list, identical while a market loads, fails and is open. It is a quiet line inside the
+ * market's own panel: leaving is always possible, but never the main thing to do here. */
+export function BackButton({ t, onBack }: { t: Ui["t"]; onBack: () => void }) {
   return (
-    <Button
-      data-fusion-btn="secondary"
-      variant="outline"
+    <button
+      type="button"
       onClick={onBack}
-      aria-label="Markets"
-      className="min-h-[52px] px-4"
+      className="-ml-1 inline-flex min-h-[44px] items-center gap-1.5 px-1 font-mono text-xs font-bold uppercase text-muted hover:text-white lg:min-h-[28px]"
     >
       <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-      Back<span className="font-semibold normal-case tracking-normal text-[#9BA19A]">· Markets</span>
-    </Button>
+      {t("nav.markets")}
+    </button>
   );
 }

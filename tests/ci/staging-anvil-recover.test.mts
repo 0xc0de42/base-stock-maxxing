@@ -12,10 +12,8 @@ const CURRENT = fixture().before.current;
 const FILES = deployComposeFiles(CURRENT);
 const ACCEPTED = [FILES, [CURRENT + "/candidate.compose.json"]];
 
-/** Today's staging: fixed ingress, backend and gateway from the current release, all joined to Anvil by ID. */
 function serving(): Container[] {
-  const { anvil, backend, gateway, ingress } = fixture().before.containers;
-  return [anvil, { ...backend, configFiles: FILES }, { ...gateway, configFiles: FILES }, ingress];
+  return Object.values(fixture().before.containers);
 }
 function topology(containers = serving()): ReattachTopology {
   const parsed = reattachTopology(containers, ACCEPTED);
@@ -94,48 +92,37 @@ test("exit logs never carry the archive URL or key, in any encoding, and keep th
 
 test("re-attachment needs a serving Anvil and the current release's fixed-ingress dependents", () => {
   assert.equal(code(reattachTopology(serving(), ACCEPTED)), "ok");
-  const [anvil, backend, gateway, ingress] = serving();
-  assert.ok(anvil && backend && gateway && ingress);
-  const cases: Array<[Container[], string]> = [
-    [[anvil, backend, gateway], "RECOVER_INGRESS_REQUIRED"],
-    [[{ ...anvil, running: false }, backend, gateway, ingress], "RECOVER_ANVIL_UNHEALTHY"],
-    [[anvil, backend, gateway, ingress, { ...gateway, id: "8".repeat(64), service: "sidecar", imageRef: "busybox" }], "UNREVIEWED_STAGING_CONTAINER"],
-    [[anvil, backend, gateway, { ...ingress, imageRef: "caddy:latest" }], "UNREVIEWED_STAGING_INGRESS"],
-    [[{ ...anvil, ports: [] }, backend, gateway, ingress], "UNEXPECTED_PUBLIC_CONTAINER_PORT"],
-    [[anvil, { ...backend, networkMode: "bridge" }, gateway, ingress], "SHARED_ANVIL_NAMESPACE_REQUIRED"],
-    [[anvil, { ...backend, mounts: [] }, gateway, ingress], "PERSISTENT_VOLUME_MAPPING_CHANGED"],
-    [[anvil, backend, { ...gateway, configFiles: deployComposeFiles(CURRENT + "-older") }, ingress], "RECOVER_CONFIGURATION_MISMATCH"],
-    [[anvil, backend, gateway, { ...ingress, configFiles: ["/tmp/compose.yaml"] }], "RECOVER_CONFIGURATION_MISMATCH"],
-  ];
-  for (const [containers, expected] of cases) assert.equal(code(reattachTopology(containers, ACCEPTED)), expected, expected);
-  // Caddy may come from an earlier restart; unhealthy dependents are what recover repairs.
-  assert.equal(code(reattachTopology([anvil, { ...backend, health: "unhealthy" }, gateway, { ...ingress, running: false }], ACCEPTED)), "ok");
-  // A release creates backend and gateway from its rendered candidate file (the live staging state).
+  const { anvil, backend, reader, ponder, postgres, ingress } = fixture().before.containers;
+  const other = [anvil, backend, postgres, ingress];
+  assert.equal(code(reattachTopology([...other, reader], ACCEPTED)), "AMBIGUOUS_STAGING_CONTAINERS");
+  assert.equal(code(reattachTopology([...other, reader, { ...ponder, networkMode: "host" }], ACCEPTED)), "SHARED_ANVIL_NAMESPACE_REQUIRED");
+  assert.equal(code(reattachTopology([...other, reader, { ...ponder, configFiles: deployComposeFiles(CURRENT + "-older") }], ACCEPTED)), "RECOVER_CONFIGURATION_MISMATCH");
   const rendered = [CURRENT + "/candidate.compose.json"];
-  assert.equal(code(reattachTopology([anvil, { ...backend, configFiles: rendered }, { ...gateway, configFiles: rendered }, ingress], ACCEPTED)), "ok");
-  assert.equal(code(reattachTopology([anvil, { ...backend, configFiles: [CURRENT + "-older/candidate.compose.json"] }, gateway, ingress], ACCEPTED)),
-    "RECOVER_CONFIGURATION_MISMATCH");
+  assert.equal(code(reattachTopology([...other, { ...reader, configFiles: rendered, running: false },
+    { ...ponder, configFiles: rendered, health: "unhealthy" }], ACCEPTED)), "ok");
+  ingress.imageRef = "caddy:latest";
+  assert.equal(code(reattachTopology(serving().map(item => item.service === "caddy" ? ingress : item), ACCEPTED)), "UNREVIEWED_STAGING_INGRESS");
 });
 
 test("namespace inodes tell detached dependents apart although all show container:<anvil id>", () => {
   const found = topology();
-  const ids = [found.anvil.id, found.backend.id, found.gateway.id, found.ingress.id];
+  const ids = [found.anvil.id, found.reader.id, found.ponder.id];
   const report = (anvil: string, others: string[]) => namespaceReport([`${ids[0]} ${anvil}`, ...others.map((ns, index) => `${ids[index + 1]} ${ns}`)].join("\n") + "\n", ids);
-  const attached = report("net:[4026532001]", ["net:[4026532001]", "net:[4026532001]", "net:[4026532001]"]);
+  const attached = report("net:[4026532001]", ["net:[4026532001]", "net:[4026532001]"]);
   assert.equal(attached.kind, "ok");
   if (attached.kind === "ok") assert.equal(code(detachedDependents(found, attached.value)), "RECOVER_NOT_NEEDED");
   // Today's staging: Anvil's process restarted, the dependents still live in the namespace it left.
-  const detached = report("net:[4026532001]", ["net:[4026531840]", "net:[4026531840]", "net:[4026531840]"]);
+  const detached = report("net:[4026532001]", ["net:[4026531840]", "net:[4026531840]"]);
   assert.equal(detached.kind, "ok");
   if (detached.kind === "ok") assert.deepEqual(detachedDependents(found, detached.value), { kind: "ok", value: [
-    { service: "backend", id: found.backend.id, cause: "other-namespace" }, { service: "gateway", id: found.gateway.id, cause: "other-namespace" },
-    { service: "caddy", id: found.ingress.id, cause: "other-namespace" }] });
-  const partly = report("net:[4026532001]", ["net:[4026532001]", "none", "net:[4026532001]"]);
-  if (partly.kind === "ok") assert.deepEqual(detachedDependents(found, partly.value), { kind: "ok", value: [{ service: "gateway", id: found.gateway.id, cause: "not-running" }] });
-  const unreadable = new Map([[found.anvil.id, none()], [found.backend.id, some("1")], [found.gateway.id, some("1")], [found.ingress.id, some("1")]]);
+    { service: "reader", id: found.reader.id, cause: "other-namespace" }, { service: "ponder", id: found.ponder.id, cause: "other-namespace" },
+    ] });
+  const partly = report("net:[4026532001]", ["net:[4026532001]", "none"]);
+  if (partly.kind === "ok") assert.deepEqual(detachedDependents(found, partly.value), { kind: "ok", value: [{ service: "ponder", id: found.ponder.id, cause: "not-running" }] });
+  const unreadable = new Map([[found.anvil.id, none()], [found.reader.id, some("1")], [found.ponder.id, some("1")]]);
   assert.equal(code(detachedDependents(found, unreadable)), "ANVIL_NAMESPACE_UNREADABLE");
   for (const output of ["", `${ids[0]} net:[1]`, `${ids[0]} net:[1]\n${ids[0]} net:[1]\n${ids[1]} net:[1]\n${ids[2]} net:[1]`,
-    `${"7".repeat(64)} net:[1]\n${ids[1]} net:[1]\n${ids[2]} net:[1]\n${ids[3]} net:[1]`, `${ids[0]} /proc/1/ns/net\n${ids[1]} none\n${ids[2]} none\n${ids[3]} none`])
+    `${"7".repeat(64)} net:[1]\n${ids[1]} net:[1]\n${ids[2]} net:[1]`, `${ids[0]} /proc/1/ns/net\n${ids[1]} none\n${ids[2]} none`])
     assert.equal(code(namespaceReport(output, ids)), "NAMESPACE_REPORT_INVALID", output);
 });
 

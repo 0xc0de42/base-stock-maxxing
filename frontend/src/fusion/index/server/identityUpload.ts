@@ -15,7 +15,7 @@ import { MAX_IDENTITY_BYTES, storeIdentity } from "./identityStore";
 const invalidOrigin = (code: string) =>
   jsonResponse({ error: "Invalid FUSION_IDENTITY_ORIGIN configuration.", code }, 500);
 
-/** Stores a portfolio's name, text and image for the development fork: in the local app's folder or at the gateway. */
+/** Stores a portfolio's name, text and image for the development fork: in the local app's folder or through Fusion. */
 export function createIdentityUpload(
   settings: FrontendEnvSource = frontendEnv,
 ): (request: Request) => Promise<Response> {

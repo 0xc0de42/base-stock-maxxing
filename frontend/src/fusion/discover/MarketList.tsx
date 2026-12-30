@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, RefreshCw, Rocket, SlidersHorizontal, Star, X, Zap } from "lucide-react";
 import { Input } from "@/src/ui";
 import { none, some, type AssetRow } from "@fusion/catalog-contracts";
@@ -14,7 +14,6 @@ import {
   rowAddress,
   rowDeploymentAddress,
   rowImage,
-  staleNotice,
   typeSourceText,
 } from "../assetTable/cells";
 import { columnLabelKey, metricColumns } from "../assetTable/columns";
@@ -31,22 +30,32 @@ import { cx } from "../ui/classNames";
 import { FilterRow } from "../ui/FilterRow";
 import { Sticker } from "../ui/Sticker";
 import { TokenAvatar } from "../ui/TokenAvatar";
-import { ACCENT_TEXT, R_CTRL, TOOL_BTN } from "../ui/tokens";
+import { ACCENT_TEXT, R_CTRL, SURFACE, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, ViewToggle } from "./MarketToolbar";
+import { MarketRowDetail } from "./MarketRowDetail";
+import { useExpandedRow } from "./useExpandedRow";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 import { QuickBuyReviewFailure } from "./QuickBuyReviewFailure";
 import type { QuickBuySettings } from "./quickBuySettings";
 
-/** Rank leads the row and Quick Buy sits between the asset and its figures. */
+/** Rank leads the row, then the asset, its figures and Quick Buy. */
 const METRIC_COLUMNS = metricColumns("discover");
-// The Quick Buy track fits the full button so it never covers the vault column; the asset track keeps a
-// symbol and its NEW sticker on one line, with type/source beneath the name.
-const TABLE_COLS = "lg:grid-cols-[24px_minmax(200px,2fr)_104px_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))]";
+// The asset track keeps a symbol and its NEW sticker on one line, with the name beneath.
+const TABLE_COLS = "lg:grid-cols-[28px_minmax(200px,320px)_128px_repeat(2,minmax(120px,1fr))]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
 const TABLE_MIN = "lg:min-w-[680px]";
+/** Space left above the section, as its `scroll-mt-4` does. */
+const SECTION_GAP = 16;
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
+
+/** Brings the start of the market section back when the visitor had scrolled past it. */
+export function scrollToStart(section: Element | null | undefined, from = window.scrollY): void {
+  if (!section) return;
+  const start = section.getBoundingClientRect().top + window.scrollY - SECTION_GAP;
+  if (from > start) window.scrollTo({ top: start, behavior: "instant" });
+}
 
 /** H0 market list backed by the unified load API. Server order, search and paging are authoritative:
  * this view never re-sorts, merges or pads rows. */
@@ -101,6 +110,7 @@ export function MarketList({
   const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
   const query = assetViewQuery({ deployment, view: "discover", search: settledSearch, sources: ["fusion"], sort });
   const data = useAssetData(query.kind === "ok" ? some(query.value) : none());
+  const expanded = useExpandedRow(view === "list");
   const [menu, setMenu] = useState<"filter" | "qb" | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -120,17 +130,42 @@ export function MarketList({
   );
   const keys = useMemo(() => rows.map((row) => row.identity.address), [rows]);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const loading = data.state.status === "loading" && data.snapshot.kind === "none";
+  // New results start at the top of the list, even when the search was changed from far below. It waits for them: while
+  // the list is empty the page is short, and the browser's own correction would undo any position set then. This runs
+  // before the list's own effects, which may return to a place the visitor had already scrolled to in these results.
+  const results = `${settledSearch}:${sort}:${view}`;
+  const shown = useRef(results);
+  const scrolled = useRef(0);
+  useEffect(() => {
+    const onScroll = () => {
+      scrolled.current = window.scrollY;
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  /** Where the visitor was when the results changed. The short page moves the scroll position before they arrive. */
+  const left = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (shown.current === results) return;
+    left.current ??= scrolled.current;
+    if (loading) return;
+    scrollToStart(toolbarRef.current?.closest("section"), left.current);
+    shown.current = results;
+    left.current = undefined;
+  }, [loading, results]);
   const geometry = useInfiniteRows({
     data,
     keys,
     viewport: WINDOW_VIEWPORT,
     listRef,
+    stickyRef: toolbarRef,
     estimatePx: view === "list" ? 64 : 320,
     virtualize: view === "list",
     track: scope === "all",
     resetKey: `${JSON.stringify(query.kind === "ok" ? query.value : null)}:${scope}:${view}`,
   });
-  const loading = data.state.status === "loading" && data.snapshot.kind === "none";
   const failed = data.state.status === "failed";
   const sorts = discoverSorts(data, sort);
   const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
@@ -144,7 +179,6 @@ export function MarketList({
     setSort(DISCOVER_DEFAULT_SORT);
   };
   const nowMs = ctx.now * 1000;
-  const notice = staleNotice(ui, rows, nowMs);
 
   const buyBtn = (row: AssetRow, size: "row" | "card") => {
     const address = rowAddress(row),
@@ -167,7 +201,7 @@ export function MarketList({
     return (
       <button
         type="button"
-        data-fusion-qb=""
+        data-fusion-qb={size === "card" ? "card" : ""}
         title={title}
         aria-label={label}
         disabled={!ctx.quickBuy || !supported || ctx.quickBuy.busy || unfundable}
@@ -204,7 +238,7 @@ export function MarketList({
         className={cx(
           "absolute z-[3] grid h-8 w-8 -translate-y-1/2 place-items-center",
           place,
-          starred ? ACCENT_TEXT : "text-[#7C827C] hover:text-white",
+          starred ? ACCENT_TEXT : "text-dim hover:text-white",
         )}
       >
         <Star aria-hidden="true" className={cx("h-4 w-4", starred && "fill-current")} />
@@ -248,7 +282,16 @@ export function MarketList({
 
   return (
     <>
-      <div ref={toolbarRef} className="relative mt-3 flex flex-wrap items-center gap-2 px-4">
+      {/* Stays in view while the list scrolls. An open menu goes above the phone's bottom bar. */}
+      <div
+        ref={toolbarRef}
+        data-fusion-marketbar=""
+        className={cx(
+          "sticky top-0 flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 pb-3 max-sm:px-3 max-lg:pt-3 lg:top-[60px]",
+          menu ? "z-[60]" : "z-20",
+          SURFACE,
+        )}
+      >
         <button
           type="button"
           aria-haspopup="dialog"
@@ -257,9 +300,9 @@ export function MarketList({
           className={TOOL_BTN}
         >
           <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-          {ui.t("discover.filters")}
+          <span className="max-sm:sr-only">{ui.t("discover.filters")}</span>
           {activeFilters.length ? (
-            <span className="grid h-5 min-w-[20px] place-items-center bg-[var(--fusion-accent,#D0FF00)] px-1 text-[11px] font-black text-[#070808]">
+            <span className="grid h-5 min-w-[20px] place-items-center bg-accent px-1 text-micro font-black text-ink">
               {activeFilters.length}
             </span>
           ) : null}
@@ -273,20 +316,21 @@ export function MarketList({
           onToggle={() => setMenu(menu === "qb" ? null : "qb")}
         />
         <Input
+          data-fusion-search=""
           aria-label={ui.t("table.search.label")}
           maxLength={64}
           placeholder={ui.t("table.search.markets")}
           autoComplete="off"
           value={search}
           onChange={(event: { target: { value: string } }) => setSearch(event.target.value)}
-          className="h-11 min-w-[180px] flex-1 lg:h-9"
+          className="order-first h-11 min-w-[180px] flex-1 max-sm:w-full max-sm:flex-none"
         />
         {menu === "filter" ? (
           <div
             role="dialog"
             aria-label={ui.t("discover.filters")}
             data-fusion-pop=""
-            className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto border-t-2 border-white/80 bg-[#0A0C0B] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-4 sm:top-full sm:mt-2 sm:w-[400px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
+            className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto border-t-2 border-white/80 bg-panel sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-4 sm:top-full sm:mt-2 sm:w-[400px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
           >
             <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
               <span className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">
@@ -297,7 +341,7 @@ export function MarketList({
                 type="button"
                 aria-label={ui.t("common.close")}
                 onClick={closeMenu}
-                className="grid h-8 w-8 place-items-center text-[#9BA19A] hover:text-white"
+                className="grid h-8 w-8 place-items-center text-muted hover:text-white"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
@@ -313,7 +357,7 @@ export function MarketList({
                 />
               </FilterRow>
             </div>
-            <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0A0C0B] px-4 py-3">
+            <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-panel px-4 py-3">
               <Button data-fusion-btn="secondary" variant="outline" disabled={!activeFilters.length} onClick={clearAll}>
                 <RefreshCw aria-hidden="true" className="h-4 w-4" />
                 {ui.t("filter.reset")}
@@ -333,7 +377,7 @@ export function MarketList({
               key={item.key}
               type="button"
               onClick={item.clear}
-              className="flex h-7 items-center gap-1.5 border border-white/15 bg-white/[0.06] pl-2 pr-1.5 font-mono text-[11px] uppercase hover:border-white/30"
+              className="flex h-7 items-center gap-1.5 border border-white/15 bg-white/[0.06] pl-2 pr-1.5 font-mono text-micro uppercase hover:border-white/30"
             >
               {item.label}
               <X aria-hidden="true" className="h-3 w-3" />
@@ -343,22 +387,16 @@ export function MarketList({
           <button
             type="button"
             onClick={clearAll}
-            className="px-1 font-mono text-[11px] uppercase text-[#9BA19A] underline hover:text-white"
+            className="px-1 font-mono text-micro uppercase text-muted underline hover:text-white"
           >
             {ui.t("filter.clearAll")}
           </button>
         </div>
       ) : null}
 
-      <AssetDataStatus
-        ui={ui}
-        data={data}
-        subject="markets"
-        notice={notice.kind === "some" ? notice.value : undefined}
-        className="px-4 pt-3"
-      />
+      <AssetDataStatus ui={ui} data={data} subject="markets" className="px-4 pt-3" />
       {scope === "favorites" && favs.size > rows.length && !loading ? (
-        <p className="px-4 pb-2 text-xs text-[#9BA19A]">
+        <p className="px-4 pb-2 text-xs text-muted">
           {ui.t("table.favorites.partial", { found: rows.length, total: favs.size })}
         </p>
       ) : null}
@@ -368,7 +406,7 @@ export function MarketList({
           {view === "list" && !failed ? (
             <div
               className={cx(
-                "hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid",
+                "hidden items-end gap-2 border-b border-white/[0.06] py-2 pl-11 pr-4 text-micro font-semibold uppercase leading-tight tracking-wide text-dim lg:grid",
                 TABLE_COLS,
               )}
             >
@@ -425,7 +463,7 @@ export function MarketList({
           {!loading && !failed && rows.length === 0 ? (
             scope === "favorites" || activeFilters.length ? (
               <div className="flex flex-col items-start gap-3 px-4 py-6">
-                <p className="text-sm text-[#9BA19A]">
+                <p className="text-sm text-muted">
                   {ui.t(
                     scope === "favorites"
                       ? favs.size
@@ -449,7 +487,7 @@ export function MarketList({
                   <Rocket aria-hidden="true" className={cx("mt-0.5 h-6 w-6 shrink-0", ACCENT_TEXT)} />
                   <div>
                     <h3 className="text-lg font-black leading-tight">{ui.t("discover.emptyTitle")}</h3>
-                    <p className="mt-1 max-w-[46ch] text-sm leading-6 text-[#9BA19A]">{ui.t("discover.emptyBody")}</p>
+                    <p className="mt-1 max-w-[46ch] text-sm leading-6 text-muted">{ui.t("discover.emptyBody")}</p>
                   </div>
                 </div>
                 <Button
@@ -470,6 +508,7 @@ export function MarketList({
           ) : null}
           <ul
             ref={listRef}
+            {...expanded.listeners}
             hidden={loading}
             aria-busy={data.state.status === "navigating" || data.state.status === "refreshing"}
             className={cx(
@@ -519,14 +558,11 @@ export function MarketList({
                           <span className="truncate text-sm font-black">{symbol}</span>
                           {tags}
                         </span>
-                        <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
+                        <span className="block truncate text-xs text-muted">{name}</span>
                         <MetricValue ui={ui} cell={unit} className="text-xs font-bold" />
-                        <span className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
-                          <span title={backing.title}>
-                            <span className="text-[#7C827C]">{ui.t("table.col.backing")} </span>
-                            <span className={ACCENT_TEXT}>{backingText}</span>
-                          </span>
-                          <span className="text-[#7C827C]">{created?.text ?? ""}</span>
+                        <span className="flex items-baseline justify-between gap-2 whitespace-nowrap font-mono text-micro text-dim">
+                          <span title={backing.title}>{ui.t("discover.metaShort", { vault: backingText })}</span>
+                          <span className="max-sm:hidden">{created?.text ?? ""}</span>
                         </span>
                       </span>
                     </button>
@@ -543,7 +579,7 @@ export function MarketList({
                   key={row.identity.address}
                   data-row-key={row.identity.address}
                   className={cx(
-                    "group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2",
+                    "group relative grid grid-cols-[minmax(0,1fr)_auto] items-center scroll-mt-32 gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:scroll-mb-24 lg:gap-x-2 lg:gap-y-0",
                     TABLE_COLS,
                   )}
                 >
@@ -558,7 +594,7 @@ export function MarketList({
                   <span
                     className={cx(
                       "hidden font-mono text-xs font-bold lg:block",
-                      position <= 3 ? ACCENT_TEXT : "text-[#7C827C]",
+                      position <= 3 ? undefined : "text-dim",
                     )}
                   >
                     {position}
@@ -567,18 +603,16 @@ export function MarketList({
                     <TokenAvatar seed={address} symbol={symbol} src={src} size="sm" />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap lg:flex-wrap">
-                        <span className="text-sm font-bold">{symbol}</span>
+                        <span className="text-base font-bold">{symbol}</span>
                         {tags}
                         {created ? (
-                          <span className="hidden font-mono text-[11px] text-[#7C827C] sm:inline">{created.text}</span>
+                          <span className="hidden font-mono text-micro text-dim sm:inline">{created.text}</span>
                         ) : null}
                       </span>
-                      <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
-                      <span className="mt-0.5 block font-mono text-[11px] text-[#7C827C]">
-                        {type}
-                        <span title={backing.title} className="block lg:hidden">
-                          {ui.t("discover.metaShort", { vault: backingText })}
-                        </span>
+                      <span className="block truncate text-xs text-muted">{name}</span>
+                      <span className="sr-only">{type}</span>
+                      <span title={backing.title} className="mt-0.5 block font-mono text-micro text-dim lg:hidden">
+                        {ui.t("discover.metaShort", { vault: backingText })}
                       </span>
                     </span>
                   </span>
@@ -595,13 +629,23 @@ export function MarketList({
                         column === "unitValue" ? unit : column === "backing" ? backing : metricCell(ui, row, column)
                       }
                       className={cx(
-                        "hidden text-right text-xs lg:block",
+                        "hidden text-right text-base lg:block",
                         (column === "unitValue" || column === "backing") && "font-semibold",
-                        column === "backing" && backing.kind === "value" && ACCENT_TEXT,
                       )}
                     />
                   ))}
-                  {star(row, "left-2 top-1/2")}
+                  {/* Level with the first line of the row, whether or not its details are open. */}
+                  {star(row, "left-2 top-1/2 lg:top-[33px]")}
+                  {expanded.open === row.identity.address || expanded.closing === row.identity.address ? (
+                    <div className="hidden lg:col-start-2 lg:col-end-[-1] lg:block">
+                      <MarketRowDetail
+                        ui={ui}
+                        row={row}
+                        deployment={deployment}
+                        closing={expanded.open !== row.identity.address}
+                      />
+                    </div>
+                  ) : null}
                   {feedback(row)}
                 </li>
               );

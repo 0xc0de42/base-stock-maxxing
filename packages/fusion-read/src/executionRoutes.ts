@@ -1,4 +1,5 @@
-import { getAddress, ZeroAddress } from "ethers";
+import { getAddress } from "ethers/address";
+import { ZeroAddress } from "ethers/constants";
 import type { Address, ExecutionRoute, PoolKey } from "./types";
 
 const object = (v: unknown): Record<string, unknown> => {

@@ -1,32 +1,93 @@
+# Paths are relative to deploy/. Use only checked-in role templates in this
+# project. The launcher supplies project-specific passwords and service token.
+x-population: &population
+  FRONTEND_URL: http://frontend:3000
+  WALLET_RPC_URL: http://127.0.0.1:8546
+  DEMO_IMAGES: ${DEMO_IMAGES:?required}
+  DEMO_RPC_READ_CONCURRENCY: ${DEMO_RPC_READ_CONCURRENCY:?required}
+  RPC_BATCH_STALL_MS: ${RPC_BATCH_STALL_MS:?required}
+  DEMO_LIVE_BUDGET: ${DEMO_LIVE_BUDGET:?required}
+
+x-service: &service
+  PUBLIC_APP_ORIGIN: http://127.0.0.1:${DEMO_APP_PORT:?required}
+  BACKEND_SERVICE_TOKEN: ${DEMO_SERVICE_TOKEN-}
+
 services:
+  postgres:
+    env_file: !override [./env/dev/postgres.env.example]
+    environment:
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD-}
+
+  db-bootstrap:
+    env_file: !reset []
+    environment:
+      POSTGRES_URL: postgresql://postgres:${DEMO_POSTGRES_PASSWORD-}@postgres:5432/fusion
+      MIGRATOR_PASSWORD: ${DEMO_MIGRATOR_PASSWORD-}
+      FUSION_PASSWORD: ${DEMO_FUSION_PASSWORD-}
+      READER_PASSWORD: ${DEMO_READER_PASSWORD-}
+      PONDER_PASSWORD: ${DEMO_PONDER_PASSWORD-}
+
+  migrate:
+    env_file: !reset []
+    environment:
+      MIGRATOR_DATABASE_URL: postgresql://migrator:${DEMO_MIGRATOR_PASSWORD-}@postgres:5432/fusion
+
   anvil:
-    # Large saved forks can take minutes to reload historical state.
+    env_file: !override [./env/dev/anvil.env.example]
+    environment:
+      # The verifier enforces the same window as Ponder before signing.
+      CLANKER_BACKFILL_HOURS:
+      BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env}
+      ANVIL_ORIGIN_ID: ${ANVIL_ORIGIN_ID:?required}
+      ANVIL_ACCOUNTS: ${ANVIL_ACCOUNTS:?required}
+      ANVIL_TIMEOUT_MS: ${ANVIL_TIMEOUT_MS:?required}
+      ANVIL_RETRIES: ${ANVIL_RETRIES:?required}
+      ANVIL_RETRY_BACKOFF_MS: ${ANVIL_RETRY_BACKOFF_MS:?required}
+      ANVIL_STATE_INTERVAL_SECONDS: ${ANVIL_STATE_INTERVAL_SECONDS:?required}
+      ANVIL_PRUNE_HISTORY: ${ANVIL_PRUNE_HISTORY:?required}
+      ANVIL_COMPUTE_UNITS_PER_SECOND: ${ANVIL_COMPUTE_UNITS_PER_SECOND:?required}
+      DEMO_RPC_READ_CONCURRENCY: ${DEMO_RPC_READ_CONCURRENCY:?required}
+      DEMO_RPC_POST_WRITE_DELAY_MS: ${DEMO_RPC_POST_WRITE_DELAY_MS:?required}
+      TOKIO_WORKER_THREADS: "64"
     healthcheck:
       start_period: 9m
-    environment:
-      FUSION_BASE_FORK_FILE: /demo/fork.json
-      # Leave workers available for mining and receipts during concurrent fork reads.
-      TOKIO_WORKER_THREADS: "64"
-      DEMO_INDEXED_PRESET: "1"
-      DEMO_SERIAL_RPC: "1"
+
   bootstrap:
-    image: fusion-demo:clanker-vault
-    environment:
-      FUSION_BASE_FORK_FILE: /demo/fork.json
-      # A batch runs its bot here, which compares this file with the deployment the app serves.
-      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:?required}
-      DEMO_INDEXED_PRESET: "1"
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment: *population
   populate:
-    image: fusion-demo:clanker-vault
+    environment: *population
+
+  ponder:
+    env_file: !reset []
     environment:
-      FUSION_BASE_FORK_FILE: /demo/fork.json
-      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:?required}
-      DEMO_INDEXED_PRESET: "1"
+      DATABASE_URL: postgresql://ponder:${DEMO_PONDER_PASSWORD-}@postgres:5432/fusion
+      PONDER_LOCAL_RPC_URL: http://127.0.0.1:8545
+      CLANKER_INDEX_ENABLED: ${CLANKER_INDEX_ENABLED:?required}
+      PONDER_BASE_RPC_URL:
+      CLANKER_BACKFILL_HOURS:
+
+  reader:
+    env_file: !override [./env/dev/reader.env.example]
+    environment:
+      DATABASE_URL: postgresql://chain_reader:${DEMO_READER_PASSWORD-}@postgres:5432/fusion
+      FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:?required}
+
+  publish:
+    env_file: !override [./env/dev/publish.env.example]
+    environment:
+      MIGRATOR_DATABASE_URL: postgresql://migrator:${DEMO_MIGRATOR_PASSWORD-}@postgres:5432/fusion
+      PONDER_DATABASE_URL: postgresql://ponder:${DEMO_PONDER_PASSWORD-}@postgres:5432/fusion
+
   backend:
+    env_file: !override [./env/dev/backend.env.example]
     environment:
-      DEMO_INDEXED_PRESET: "1"
-      FUSION_BASE_FORK_FILE: /demo/fork.json
+      <<: *service
+      DATABASE_URL: postgresql://fusion:${DEMO_FUSION_PASSWORD-}@postgres:5432/fusion
+
   frontend:
-    environment:
-      DEMO_INDEXED_PRESET: "1"
-      FUSION_BASE_FORK_FILE: /demo/fork.json
+    env_file: !override [./env/dev/frontend.env.example]
+    environment: *service
+    ports: !override ["127.0.0.1:${DEMO_APP_PORT:?required}:3000"]

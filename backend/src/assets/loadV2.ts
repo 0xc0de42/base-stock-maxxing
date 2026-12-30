@@ -23,11 +23,9 @@ import {
 import { setBounded } from "../boundedMap";
 import type { Logger } from "../config/logger";
 import { withinTimeout } from "../deadline";
-import { eligibleCollection } from "./eligible";
 import type { CollectionRead } from "./collection";
 import { discoverTotals } from "./discoverTotals";
-import { type AssetLaunchIndex, indexedLookup } from "./indexedPages";
-import { failure, readAssetView, SNAPSHOT_TTL_MS } from "./load";
+import { failure, readAssetView, SNAPSHOT_TTL_MS, stillEligible } from "./load";
 import { assetsUnavailable } from "./sourceHealth";
 import {
   anchorPage,
@@ -78,24 +76,35 @@ interface AssetLoadOptions {
   logger: Logger;
   now?: () => number;
   budgets?: { readinessMs: number; deadlineMs: number };
-  /** The persistent launch index, present when indexing is enabled. */
-  index?: AssetLaunchIndex;
+  session?: ReturnType<typeof createLoadSession>;
+}
+
+/** Shared cursor state contains no database handles or request-scoped readers. */
+export function createLoadSession(now: () => number = Date.now) {
+  return {
+    epoch: randomUUID(),
+    sequence: 0,
+    snapshots: createSnapshotStore(now),
+    jobs: new Map<string, BootstrapJob>(),
+  };
 }
 
 /** Public read-only operations. Each server incarnation has independent revision ordering and cursor capabilities. */
 export function createAssetLoadServiceV2(
   read: CollectionRead,
-  { logger, now = Date.now, budgets = { readinessMs: 2_000, deadlineMs: 35_000 }, index }: AssetLoadOptions,
+  {
+    logger,
+    now = Date.now,
+    budgets = { readinessMs: 2_000, deadlineMs: 35_000 },
+    session = createLoadSession(now),
+  }: AssetLoadOptions,
 ) {
-  const epoch = randomUUID();
-  let sequence = 0;
-  const snapshots = createSnapshotStore(now);
-  const jobs = new Map<string, BootstrapJob>();
+  const { epoch, snapshots, jobs } = session;
   const inFlight = new Map<string, ReturnType<CollectionRead>>();
   const collect: CollectionRead = (request) => {
-    const { scope, sources, addresses, allowMissingClanker, registry } = request;
+    const { scope, sources, addresses } = request;
     // Listed one by one, so the key doesn't depend on the order a caller writes the fields in.
-    const key = JSON.stringify([scope, sources, addresses, allowMissingClanker, registry]);
+    const key = JSON.stringify([scope, sources, addresses]);
     const running = inFlight.get(key);
     if (running) return running;
     const fallback = err(assetsUnavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
@@ -133,7 +142,7 @@ export function createAssetLoadServiceV2(
     job.ready = Promise.all(
       ASSET_DESTINATIONS.map(async (name) => {
         const query = assetDestinationQuery(scope, name);
-        const result = await readAssetView(collect, query, index, { requireHead: true });
+        const result = await readAssetView(collect, query);
         if (!jobs.has(job.token) || job.results.has(name)) return;
         job.results.set(
           name,
@@ -172,7 +181,7 @@ export function createAssetLoadServiceV2(
       if (result.kind === "error") return { status: "failed", error: result.error };
       const query = assetDestinationQuery(scope, name);
       const snapshot = snapshots.get(result.value.id, query);
-      if (!snapshot || (snapshot.stillEligible && !(await snapshot.stillEligible())))
+      if (!snapshot || !(await stillEligible(snapshot, collect)) || snapshots.get(result.value.id, query) !== snapshot)
         return { status: "failed", error: stale };
       const { sources } = result.value;
       const batch = pages(snapshot, { start: 0, count: ASSET_BOOTSTRAP_PAGES[query.view], dictionary, sources });
@@ -190,6 +199,14 @@ export function createAssetLoadServiceV2(
     ]);
     const destinations = { discover, all, trending, clanker, stocks, fusion, selected: { status: "local" as const } };
     // A source may finish while another snapshot awaits its eligibility check.
+    if (
+      kind === "hydrate" &&
+      ASSET_DESTINATIONS.some((name) => {
+        const destination = destinations[name];
+        return destination.status === "failed" && destination.error.code === "STALE_CURSOR";
+      })
+    )
+      return failure(stale);
     const pending = ASSET_DESTINATIONS.some((name) => destinations[name].status === "pending");
     // Retain completed jobs only if a hydration token has actually been issued.
     if (pending) job.issued = true;
@@ -216,11 +233,11 @@ export function createAssetLoadServiceV2(
       version: 2 as const,
       scope: "query" in request ? request.query.scope : request.scope,
       epoch,
-      sequence: ++sequence,
+      sequence: ++session.sequence,
     };
     if (request.kind === "bootstrap" || request.kind === "hydrate") return bootstrap(request, common.sequence);
     if (request.kind === "totals") {
-      const view = await readAssetView(collect, assetDestinationQuery(request.scope, "discover"), index);
+      const view = await readAssetView(collect, assetDestinationQuery(request.scope, "discover"));
       if (view.kind === "error") return failure(view.error);
       const { rows, sources, execution } = view.value;
       return reply({
@@ -235,24 +252,12 @@ export function createAssetLoadServiceV2(
       });
     }
     if (request.kind === "lookup") {
-      // A just-mined vault can be absent from a still-canonical cached registry.
       const read = await collect({
         scope: request.scope,
         addresses: request.addresses,
-        allowMissingClanker: !!index,
-        registry: { requireHead: true },
       });
       if (read.kind === "error") return failure(read.error);
-      const { addresses } = request;
-      const { deploymentId } = request.scope;
-      const collection =
-        read.value.requiresRouteProbe || (index && read.value.execution.kind === "fork")
-          ? ok(await eligibleCollection(read.value, { reader: index, deploymentId, search: "", addresses }))
-          : index
-            ? indexedLookup(index, read.value, deploymentId, addresses)
-            : read;
-      if (collection.kind === "error") return failure(collection.error);
-      const { rows, sources, execution, launchHints } = collection.value;
+      const { rows, sources, execution, launchHints } = read.value;
       const requested = new Set(request.addresses.map((address) => address.toLowerCase()));
       return reply({
         ...common,
@@ -269,9 +274,10 @@ export function createAssetLoadServiceV2(
       const snapshot = snapshots.get(request.snapshotId, query);
       if (!snapshot) return failure(stale);
       if (request.kind === "continue") {
-        if (snapshot.stillEligible && !(await snapshot.stillEligible())) return failure(stale);
         const start = cursorPage(snapshot, request.cursor);
         if (start.kind === "error") return failure(start.error);
+        if (!(await stillEligible(snapshot, collect)) || snapshots.get(request.snapshotId, query) !== snapshot)
+          return failure(stale);
         const batch = pages(snapshot, { start: start.value, count: request.count, dictionary });
         return batch.kind === "error"
           ? failure(batch.error)
@@ -287,18 +293,17 @@ export function createAssetLoadServiceV2(
       )
         return failure(stale);
       const addresses = ticker ? [...request.addresses, ...ticker.addresses] : request.addresses;
-      const originals = snapshot.indexed?.select(addresses) ?? ok(select(snapshot.rows, addresses));
-      if (originals.kind === "error") return failure(originals.error);
-      if (originals.value.length !== addresses.length) return failure(stale);
-      const current = await readAssetView(collect, query, index, { visible: addresses });
-      if (current.kind === "error") return failure(current.error);
+      const originals = select(snapshot.rows, addresses);
+      if (originals.length !== addresses.length) return failure(stale);
+      const current = await readAssetView(collect, query);
+      if (current.kind === "error") return failure(snapshot.eligibilityRevision === undefined ? current.error : stale);
+      if (current.value.eligibilityRevision !== snapshot.eligibilityRevision) return failure(stale);
       const { execution, sources } = current.value;
       if (!isDeepStrictEqual(snapshot.execution, execution) || snapshots.get(request.snapshotId, query) !== snapshot)
         return failure(stale);
       const order = orderRevision(current.value);
-      const selected = current.value.indexed?.select(addresses) ?? ok(select(current.value.rows, addresses));
-      if (selected.kind === "error") return failure(selected.error);
-      const changes = snapshot.watch.compare(previous, originals.value, selected.value, ticker);
+      const selected = select(current.value.rows, addresses);
+      const changes = snapshot.watch.compare(previous, originals, selected, ticker);
       if (changes.kind === "error") return failure(changes.error);
       const { rows, dataRevision } = changes.value;
       const status = order !== snapshot.orderRevision ? "replacement" : rows.length ? "metrics" : "unchanged";
@@ -315,7 +320,7 @@ export function createAssetLoadServiceV2(
         rows,
       });
     }
-    const view = await readAssetView(collect, query, index, { requireHead: true });
+    const view = await readAssetView(collect, query);
     if (view.kind === "error") return failure(view.error);
     const saved = snapshots.save(view.value);
     if (saved.kind === "error") return failure(saved.error);
