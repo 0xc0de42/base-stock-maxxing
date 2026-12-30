@@ -6,6 +6,7 @@ import type { ForkClient } from "./fork-client.js";
 import { refreshVerifier } from "./handlers.js";
 import { verifiedHead } from "./health.js";
 import type { ConsumerError, Outcome } from "./model.js";
+import { purgeReviews } from "./review.js";
 import { startRouteWorker } from "./routes/worker.js";
 
 export function startWorkers(
@@ -24,6 +25,8 @@ export function startWorkers(
   let timer: NodeJS.Timeout | undefined;
 
   async function synchronize() {
+    const purged = await purgeReviews(store);
+    if (purged.kind === "error") report(purged.error);
     const head = await verifiedHead(store, settings.expected);
     if (head.kind === "error") {
       previous = undefined;

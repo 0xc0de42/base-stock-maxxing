@@ -1,4 +1,4 @@
-import { formatUnits } from "ethers";
+import { formatUnits } from "ethers/utils";
 import { none, some, type BasketSnapshot, type BlockReference } from "@fusion/catalog-contracts";
 
 export interface Fraction { n: bigint; d: bigint }

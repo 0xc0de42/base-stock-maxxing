@@ -2,11 +2,12 @@ import { createLogger, processWriter } from "../config/logger.js";
 import { startApplication } from "./application.js";
 import { loadApplicationSettings } from "./config.js";
 import type { IndexedFeatures } from "./features.js";
+import { indexedNested } from "./nested.js";
 
 // Unavailable features must fail closed, without provider or legacy fallbacks.
 const features: IndexedFeatures = {
   assets: async () => Response.json({ code: "INDEX_UNAVAILABLE" }, { status: 503 }),
-  nested: async () => ({ status: 503, body: { code: "INDEX_UNAVAILABLE" } }),
+  nested: indexedNested,
 };
 
 const write = processWriter();
