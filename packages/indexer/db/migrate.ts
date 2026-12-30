@@ -1,0 +1,160 @@
+import { readFile } from "node:fs/promises";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { Client, escapeIdentifier, escapeLiteral } from "pg";
+import { z } from "zod";
+import { indexId, indexSchema } from "../settings.js";
+
+export type MigrationError =
+  | { code: "MIGRATION_IO"; operation: "consumer" | "grant" | "publish"; reason: string }
+  | { code: "INVALID_MIGRATION_LOGIN" | "INVALID_PUBLICATION" | "UNPROVEN_PUBLICATION" };
+
+type MigrationResult = Result<void, MigrationError>;
+
+// Never let a missing or partial URL fall back to the operator's PG* environment.
+function migrationLogin(connectionString: string, role: "ponder" | "migrator"): boolean {
+  const url = URL.parse(connectionString);
+  return (
+    url !== null &&
+    /^postgres(ql)?:$/.test(url.protocol) &&
+    url.username === role &&
+    !!url.password &&
+    !!url.hostname &&
+    url.pathname.length > 1 &&
+    !url.search &&
+    !url.hash
+  );
+}
+
+// Use one short-lived login per operation. No SQL, connection strings or
+// untrusted driver messages cross this adapter.
+async function transaction(
+  operation: "consumer" | "grant" | "publish",
+  connectionString: string,
+  run: (client: Client) => Promise<MigrationResult>,
+): Promise<MigrationResult> {
+  try {
+    const client = new Client({
+      connectionString,
+      connectionTimeoutMillis: 5_000,
+      statement_timeout: 15_000,
+      lock_timeout: 5_000,
+    });
+    try {
+      await client.connect();
+      await client.query("BEGIN");
+      const result = await run(client);
+      await client.query(result.kind === "ok" ? "COMMIT" : "ROLLBACK");
+      return result;
+    } finally {
+      // A disconnect also rolls back a transaction aborted by a driver error.
+      await client.end();
+    }
+  } catch (cause) {
+    if (cause instanceof TypeError || cause instanceof ReferenceError) throw cause;
+    const reason =
+      cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : "CONNECTION_FAILURE";
+    return err({ code: "MIGRATION_IO", operation, reason });
+  }
+}
+
+export async function migrateConsumer(migratorUrl: string): Promise<MigrationResult> {
+  if (!migrationLogin(migratorUrl, "migrator")) return err({ code: "INVALID_MIGRATION_LOGIN" });
+  return transaction("consumer", migratorUrl, async (db) => {
+    await db.query("LOCK TABLE fusion_app.schema_migration IN EXCLUSIVE MODE");
+    const applied = await db.query("SELECT 1 FROM fusion_app.schema_migration WHERE version = 1");
+    if (applied.rowCount === 0) {
+      const sql = await readFile(new URL("./001-consumer.sql", import.meta.url), "utf8");
+      await db.query(sql);
+      await db.query("INSERT INTO fusion_app.schema_migration (version) VALUES (1)");
+    }
+    return ok(undefined);
+  });
+}
+
+const publication = z.strictObject({
+  schema: indexSchema,
+  scopeId: indexId,
+  generationId: indexId,
+  throughBlock: z.bigint().nonnegative(),
+  throughHash: z.string().regex(/^0x[0-9a-f]{64}$/),
+});
+export type ChainPublication = z.infer<typeof publication>;
+
+// Deliberately name the approved columns. A new onchain field or a private
+// Ponder table must not silently expand the direct-SQL contract.
+const columns = {
+  stream_head: "from_block, through_block, through_hash, revision",
+  checkpoint: "from_block, through_block, through_hash, through_timestamp, previous_hash, log_count, source_counts",
+  event_log:
+    "event_id, source_id, block_number, block_hash, block_timestamp, transaction_hash, transaction_index, log_index, emitter, kind, topics, data",
+  portfolio:
+    "vault, source_id, factory, creator, token, creation_event_id, seed_event_id, initial_shares, initial_spend, name, symbol",
+  settlement: "event_id, vault, kind, actor, shares, quote, amounts",
+};
+
+export async function publishChainViews(
+  urls: { ponder: string; migrator: string },
+  observed: ChainPublication,
+): Promise<MigrationResult> {
+  const parsed = publication.safeParse(observed);
+  if (!parsed.success) return err({ code: "INVALID_PUBLICATION" });
+  if (!migrationLogin(urls.ponder, "ponder") || !migrationLogin(urls.migrator, "migrator")) {
+    return err({ code: "INVALID_MIGRATION_LOGIN" });
+  }
+  const { schema, scopeId, generationId, throughBlock, throughHash } = parsed.data;
+  const namespace = escapeIdentifier(schema);
+  const relations = Object.entries(columns).map(([name, fields]) => ({
+    name,
+    fields: `scope_id, generation_id, stream_id, ${fields}`,
+  }));
+
+  // The view owner needs grantable SELECT on exactly these columns. Only
+  // Ponder owns the underlying tables. No write access or sync-table grants.
+  const granted = await transaction("grant", urls.ponder, async (db) => {
+    await db.query(`GRANT USAGE ON SCHEMA ${namespace} TO migrator`);
+    for (const { name, fields } of relations) {
+      await db.query(`GRANT SELECT (${fields}) ON ${namespace}.${name} TO migrator WITH GRANT OPTION`);
+    }
+    return ok(undefined);
+  });
+  if (granted.kind === "error") return granted;
+
+  return transaction("publish", urls.migrator, async (db) => {
+    await db.query("LOCK TABLE fusion_app.schema_migration IN EXCLUSIVE MODE");
+    // DDL cannot take bind parameters. Scope values must remain literals in
+    // the view definition even when callers change their own session settings.
+    const scope = escapeLiteral(scopeId);
+    const generation = escapeLiteral(generationId);
+    for (const { name, fields } of relations) {
+      await db.query(`
+        CREATE OR REPLACE VIEW chain_v1.${name} WITH (security_barrier = true) AS
+        SELECT ${fields} FROM ${namespace}.${name}
+        WHERE scope_id = ${scope} AND generation_id = ${generation} AND stream_id = 'local'
+      `);
+      await db.query(`GRANT SELECT ON chain_v1.${name} TO fusion, chain_reader`);
+    }
+    await db.query(`
+      CREATE OR REPLACE VIEW chain_ops.active_head WITH (security_barrier = true) AS
+      SELECT scope_id, runtime_generation, block_number, block_hash, verified_at, expires_at
+      FROM chain_ops.verified_head WHERE scope_id = ${scope}
+    `);
+    await db.query("GRANT SELECT ON chain_ops.active_head TO fusion");
+    await db.query(await readFile(new URL("./canonical-enrichment.sql", import.meta.url), "utf8"));
+
+    // Compare the caller's HTTP boundary with the candidate in this same
+    // transaction. A progressing head is fine. A missing or replaced target
+    // rolls back every view, retaining the previous generation.
+    const proof = await db.query(
+      `
+      SELECT 1 FROM chain_v1.stream_head h
+      JOIN chain_v1.checkpoint c USING (scope_id, generation_id, stream_id)
+      WHERE c.through_block = $1 AND c.through_hash = $2
+        AND h.from_block <= c.from_block AND c.from_block <= c.through_block
+        AND (h.through_block > c.through_block OR
+             (h.through_block = c.through_block AND h.through_hash = c.through_hash))
+    `,
+      [throughBlock, throughHash],
+    );
+    return proof.rowCount === 1 ? ok(undefined) : err({ code: "UNPROVEN_PUBLICATION" });
+  });
+}
