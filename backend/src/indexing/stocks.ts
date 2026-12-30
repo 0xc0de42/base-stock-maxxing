@@ -1,4 +1,13 @@
-import { err, ok, some, none, type AssetSourceHealth, type AssetRow, type CatalogRow } from "@fusion/catalog-contracts";
+import {
+  err,
+  ok,
+  some,
+  none,
+  type ExecutionContext,
+  type AssetSourceHealth,
+  type AssetRow,
+  type CatalogRow,
+} from "@fusion/catalog-contracts";
 import { z } from "zod";
 import { normalizeCatalog } from "../assets/normalize.js";
 import { unavailableSource } from "../assets/sourceHealth.js";
@@ -57,19 +66,33 @@ async function observations(ctx: IndexedContext, assets: string[]) {
 
 export async function readStocks(ctx: IndexedContext): Promise<Stocks> {
   const directory = readCStocks();
-  const supplies = new Map<string, CatalogRow["supply"]>();
-  if (directory.kind === "error") return { health: unavailableSource("stocks", "invalid-data"), rows: [], supplies };
+  if (directory.kind === "error")
+    return { health: unavailableSource("stocks", "invalid-data"), rows: [], supplies: new Map() };
   const measurements = await observations(
     ctx,
-    directory.value.rows.map(({ row }) => row.identity.address.toLowerCase()),
+    directory.value.rows.map((row) => row.identity.address.toLowerCase()),
   );
-  const execution = indexedExecution(ctx);
-  const deploymentId = ctx.fork.factory;
-  const block = { number: String(ctx.blockNumber), hash: ctx.blockHash };
+  return projectStocks(
+    directory.value,
+    ctx.fork.factory,
+    indexedExecution(ctx),
+    { number: String(ctx.blockNumber), hash: ctx.blockHash },
+    measurements.kind === "ok" ? measurements.value : new Map(),
+  );
+}
+
+export function projectStocks(
+  directory: { rows: CatalogRow[]; fetchedAtMs: number },
+  deploymentId: string,
+  execution: ExecutionContext,
+  block: { number: string; hash: string },
+  measurements: ReadonlyMap<string, Omit<z.output<typeof evidence>, "asset">>,
+): Stocks {
+  const supplies = new Map<string, CatalogRow["supply"]>();
   let missing = false;
-  const rows = directory.value.rows.map(({ row }): AssetRow => {
+  const rows = directory.rows.map((row): AssetRow => {
     const key = row.identity.address.toLowerCase();
-    const observation = measurements.kind === "ok" ? measurements.value.get(key) : undefined;
+    const observation = measurements.get(key);
     const enabled = reviewed.has(key) && observation?.kind === "1";
     if (!observation?.kind) missing = true;
     if (observation && observation.supply !== null && observation.measured_at) {
@@ -96,7 +119,7 @@ export async function readStocks(ctx: IndexedContext): Promise<Stocks> {
       refresh: missing ? "refreshing" : "idle",
       status: missing ? "stale" : "healthy",
       reason: missing ? some("upstream-failure") : none(),
-      fetchedAtMs: some(directory.value.fetchedAtMs),
+      fetchedAtMs: some(directory.fetchedAtMs),
     },
   };
 }

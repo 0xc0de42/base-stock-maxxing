@@ -9,7 +9,6 @@ import { z } from "zod";
 import { addressSchema, err, hashSchema, ok, some, type Result } from "@fusion/catalog-contracts";
 import { ZeroAddress, ZeroHash } from "ethers";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
-import type { BackendEnv } from "../config/env";
 import { tryDecode } from "../decode";
 // addressSchema validates the hexadecimal shape before narrowing the domain type.
 const nonzero = addressSchema.refine((value) => value !== ZeroAddress).transform((value) => value as `0x${string}`);
@@ -208,7 +207,10 @@ export function decodeReadDeployments(value: unknown, pin: BasePin): Result<Read
 }
 
 /** The settings that name the deployment file and its optional companion index. */
-type DeploymentFiles = Pick<BackendEnv, "FUSION_DEPLOYMENT_FILE" | "FUSION_INDEX_DEPLOYMENT_FILE">;
+interface DeploymentFiles {
+  FUSION_DEPLOYMENT_FILE: string;
+  FUSION_INDEX_DEPLOYMENT_FILE?: string;
+}
 
 export async function loadReadDeployments(
   files: DeploymentFiles,

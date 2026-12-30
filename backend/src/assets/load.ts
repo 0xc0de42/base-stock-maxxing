@@ -18,7 +18,7 @@ import {
   type AssetRow,
   type AssetSource,
 } from "@fusion/catalog-contracts";
-import type { AssetCollection, CollectionRead, RegistryRequest } from "./collection";
+import type { AssetCollection, CollectionRead } from "./collection";
 import { unavailableSource } from "./sourceHealth";
 import { setBounded } from "../boundedMap";
 
@@ -187,14 +187,12 @@ export function invalidData(sources: AssetView["sources"]): AssetLoadError {
 export async function readAssetView(
   read: CollectionRead,
   query: AssetLoadQuery,
-  registry?: RegistryRequest,
 ): Promise<Result<AssetView, AssetLoadError>> {
   const trending = query.sort === "provider-trending";
   if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
   const collection = await read({
     scope: query.scope,
     sources: query.filters.sources,
-    registry,
   });
   if (collection.kind === "error") return collection;
   const data = collection.value;

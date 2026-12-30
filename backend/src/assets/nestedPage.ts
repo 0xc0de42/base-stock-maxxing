@@ -5,7 +5,7 @@ import {
   type NestedCatalogRequest,
   type NestedCatalogResponse,
 } from "@fusion/catalog-contracts";
-import type { Admission } from "./childProbe";
+import type { Admission } from "../../../packages/indexer/reader/review/child.js";
 import type { FusionCollection } from "./fusion";
 import { usdc } from "./spotBacking";
 

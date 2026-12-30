@@ -24,7 +24,7 @@ export interface IndexedFeatures {
 }
 
 /** Use the public deployment origin, keeping the reader's private instance ID internal. */
-export function indexedExecution({ fork }: IndexedContext): ExecutionContext {
+export function indexedExecution({ fork }: Pick<IndexedContext, "fork">): ExecutionContext {
   return {
     kind: "fork",
     chainId: fork.chainId,

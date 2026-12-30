@@ -1,11 +1,14 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { none, ok, some } from "@fusion/catalog-contracts";
-import { createCatalogServer } from "../../backend/src/http/server.js";
+import { err, none, ok } from "@fusion/catalog-contracts";
+import { apiListener, apiHeaders } from "../helpers/api-listener.mts";
 import { decodeRuntime, publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
-import { backendSettings, basePin } from "../helpers/backend-settings.mts";
-import { silentLogger } from "../helpers/log.mts";
+import { splitEnvironment } from "../helpers/frontend-settings.mts";
+import type { IndexedStatus } from "../../backend/src/indexing/health.js";
 
 const pin = { chainId: 8453, blockNumber: 1, blockHash: "0x" + "ab".repeat(32) } as const;
 const manifest = {
@@ -23,11 +26,27 @@ const manifest = {
   privateKey: "must-never-leave-host",
 };
 
-test("runtime endpoint publishes parsed fields only and fails closed on lost readiness", async (t) => {
+function verifiedStatus(): IndexedStatus {
   const result = publicRuntime(pin, manifest);
   assert.equal(result.kind, "ok");
+  return {
+    runtime: result.value,
+    indexGeneration: "g1",
+    coverage: {
+      execution: { number: 2, hash: pin.blockHash, verifiedAtMs: 1 },
+      local: none(),
+      scheduled: none(),
+      base: none(),
+    },
+    capabilities: { routeCheck: true, routeRegistration: false },
+  };
+}
+
+test("runtime endpoint publishes parsed fields only and fails closed on lost readiness", async (t) => {
   let ready = true;
-  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { runtime: async () => ok(ready ? some(result.value) : none()) });
+  const server = apiListener({
+    status: async () => (ready ? ok(verifiedStatus()) : err({ code: "INDEX_UNAVAILABLE" })),
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
@@ -37,7 +56,7 @@ test("runtime endpoint publishes parsed fields only and fails closed on lost rea
   const address = server.address();
   assert(address && typeof address !== "string");
   const path = "http://127.0.0.1:" + address.port + "/api/v1/runtime";
-  const response = await fetch(path);
+  const response = await fetch(path, { headers: apiHeaders });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const text = await response.text();
@@ -46,8 +65,8 @@ test("runtime endpoint publishes parsed fields only and fails closed on lost rea
   assert.equal(decoded.kind, "ok");
   assert.equal(decoded.value.manifest.contracts.factory, manifest.contracts.factory);
   ready = false;
-  assert.equal((await fetch(path)).status, 503);
-  assert.equal((await fetch(path, { method: "POST" })).status, 405);
+  assert.equal((await fetch(path, { headers: apiHeaders })).status, 503);
+  assert.equal((await fetch(path, { headers: apiHeaders, method: "POST" })).status, 404);
 });
 
 test("runtime generation binds the pin and the deployed contracts", () => {
@@ -55,31 +74,18 @@ test("runtime generation binds the pin and the deployed contracts", () => {
   assert.equal(result.kind, "ok");
   const other = { ...pin, blockHash: "0x" + "cd".repeat(32) };
   assert.equal(decodeRuntime({ ...result.value, pin: other }).kind, "error");
-  assert.equal(
-    decodeRuntime({ ...result.value, manifest: { ...manifest, deploymentBlock: 3 } }).kind,
-    "error",
-  );
+  assert.equal(decodeRuntime({ ...result.value, manifest: { ...manifest, deploymentBlock: 3 } }).kind, "error");
   assert.equal(decodeRuntime({ ...result.value, version: 2 }).kind, "error");
   assert.equal(publicRuntime(pin, { ...manifest, chainId: 8453 }).kind, "error");
 });
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { identityHandler } from "../../backend/src/identity.js";
-
 test("identities persist across backend replacements and reject bad origins or corruption", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "split-identity-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const origin = "https://stage.example.com";
-  const result = publicRuntime(pin, manifest);
-  assert.equal(result.kind, "ok");
+  const origin = splitEnvironment.PUBLIC_APP_ORIGIN;
+  assert(origin);
   async function start() {
-    const verified = result.kind === "ok" ? some(result.value) : none();
-    const server = createCatalogServer(backendSettings(), basePin, silentLogger, {
-      runtime: async () => ok(verified),
-      identity: identityHandler(directory, origin, silentLogger),
-    });
+    const server = apiListener({ status: async () => ok(verifiedStatus()) }, directory);
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
@@ -98,7 +104,7 @@ test("identities persist across backend replacements and reject bad origins or c
   const post = (source: string, body: object) =>
     fetch(first.url, {
       method: "POST",
-      headers: { origin: source, "content-type": "application/json" },
+      headers: { ...apiHeaders, origin: source },
       body: JSON.stringify(body),
     });
   assert.equal((await post("https://other.example.com", doc)).status, 403);
@@ -113,7 +119,7 @@ test("identities persist across backend replacements and reject bad origins or c
   const second = await start();
   t.after(second.close);
   const url = second.url + "/" + hash;
-  assert.deepEqual(await (await fetch(url)).json(), doc);
+  assert.deepEqual(await (await fetch(url, { headers: apiHeaders })).json(), doc);
   await writeFile(join(directory, hash + ".json"), "{}");
-  assert.equal((await fetch(url)).status, 503);
+  assert.equal((await fetch(url, { headers: apiHeaders })).status, 503);
 });

@@ -16,7 +16,7 @@ import { snapshot, type Registry } from "./registry.js";
 import { launchHistory, readVolume } from "./volume.js";
 
 export function projectDeposits(
-  ctx: IndexedContext,
+  ctx: Pick<IndexedContext, "fork">,
   block: BlockRef,
   registry: Registry,
   markets: ReadonlyMap<string, Spot>,

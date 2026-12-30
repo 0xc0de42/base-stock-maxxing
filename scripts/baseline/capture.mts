@@ -1,11 +1,12 @@
 import { Interface, type JsonRpcProvider } from "ethers";
 import { err, none, ok, some, type BasketHistory, type AssetRow } from "@fusion/catalog-contracts";
-import { projectBasketHistory } from "../../backend/src/assets/basketHistory.ts";
+import { applyBasketHistory, sampleMarks } from "../../backend/src/assets/basketPerformance.ts";
+import { accountTrades, tradeLog } from "../../backend/src/assets/basketTrades.ts";
 import { depositFactories } from "../../backend/src/assets/deployment.ts";
-import { createFusionReader, type FusionCollection } from "../../backend/src/assets/fusion.ts";
+import type { FusionCollection } from "../../backend/src/assets/fusion.ts";
 import { INDEX_ERC20_ABI } from "../../packages/fusion-read/src/indexAbi.ts";
 import { basePin as pin } from "../../tests/helpers/backend-settings.mts";
-import { silentLogger as logger } from "../../tests/helpers/log.mts";
+import { indexedVaults } from "../../tests/helpers/indexed-vaults.mts";
 import { vaultFixture } from "../../tests/unit/catalog/fixtures/vault.mts";
 import { captureCatalog } from "./catalog.mts";
 import { captureClanker } from "./clanker.mts";
@@ -82,7 +83,8 @@ function snapshot({ identity, extension, returns }: AssetRow, { valuations }: Fu
 }
 
 export async function capture(): Promise<Capture<Report>> {
-  const { provider, manifest, state } = vaultFixture();
+  const fixture = vaultFixture();
+  const { provider, manifest, state } = fixture;
   const providerCalls = observe(provider);
   try {
     const first = await provider.getBlock("latest");
@@ -104,9 +106,22 @@ export async function capture(): Promise<Capture<Report>> {
       factories,
       pin: { number: pin.blockNumber, hash: pin.blockHash },
     } as const;
-    const fusion = await createFusionReader(manifest, provider, { logger, pin })(undefined, "metrics");
-    if (fusion.kind === "error" || fusion.value.enumeration !== "complete") return failed;
-    const observed = await projectBasketHistory(fusion.value, manifest, provider, { logger, file: ":memory:" });
+    const { collection, runtime } = indexedVaults(fixture, head);
+    if (collection.enumeration !== "complete") return failed;
+    const atMs = head.timestamp * 1000;
+    const logs = tradeLog.array().safeParse(await provider.getLogs({ fromBlock: head.number, toBlock: head.number }));
+    if (!logs.success) return failed;
+    const ledger = accountTrades(
+      logs.data,
+      new Set(factories.map((f) => f.address)),
+      new Map([[head.number, atMs]]),
+      atMs,
+    );
+    if (ledger.kind === "error") return failed;
+    const marks = sampleMarks(collection).map((mark) => ({ mark, atMs }));
+    const projected = applyBasketHistory(collection, ledger.value, marks);
+    if (projected.kind === "error") return failed;
+    const observed = projected.value;
     const vaults = [];
     for (const row of observed.rows) {
       const vault = snapshot(row, observed);
@@ -118,7 +133,7 @@ export async function capture(): Promise<Capture<Report>> {
     const balance = await provider.call({ to: manifest.settlementToken, data, blockTag: head.number });
     const [raw]: unknown[] = abi.decodeFunctionResult("balanceOf", balance);
     if (typeof raw !== "bigint") return failed;
-    const catalog = await captureCatalog(scope);
+    const catalog = await captureCatalog(scope, runtime);
     if (catalog.kind === "error") return catalog;
     const clanker = await captureClanker(scope);
     if (clanker.kind === "error") return clanker;

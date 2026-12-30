@@ -102,9 +102,9 @@ export function createAssetLoadServiceV2(
   const { epoch, snapshots, jobs } = session;
   const inFlight = new Map<string, ReturnType<CollectionRead>>();
   const collect: CollectionRead = (request) => {
-    const { scope, sources, addresses, registry } = request;
+    const { scope, sources, addresses } = request;
     // Listed one by one, so the key doesn't depend on the order a caller writes the fields in.
-    const key = JSON.stringify([scope, sources, addresses, registry]);
+    const key = JSON.stringify([scope, sources, addresses]);
     const running = inFlight.get(key);
     if (running) return running;
     const fallback = err(assetsUnavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
@@ -142,7 +142,7 @@ export function createAssetLoadServiceV2(
     job.ready = Promise.all(
       ASSET_DESTINATIONS.map(async (name) => {
         const query = assetDestinationQuery(scope, name);
-        const result = await readAssetView(collect, query, { requireHead: true });
+        const result = await readAssetView(collect, query);
         if (!jobs.has(job.token) || job.results.has(name)) return;
         job.results.set(
           name,
@@ -252,11 +252,9 @@ export function createAssetLoadServiceV2(
       });
     }
     if (request.kind === "lookup") {
-      // A just-mined vault can be absent from a still-canonical cached registry.
       const read = await collect({
         scope: request.scope,
         addresses: request.addresses,
-        registry: { requireHead: true },
       });
       if (read.kind === "error") return failure(read.error);
       const { rows, sources, execution, launchHints } = read.value;
@@ -297,7 +295,7 @@ export function createAssetLoadServiceV2(
       const addresses = ticker ? [...request.addresses, ...ticker.addresses] : request.addresses;
       const originals = select(snapshot.rows, addresses);
       if (originals.length !== addresses.length) return failure(stale);
-      const current = await readAssetView(collect, query, { visible: addresses });
+      const current = await readAssetView(collect, query);
       if (current.kind === "error") return failure(snapshot.eligibilityRevision === undefined ? current.error : stale);
       if (current.value.eligibilityRevision !== snapshot.eligibilityRevision) return failure(stale);
       const { execution, sources } = current.value;
@@ -322,7 +320,7 @@ export function createAssetLoadServiceV2(
         rows,
       });
     }
-    const view = await readAssetView(collect, query, { requireHead: true });
+    const view = await readAssetView(collect, query);
     if (view.kind === "error") return failure(view.error);
     const saved = snapshots.save(view.value);
     if (saved.kind === "error") return failure(saved.error);

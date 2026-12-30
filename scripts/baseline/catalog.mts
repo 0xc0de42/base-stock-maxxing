@@ -8,14 +8,12 @@ import {
   type AssetLoadResponse,
   type AssetRow,
 } from "@fusion/catalog-contracts";
-import { createAssetCollection } from "../../backend/src/assets/collection.ts";
+import { stockDirectory } from "../../tests/helpers/stock-directory.mts";
 import { createAssetLoadHandler } from "../../backend/src/assets/http.ts";
 import { createAssetLoadService } from "../../backend/src/assets/load.ts";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.ts";
-import { stockPoolsSchema } from "../../backend/src/catalog/cstockPools.ts";
-import markets from "../../backend/src/catalog/cstockPools.json" with { type: "json" };
-import { readCStocks } from "../../backend/src/catalog/cstocks.ts";
-import { healthResponse } from "../../backend/src/http/routes/status.ts";
+import { statusRead } from "../../backend/src/http/routes/product.ts";
+import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.ts";
 import { silentLogger as logger } from "../../tests/helpers/log.mts";
 import { catalogSchema, warmRequests, type Capture, type Report } from "./evidence.mts";
 
@@ -36,10 +34,7 @@ function summarize(row: AssetRow) {
   };
 }
 
-export async function captureCatalog(scope: Evidence["scope"]): Promise<Capture<Catalog>> {
-  const listed = readCStocks();
-  const pools = stockPoolsSchema.safeParse(markets);
-  if (listed.kind === "error" || !pools.success) return failed;
+export async function captureCatalog(scope: Evidence["scope"], runtime: PublicRuntime): Promise<Capture<Catalog>> {
   const deployment = { chainId: 8453, deploymentId: scope.factories[0].address } as const;
   const execution = {
     kind: "fork",
@@ -49,20 +44,12 @@ export async function captureCatalog(scope: Evidence["scope"]): Promise<Capture<
     forkBlock: { hash: scope.pin.hash, number: String(scope.pin.number) },
   } as const;
   const now = () => scope.head.timestamp * 1000;
-  // Fixture policy only. An actual executor's current assetKind cannot be inferred from a pool file.
-  const routes = new Set(pools.data.pools.map((row) => row.address.toLowerCase()));
-  const read = createAssetCollection(
-    [
-      {
-        ...deployment,
-        execution,
-        stockRoutes: async () => some(routes),
-        fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: now() }),
-      },
-    ],
-    async (source) => (source === "stocks" ? listed : ok({ rows: [], next: none(), fetchedAtMs: now() })),
-    { logger, now },
-  );
+  const stocks = stockDirectory(deployment.deploymentId, execution, {
+    number: String(scope.head.number),
+    hash: scope.head.hash,
+  });
+  if (stocks.kind === "error") return failed;
+  const read = async () => ok(stocks.value);
   const handle = createAssetLoadHandler({
     mode: "load",
     v1: createAssetLoadService(read, now),
@@ -111,9 +98,42 @@ export async function captureCatalog(scope: Evidence["scope"]): Promise<Capture<
       return failed;
   }
 
-  const health = await healthResponse(async () => ok(true), undefined);
-  const offline = await healthResponse(async () => ok(false), undefined);
+  // Compare the original public status fields only. Index progress belongs to the current runtime.
+  const { number, hash } = scope.head;
+  const signal = new AbortController().signal;
+  const health = await statusRead(
+    "/api/v1/health",
+    {
+      status: async () =>
+        ok({
+          runtime,
+          indexGeneration: "g1",
+          coverage: {
+            execution: { number, hash, verifiedAtMs: now() },
+            local: some({ fromBlock: runtime.manifest.deploymentBlock, throughBlock: number, throughHash: hash }),
+            scheduled: none(),
+            base: none(),
+          },
+          capabilities: { routeCheck: true, routeRegistration: false },
+        }),
+    },
+    signal,
+  );
+  const offline = await statusRead("/api/v1/health", { status: async () => err({ code: "FORK_UNAVAILABLE" }) }, signal);
   if (health.kind === "error" || offline.kind === "error") return failed;
+  const healthy: unknown = await health.value.json();
+  const unhealthy: unknown = await offline.value.json();
+  if (
+    !healthy ||
+    typeof healthy !== "object" ||
+    !("status" in healthy) ||
+    !("catalogProtocolVersion" in healthy) ||
+    !unhealthy ||
+    typeof unhealthy !== "object" ||
+    !("status" in unhealthy) ||
+    !("code" in unhealthy)
+  )
+    return failed;
   const catalog = catalogSchema.safeParse({
     stocks: {
       rows,
@@ -121,9 +141,12 @@ export async function captureCatalog(scope: Evidence["scope"]): Promise<Capture<
       pages: pages.map((page) => page.rows.length),
       search: { unverified: unverified.address, unavailable: unavailable.address },
     },
-    health: await body(health.value),
+    health: {
+      status: health.value.status,
+      body: { status: healthy.status, catalogProtocolVersion: healthy.catalogProtocolVersion },
+    },
     errors: {
-      offline: await body(offline.value),
+      offline: { status: offline.value.status, body: { status: unhealthy.status, code: unhealthy.code } },
       invalid: await send({}),
       stale: await send({ kind: "continue", snapshotId: "expired", cursor: "expired" }),
     },

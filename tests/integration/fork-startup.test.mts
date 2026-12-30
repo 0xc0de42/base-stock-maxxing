@@ -1,258 +1,178 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readStockSupply } from "../../backend/src/catalog/cstockSupply.js";
-import { backendSettings } from "../helpers/backend-settings.mts";
+import { z } from "zod";
+import { copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadApplicationSettings } from "../../backend/src/indexing/config.js";
+import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
+import { splitFrontend } from "../../packages/fusion-read/src/splitConfig.js";
+import { splitEnvironment } from "../helpers/frontend-settings.mts";
 
-for (const args of [["backend/src/main.ts"], ["scripts/frontend.cts", "start"]]) {
-  for (const [endpoint, expected] of [
-    ["", "RPC_URL_MISSING"],
-    ["https://archive.invalid/private-path", "RPC_URL_INVALID"],
-  ] as const) {
-    test(args[0] + " exits before listening with " + expected, () => {
-      const child = spawnSync(process.execPath, ["--import", "./scripts/register.mjs", ...args], {
-        env: {
-          PATH: process.env.PATH,
-          RPC_URL: endpoint,
-          CATALOG_PORT: "39461",
-          PORT: "39462",
-          NEXT_TELEMETRY_DISABLED: "1",
-        },
-        encoding: "utf8",
-        timeout: 4000,
-      });
-      assert.doesNotMatch(child.stdout, /listening|Ready/i);
-      assert.equal(child.status, 1);
-      assert.ok(child.stderr.includes(expected));
-      assert.doesNotMatch(child.stderr, /private-path/);
+const hex = (n: number, length = 32) => "0x" + n.toString(16).padStart(length * 2, "0");
+const runtime = publicRuntime(
+  { chainId: 8453, blockNumber: 1, blockHash: hex(1) },
+  {
+    schemaVersion: 1,
+    issuanceModel: "clanker-vault",
+    executionVersion: 5,
+    routePolicyVersion: 1,
+    chainId: 31337,
+    settlementToken: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    deploymentBlock: 2,
+    contracts: { factory: hex(1, 20), executor: hex(2, 20), implementation: hex(3, 20) },
+    preview: hex(4, 20),
+  },
+);
+assert.equal(runtime.kind, "ok");
+const backend = {
+  APP_ENV: "demo",
+  PUBLIC_APP_ORIGIN: "http://127.0.0.1:3000",
+  BACKEND_AUTH_MODE: "token",
+  BACKEND_SERVICE_TOKEN: "fixture-".repeat(5),
+  FUSION_IDENTITY_DIRECTORY: "/tmp",
+  CATALOG_HOST: "127.0.0.1",
+  CATALOG_PORT: "39461",
+  CATALOG_SHUTDOWN_TIMEOUT_MS: "1000",
+  DATABASE_URL: "postgresql://fusion:fixture@127.0.0.1:1/test",
+  CHAIN_SCOPE_ID: "demo",
+  INDEX_GENERATION_ID: "generation1",
+  PONDER_SQL_URL: "http://127.0.0.1:1/sql",
+  EXPECTED_CHAIN_ID: "31337",
+  FUSION_RUNTIME: JSON.stringify(runtime.value),
+  FUSION_INSTANCE_ID: hex(1),
+  FUSION_DEPLOYMENT_HASH: hex(2),
+  FUSION_MANIFEST_HASH: hex(3),
+};
+const frontend = {
+  ...splitEnvironment,
+  APP_ENV: "demo",
+  APP_HOST: "127.0.0.1",
+  PORT: "39462",
+  BACKEND_URL: "http://127.0.0.1:3001",
+  PUBLIC_APP_ORIGIN: backend.PUBLIC_APP_ORIGIN,
+  BACKEND_SERVICE_TOKEN: backend.BACKEND_SERVICE_TOKEN,
+};
+
+for (const [name, args, env, expected] of [
+  ["direct API", ["backend/src/indexing/main.ts"], backend, "INVALID_SETTING"],
+  ["frontend", ["scripts/frontend.cts", "start"], frontend, "INVALID_SPLIT_CONFIG"],
+] as const) {
+  test(name + " refuses a raw RPC endpoint before listening", () => {
+    const child = spawnSync(process.execPath, ["--import", "./scripts/register.mjs", ...args], {
+      env: { PATH: process.env.PATH, ...env, RPC_URL: "https://archive.invalid/private-path" },
+      encoding: "utf8",
+      timeout: 15000,
     });
-  }
+    assert.equal(child.status, 1, child.stderr);
+    assert.doesNotMatch(child.stdout, /listening|Ready/i);
+    assert.match(child.stderr, new RegExp(expected));
+    assert.doesNotMatch(child.stderr, /private-path|fixture-/);
+  });
 }
 
-test("supply reads use the local fork", async () => {
-  const calls: string[] = [];
-  const fetcher: typeof fetch = async (url) => {
-    calls.push(String(url));
-    return new Response(null, { status: 503 });
-  };
-  await readStockSupply(backendSettings({ RPC_URL: "http://127.0.0.1:39463" }), fetcher, Date.now);
-  assert.deepEqual(calls, ["http://127.0.0.1:39463"]);
-  // A remote endpoint is refused before any request, even when the loader is bypassed.
-  const remote = await readStockSupply(backendSettings({ RPC_URL: "https://archive.invalid" }), fetcher, Date.now);
-  assert.equal(remote.kind === "error" && remote.error.code, "SOURCE_UNAVAILABLE");
-  assert.equal(calls.length, 1);
+test("the direct API requires its complete binding and rejects competing node and storage inputs", async () => {
+  const accepted = await loadApplicationSettings(backend);
+  assert.equal(accepted.kind, "ok");
+  for (const field of Object.keys(backend)) {
+    for (const invalid of [undefined, "", " "]) {
+      const input: Record<string, string> = { ...backend };
+      if (invalid === undefined) delete input[field];
+      else input[field] = invalid;
+      assert.equal((await loadApplicationSettings(input)).kind, "error", field);
+    }
+  }
+  for (const field of [
+    "RPC_URL",
+    "WALLET_RPC_URL",
+    "BASE_FORK_UPSTREAM_RPC_URL",
+    "FUSION_HISTORY_FILE",
+    "CLANKER_INDEX_FILE",
+    "CATALOG_INDEX_FROM_BLOCK",
+  ]) {
+    const rejected = await loadApplicationSettings({ ...backend, [field]: "private" });
+    assert.deepEqual(rejected, { kind: "error", error: { code: "INVALID_SETTING", field } });
+  }
+  for (const patch of [
+    { FUSION_INSTANCE_ID: hex(0) },
+    { FUSION_DEPLOYMENT_HASH: hex(0) },
+    { FUSION_MANIFEST_HASH: hex(0) },
+    {
+      FUSION_RUNTIME: JSON.stringify({
+        ...accepted.value.expected.runtime,
+        pin: { chainId: 8453, blockHash: hex(2), blockNumber: 1 },
+      }),
+    },
+    { EXPECTED_CHAIN_ID: "8453" },
+  ])
+    assert.equal((await loadApplicationSettings({ ...backend, ...patch })).kind, "error");
 });
 
-test("indexed compose keeps archive access out of both servers", () => {
-  const files = [
-    "compose.yaml",
-    ...["vault", "base", "indexed", "preset"].map((n) => "docker/demo-" + n + ".compose.yaml"),
-  ];
+test("demo startup binds the wallet listener and API separately and rejects direct node credentials", () => {
+  assert.equal(splitFrontend(frontend).kind, "ok");
+  for (const patch of [
+    { WALLET_RPC_URL: "http://127.0.0.1:8545" },
+    { WALLET_RPC_URL: "https://archive.invalid/secret" },
+    { BACKEND_URL: splitEnvironment.WALLET_RPC_URL },
+    { BACKEND_SERVICE_TOKEN: "" },
+    { APP_HOST: "" },
+    { PORT: "65536" },
+    { RPC_MAX_IN_FLIGHT: "0" },
+    { METADATA_PUBLISHING: "1" },
+    { PINATA_JWT: "secret" },
+  ])
+    assert.equal(splitFrontend({ ...frontend, ...patch }).kind, "error");
+  for (const field of [
+    "RPC_URL",
+    "BASE_RPC_URL",
+    "LOCAL_BASE_RPC_URL",
+    "CLANKER_BASE_RPC_URL",
+    "CSTOCKS_BASE_RPC_URL",
+    "BASE_FORK_UPSTREAM_RPC_URL",
+  ]) {
+    const result = splitFrontend({ ...frontend, [field]: "secret" });
+    assert.deepEqual(result, { kind: "error", error: { code: "INVALID_SETTING", field } });
+  }
+});
+
+test("rendered development services isolate the app from archive and direct node credentials", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "fusion-compose-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const templates = "deploy/env/dev";
+  const target = join(dir, "env/dev");
+  await mkdir(target, { recursive: true });
+  for (const file of await readdir(templates)) {
+    if (file.endsWith(".env.example"))
+      await copyFile(join(templates, file), join(target, file.replace(/\.example$/, "")));
+  }
+  for (const file of ["compose.yaml", "compose.dev.yaml"]) await copyFile("deploy/" + file, join(dir, file));
   const result = spawnSync(
     "docker",
     [
       "compose",
       "--env-file",
-      ".env.example",
-      ...files.flatMap((f) => ["-f", f]),
+      "env/dev/compose.env",
+      "-f",
+      "compose.yaml",
+      "-f",
+      "compose.dev.yaml",
       "config",
       "--format",
       "json",
     ],
-    {
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        BASE_FORK_UPSTREAM_RPC_URL: "https://archive.invalid",
-      },
-      encoding: "utf8",
-    },
+    { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, APP_ENV: "dev" }, encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
-  const config = JSON.parse(result.stdout);
-  for (const service of ["backend", "frontend"]) {
-    assert.doesNotMatch(JSON.stringify(config.services[service].environment), /archive.invalid/);
+  const role = z.object({ environment: z.record(z.string(), z.unknown()) });
+  const { services } = z
+    .object({ services: z.object({ backend: role, frontend: role, anvil: role }) })
+    .parse(JSON.parse(result.stdout));
+  assert.equal(services.anvil.environment.RPC_URL, "http://127.0.0.1:8545");
+  for (const { environment } of [services.backend, services.frontend]) {
+    for (const key of ["RPC_URL", "BASE_FORK_UPSTREAM_RPC_URL", "CHAIN_READER_RPC_URL", "PONDER_LOCAL_RPC_URL"])
+      assert.equal(key in environment, false, key);
   }
-});
-
-import { parseEnv } from "node:util";
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { createServer } from "node:http";
-import { frontendConfig } from "../../packages/fusion-read/src/runtimeConfig.js";
-import { loadBackendEnv } from "../../backend/src/config/env.js";
-import { preflight } from "../../backend/src/startup.js";
-
-const { BASE_FORK_UPSTREAM_RPC_URL: archive, ...fixture } = parseEnv(readFileSync(".env.example", "utf8"));
-const loaders = { backend: loadBackendEnv, frontend: frontendConfig };
-
-for (const role of ["backend", "frontend"] as const) {
-  test(role + " rejects missing fields, malformed values and competing endpoints", () => {
-    const good = loaders[role](fixture);
-    assert.equal(good.kind, "ok");
-    for (const field of Object.keys(good.value)) {
-      for (const invalid of [undefined, "", " "]) {
-        assert.equal(loaders[role]({ ...fixture, [field]: invalid }).kind, "error", field);
-      }
-    }
-    for (const RPC_URL of [
-      "https://mainnet.base.org",
-      "http://127.0.0.1",
-      "http://user@127.0.0.1:8545",
-      "http://127.0.0.1:8545/api",
-      "http://127.0.0.1:8545?secret",
-      "http://localhost:8545",
-      "http://127.0.0.1:0",
-    ])
-      assert.equal(loaders[role]({ ...fixture, RPC_URL }).kind, "error");
-    for (const key of [
-      "BASE_RPC_URL",
-      "LOCAL_BASE_RPC_URL",
-      "CSTOCKS_BASE_RPC_URL",
-      "CLANKER_BASE_RPC_URL",
-      "BASE_FORK_UPSTREAM_RPC_URL",
-    ])
-      assert.equal(loaders[role]({ ...fixture, [key]: archive }).kind, "error");
-  });
-}
-
-test("both roles verify the local chain, pin, deployment and instance before serving", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "fork-check-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const hash = "0x" + "ab".repeat(32),
-    other = "0x" + "cd".repeat(32);
-  const env = {
-    ...fixture,
-    FUSION_BASE_FORK_FILE: join(root, "pin.json"),
-    FUSION_DEPLOYMENT_FILE: join(root, "manifest.json"),
-    FUSION_IDENTITY_DIRECTORY: root,
-    FUSION_HISTORY_FILE: join(root, "history.sqlite"),
-    RPC_URL: "",
-  };
-  await writeFile(
-    env.FUSION_BASE_FORK_FILE,
-    JSON.stringify({ chainId: 8453, blockHash: hash, blockNumber: 1 }),
-  );
-  await writeFile(
-    env.FUSION_DEPLOYMENT_FILE,
-    JSON.stringify({
-      schemaVersion: 1,
-      issuanceModel: "deposit",
-      executionVersion: 2,
-      chainId: 31337,
-      instance: hash,
-      receipts: [{ blockNumber: 2, blockHash: hash }],
-      deploymentBlock: 2,
-      settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-      contracts: {
-        factory: "0x" + "1".repeat(40),
-        implementation: "0x" + "2".repeat(40),
-        executor: "0x" + "3".repeat(40),
-      },
-    }),
-  );
-  let fault = "";
-  const server = createServer(async (req, res) => {
-    let data = "";
-    for await (const chunk of req) data += chunk;
-    if (fault === "timeout") return;
-    if (fault === "redirect") {
-      assert.equal(req.url, "/");
-      res.writeHead(307, { location: "/forbidden" }).end();
-      return;
-    }
-    const { method, id, params } = JSON.parse(data);
-    const result =
-      method === "eth_chainId"
-        ? fault === "chain"
-          ? "0x2105"
-          : "0x7a69"
-        : method === "anvil_nodeInfo"
-          ? { forkConfig: { forkBlockNumber: 1 } }
-          : method === "eth_getBlockByNumber"
-            ? { number: params[0], hash: fault === params[0] ? other : hash }
-            : method === "anvil_metadata"
-              ? { instanceId: fault === "instance" ? other : hash }
-              : fault === "code"
-                ? "0x"
-                : "0x6000";
-    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    server.close();
-    server.closeAllConnections();
-  });
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  env.RPC_URL = "http://127.0.0.1:" + address.port;
-  for (const role of ["backend", "frontend"] as const) {
-    fault = "";
-    assert.equal((await preflight(role, env)).kind, "ok");
-    for (fault of ["redirect", "timeout"]) {
-      assert.deepEqual(await preflight(role, { ...env, RPC_REQUEST_TIMEOUT_MS: "100" }), {
-        kind: "error",
-        error: "RPC_UNREACHABLE",
-      });
-    }
-    for (fault of ["chain", "0x1", "0x2", "code", "instance"])
-      assert.deepEqual(await preflight(role, env), { kind: "error", error: "FORK_IDENTITY_MISMATCH" });
-  }
-  // This pin (block 1) predates every Clanker deployment, so any explicit index start is out of range.
-  fault = "";
-  for (const [start, code] of [["1", "INDEX_START_BELOW_DEPLOYMENTS"], ["66837943", "INDEX_START_ABOVE_PIN"]])
-    assert.deepEqual(await preflight("backend", { ...env, CATALOG_INDEX_FROM_BLOCK: start }),
-      { kind: "error", error: code + " CATALOG_INDEX_FROM_BLOCK" });
-});
-
-import { markets, stockFixture } from "../helpers/cstock-market.mjs";
-
-test("historical fork supply preserves zero and omits failed subcalls", async () => {
-  const stock = stockFixture();
-  stock.options.ageSeconds = 86_400;
-  stock.options.zeroSupply = 0;
-  stock.options.missingSupply = 1;
-  const result = await readStockSupply(backendSettings(), stock.fetcher, Date.now);
-  assert.equal(result.kind, "ok");
-  assert.equal(result.value.raw.get(markets.pools[0].address.toLowerCase()), "0");
-  assert.equal(result.value.raw.has(markets.pools[1].address.toLowerCase()), false);
-  stock.options.chain = 8453;
-  assert.equal((await readStockSupply(backendSettings(), stock.fetcher, Date.now)).kind, "error");
-});
-
-test("the backend parses an optional integer CATALOG_INDEX_FROM_BLOCK", () => {
-  const unset = loadBackendEnv(fixture);
-  assert.equal(unset.kind === "ok" && unset.value.CATALOG_INDEX_FROM_BLOCK, undefined);
-  const set = loadBackendEnv({ ...fixture, CATALOG_INDEX_FROM_BLOCK: "66837943" });
-  assert.equal(set.kind === "ok" && set.value.CATALOG_INDEX_FROM_BLOCK, 66837943);
-  for (const invalid of ["", " ", "-1", "1.5", "1e7", "0x3fbd8b7", "66837943 ", "9007199254740992"])
-    assert.deepEqual(loadBackendEnv({ ...fixture, CATALOG_INDEX_FROM_BLOCK: invalid }),
-      { kind: "error", error: { code: "INVALID_SETTING", field: "CATALOG_INDEX_FROM_BLOCK" } }, invalid);
-});
-
-test("enabled modes require their inputs and disabled modes reject conflicting settings", () => {
-  for (const [role, overrides] of [
-    ["frontend", { PUBLIC_APP_ORIGIN: "http://localhost:3100" }],
-    ["frontend", { METADATA_PUBLISHING: "1" }],
-    ["frontend", { PINATA_JWT: "disabled" }],
-    ["frontend", { RPC_MAX_IN_FLIGHT: "0" }],
-    ["frontend", { PORT: "65536" }],
-    ["backend", { CLANKER_INDEX_ENABLED: "1" }],
-    ["backend", { FUSION_LOCAL_ROUTE_REGISTRATION: "1" }],
-    ["backend", { RPC_BATCH_STALL_MS: "-1" }],
-  ] as const) {
-    assert.equal(loaders[role]({ ...fixture, ...overrides }).kind, "error");
-  }
-  assert.equal(loadBackendEnv({ ...fixture, RPC_BATCH_STALL_MS: "0" }).kind, "ok");
-  assert.equal(
-    loadBackendEnv({ ...fixture, CLANKER_INDEX_ENABLED: "1", CLANKER_INDEX_FILE: "/tmp/index" })
-      .kind,
-    "ok",
-  );
-  assert.equal(
-    frontendConfig({ ...fixture, METADATA_PUBLISHING: "1", PINATA_JWT: "test" }).kind,
-    "ok",
-  );
+  assert.equal(services.frontend.environment.WALLET_RPC_URL, "http://127.0.0.1:8546");
+  assert.equal(services.backend.environment.WALLET_RPC_URL, undefined);
 });
