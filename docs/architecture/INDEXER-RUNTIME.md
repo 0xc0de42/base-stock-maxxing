@@ -32,6 +32,8 @@ Inspect `test-results/indexer-migration/recovery.json` after a successful integr
 
 Each [consumer](../../backend/src/indexing/consumer.ts) handles one scope and physical generation for stream `local`, consumer `fusion`. It subscribes to progress over SSE and immediately reads SQL over HTTP. Notifications trigger reconciliation. Pages default to 64 rows and finish the last transaction up to a 256-row transaction limit. Defaults are 60 seconds between subscription renewals, 5 seconds each for reads and shutdown, 15 seconds per job lease and five attempts. The fixture uses one-row pages and shortens selected timers to exercise failures.
 
+During backfill, `/sql/db` can return a shorter history while `/sql/live` returns 503. Before rewinding, Fusion requires HTTP 200 from `/ready`, reads the head again and rechecks the published chain and locked cursor. A failed readiness check preserves the cursor and jobs.
+
 The [publisher](../../packages/indexer/db/migrate.ts) gives `migrator` access to named columns on Ponder-owned tables. The `fusion` and `chain_reader` logins can select from `chain_v1` views restricted to the published scope, generation and stream. Fusion has no direct grants on physical chain or private sync tables. It commits job intents, rewind anchors and cursor progress together in `fusion_app`. The cursor acknowledges scheduled work. Use the canonical view for completed metadata.
 
 The test worker restricts Node TCP connections to its PostgreSQL and Ponder endpoints. It reads indexed names and symbols without fetching IPFS, signing or submitting transactions. The fixture exercises one local factory. It does not test staging history, live Base, route registration, production network isolation or the socket mounts below. The [consumer settings](../../backend/src/indexing/settings.ts), [reader settings](../../packages/indexer/reader/settings.ts), [Ponder settings](../../packages/indexer/settings.ts) and [fork policy](../../backend/src/indexing/fork-policy.ts) define the candidate boundaries.
@@ -53,7 +55,7 @@ Give each child its own explicit environment. Both the consumer and reader accep
 
 | Process | Access |
 | --- | --- |
-| Fusion consumer | Login `fusion` writes its application tables and reads selected views. `PONDER_SQL_URL` is `http://ponder:42069/sql` or the isolated fixture's loopback HTTP port ending in `/sql`. Allow SQL and SSE. Deny node, wallet and public RPC egress, including host routes. Give Fusion its own network namespace. |
+| Fusion consumer | Login `fusion` writes its application tables and reads selected views. `PONDER_SQL_URL` is `http://ponder:42069/sql` or the isolated fixture's loopback HTTP port ending in `/sql`. Allow SQL, SSE and `/ready` on that origin. Deny node, wallet and public RPC egress, including host routes. Give Fusion its own network namespace. |
 | Ponder | Login `ponder` owns physical history. The fixture uses `PONDER_LOCAL_RPC_URL`, an independently checked 31337 factory anchor and a private SQL listener. No archive credentials in this fixture. |
 | Reader | Login `chain_reader` writes designated `chain_ops` records only. Require `EXPECTED_CHAIN_ID=31337`, `CHAIN_READER_RPC_URL=http://127.0.0.1:8545` and `FUSION_VALUATION_INTERVAL_MS` from 15000 to 120000. Read-only methods, no listener, signer, operation socket or arbitrary calls. |
 | Migration tool | Short-lived `migrator` login for app schemas and publication. No service inherits it. |
