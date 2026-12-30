@@ -184,7 +184,8 @@ For `upstream`, `config` and `version`, begin with healthy indexed services.
 
 1. Check the lease, release pointer, existing mounts, settings, binary,
    runtime and origins. Verify 31337, pin, factory code and funded accounts.
-   Reserve space for the chain, cache and database plus 20% and 1 GiB.
+   Reserve space for the chain, cache, identity and operations volumes
+   and the database plus 20% and 1 GiB.
 2. Acquire the lease, stage reviewed files in
    `/opt/base-stock/releases/<sha>-anvil-<run>-<attempt>`, pin the local
    image IDs and verify the Caddy image and configuration.
@@ -192,8 +193,10 @@ For `upstream`, `config` and `version`, begin with healthy indexed services.
    Confirm the quiet fork still contains the preflight checkpoint.
    Allow Anvil 120 seconds to flush state. Require exit code 0 or 143
    without an OOM kill.
-4. Back up the entire chain and cache volumes, previous `anvil.env` and
-   `compose.env`, and a `pg_dumpall` export including role grants. Verify
+4. Archive the chain, cache, identity and operations volumes together,
+   including any `operations/unresolved-registration.json` and excluding
+   Unix sockets. Save the previous `anvil.env` and `compose.env` and a
+   `pg_dumpall` export including role grants. Verify
    `SHA256SUMS` in `/opt/base-stock/backups/anvil-<run>-<attempt>`.
    These sensitive backups stay in mode-0700 directories. They are not
    automatically pruned. Maintain separate protected backups and tested

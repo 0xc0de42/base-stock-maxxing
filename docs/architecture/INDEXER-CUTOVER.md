@@ -35,7 +35,8 @@ fields and sends the archive URL only through SSH stdin.
    the operator-controlled maintenance procedure. Check for a clean state
    flush. Save the full chain and cache, including the mnemonic, pin,
    deployment manifests, operator journals and batches. Keep the previous
-   ingress certificates and all application data with this backup.
+   ingress certificates and all application data with this backup, including
+   identity documents and any launcher operations records. Exclude Unix sockets.
 4. Retire the stopped containers from the project without removing the named
    volumes. Keep the original release directory and `/opt/base-stock/current`
    unchanged. Confirm that no old process owns the wallet listener. Never run
@@ -55,14 +56,18 @@ fields and sends the archive URL only through SSH stdin.
    prefix and the keys `chain`, `cache`, `binding`, `identity`, `runtime`,
    `operations`, `postgres_data` and `caddy_data`. The restored chain must
    contain nonempty `chain/state.json`, `chain/mnemonic`, `fork.json` and
-   `indexed.json`. Ensure the fork user 10002 can access the restored files.
-   The permissions job sets mount-root ownership only.
+   `indexed.json`. Restore the matching identity documents and any operations
+   records, including `unresolved-registration.json` if present. Ensure the fork
+   user 10002 can access the chain, cache and operations records and the API
+   user 10001 can access the identity files. The permissions job sets mount-root
+   ownership only.
 7. Start PostgreSQL 16 on its private database network. Install roles once
    on a new database and run the migrations. Verify the recovered database,
    grants, inactive observations and a tested point-in-time recovery path.
    Leave only the healthy `postgres:16-bookworm` container in this project,
    with the other containers removed and their backups intact. Confirm space
-   for another complete chain, cache and database dump plus 20% and 1 GiB.
+   for the chain, cache, identity and operations archives and a database dump
+   plus 20% and 1 GiB.
 8. Create the following host directories under `/run/fusion/stage`. Use
    mode 0750 on each directory and allow the intended accounts to traverse
    the parent directories. Restore these volatile paths before recovery
@@ -119,9 +124,11 @@ sampling. Discard the evidence if the quiet head moved.
 Dispatch the manual workflow once. It checks the archive and candidate
 identity, locks the host and writes a release under
 `/opt/base-stock/releases/<sha>-anvil-<run>-<attempt>`. Its private
-`/opt/base-stock/backups/anvil-<run>-<attempt>` includes the complete chain
-and cache archives, `postgres.sql` from `pg_dumpall`, previous Anvil and
-Compose settings and checksums. Preserve the separately sealed legacy archive.
+`/opt/base-stock/backups/anvil-<run>-<attempt>` holds one matched backup
+from the stopped writers. The workflow verifies `SHA256SUMS` for `chain.tar`,
+`cache.tar`, `identity.tar`, `operations.tar`, `postgres.sql` from `pg_dumpall`,
+`anvil.env` and `compose.env`. The archives exclude Unix sockets. Preserve
+the separately sealed legacy archive.
 
 The launcher starts alone. The workflow compares pin, factory code, canonical
 checkpoint and all account balances. It provisions a new binding, starts the
@@ -147,17 +154,28 @@ all checks pass.
   already stopped it, restore the **entire matched release** under operator
   control. Extract the verified archive into a clean directory, reinstate its
   exact images, Compose files, Caddyfile, all environment files, original
-  chain, cache, application volumes, certificates, journals, frontend alias
-  and authorization together. Ensure the new listener is offline first.
+  chain, cache, application volumes (including identity and any operations
+  records), certificates, journals, frontend alias and authorization together.
+  Ensure the new listener is offline first.
   Validate the original checkpoint and both HTTPS origins before reopening.
 - After candidate startup, a failed verification closes candidate ingress and
   keeps the deployment lease. Keep external traffic blocked even if the runner
   lost its connection. Inspect the release `phase`, lease owner, pointers,
   container identities, actual fork head and both backup checksum sets.
   Never delete a lease while the owner or a writer is active.
+- To recover an indexed checkpoint before any new writes, stop all writers
+  and verify all seven files above against the same run's `SHA256SUMS`.
+  Restore the four archives into clean matching volumes with original
+  ownership and permissions, together with the matching PostgreSQL dump,
+  grants, release and settings. Never restore socket files. Let the listeners
+  recreate them. Preserve `operations/unresolved-registration.json` whenever
+  present, even if truncated. Verify UID 10002 and mode 0600. Follow the
+  [receipt reconciliation procedure](INDEXER-RUNTIME.md#restart-after-an-uncertain-registration)
+  before resuming registrations.
 - After new writes, preserve those writes and the actual fork. Recover the
-  matching PostgreSQL point, reconcile later changes and rebuild from
-  retained receipts and logs in a fresh generation, or fix forward. A stale
+  matching PostgreSQL point, identity documents and operations records,
+  reconcile later changes and rebuild from retained receipts and logs in a
+  fresh generation, or fix forward. A stale
   database or frontend pointer cannot restore a fork. Keep writes disabled
   for unresolved gaps. Recheck grants, leases, canonical observations,
   generation, private status access and authenticated smoke checks before

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { ORIGINS, fixture, apiBindings, inspected, observations } from "../ci/staging-fixture.mjs";
 import { parseUpstream, renderAnvilEnv } from "../../scripts/deploy/staging-anvil-env.mjs";
-import { restartDirectory, type RestartReason } from "../../scripts/deploy/staging-anvil-policy.mjs";
+import { backupDirectory, restartDirectory, type RestartReason } from "../../scripts/deploy/staging-anvil-policy.mjs";
 import { SOURCE_FILES, restartAnvil, type RestartRequest } from "../../scripts/deploy/staging-anvil.mjs";
 import { deployComposeFiles, type Host } from "../../scripts/deploy/staging-host.mjs";
-import { COMPOSE_PROJECT, INGRESS_IMAGE, type Container } from "../../scripts/deploy/staging-policy.mjs";
+import { COMPOSE_PROJECT, HOST_ROOT, INGRESS_IMAGE, volume, type Container } from "../../scripts/deploy/staging-policy.mjs";
 
 /** Synthetic key: shaped like an Alchemy key, never a real one. */
 const KEY = "restartSentinel0123456789";
@@ -150,6 +154,74 @@ test("manual restart closes ingress, verifies the chain, rebuilds in a fresh gen
     anvil: { image: app.image, pull_policy: "never" }, backend: app, reader: app, ponder: app, caddy: { pull_policy: "never" } });
   assert.match(fake.body("prepare-restart"), new RegExp(`docker pull '${INGRESS_IMAGE}'`));
   assert.match(fake.body("commit-restart"), new RegExp(`ln -s '${fake.directory}' '/opt/base-stock/current\\.next-77-1'`));
+});
+
+test("the restart backup sizes and seals matching identity and operations data without live sockets", async t => {
+  const fake = fakeHost(t), restart = request();
+  assert.deepEqual(await restartAnvil(fake.host, restart), ok(undefined));
+
+  // Run the rendered Bash against disposable mountpoints. Only Docker is simulated.
+  const root = mkdtempSync(join(tmpdir(), "anvil-backup-"));
+  const listener = createServer();
+  t.after(() => { listener.close(); rmSync(root, { recursive: true, force: true }); });
+  const local = (value: string) => value.replaceAll(HOST_ROOT, root);
+  const run = (operation: "backup-space" | "backup-anvil-state") => spawnSync("bash", ["-c", `
+    set -euo pipefail
+    umask 077
+    docker() {
+      case "$1 $2" in
+        "volume inspect") echo "$PWD/$5" ;;
+        "exec --user") test "$5" = pg_dumpall && echo "-- test dump" ;;
+        *) return 1 ;;
+      esac
+    }
+    ${local(fake.body(operation))}
+  `], { cwd: root, env: { PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 5000 });
+  const backup = local(backupDirectory(restart.context)), phase = join(local(fake.directory), "phase");
+  const chain = join(root, volume("chain")), identity = join(root, volume("identity")), operations = join(root, volume("operations"));
+  for (const directory of [backup, local(fake.directory), join(root, "env/stage"), join(chain, "chain"), join(root, volume("cache")),
+    join(root, volume("postgres_data")), join(identity, "nested")]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(root, "deployment.active"), restart.context.transaction);
+  for (const file of ["anvil.env", "compose.env"]) writeFileSync(join(root, "env/stage", file), "fixture");
+  for (const file of ["chain/state.json", "chain/mnemonic", "fork.json", "indexed.json"]) writeFileSync(join(chain, file), "fixture");
+
+  // du can print a partial total even when one mount is missing.
+  assert.notEqual(run("backup-space").status, 0);
+  mkdirSync(operations);
+  listener.listen(join(operations, "fork.sock"));
+  await once(listener, "listening");
+  const identityFile = "nested/name with space.json", receipt = "unresolved-registration.json";
+  writeFileSync(join(identity, identityFile), "");
+  writeFileSync(join(operations, receipt), "", { mode: 0o600 });
+  const required = () => {
+    const measured = run("backup-space");
+    assert.equal(measured.status, 0, measured.stderr);
+    return Number(measured.stdout.split(" ")[0]);
+  };
+  const before = required(), document = '{"name":"example"}', pending = '{"hash":"interrupted';
+  writeFileSync(join(identity, identityFile), document);
+  writeFileSync(join(operations, receipt), pending);
+  assert.equal(required() - before, Buffer.byteLength(document + pending));
+
+  const archived = run("backup-anvil-state");
+  assert.equal(archived.status, 0, archived.stderr);
+  assert.equal(archived.stderr, "");
+  assert.equal(readFileSync(phase, "utf8").trim(), "backed-up");
+  const checked = execFileSync("sha256sum", ["-c", "SHA256SUMS"], { cwd: backup, encoding: "utf8", env: { LC_ALL: "C" } });
+  for (const file of ["anvil.env", "compose.env", "chain.tar", "cache.tar", "identity.tar", "operations.tar", "postgres.sql"]) {
+    assert.ok(checked.includes(file + ": OK"));
+    assert.equal(statSync(join(backup, file)).mode & 0o777, 0o600);
+  }
+  for (const key of ["identity", "operations"]) {
+    mkdirSync(join(backup, key));
+    execFileSync("tar", ["-xf", key + ".tar", "-C", key], { cwd: backup });
+  }
+  assert.equal(readFileSync(join(backup, "identity", identityFile), "utf8"), document);
+  const restored = join(backup, "operations", receipt);
+  assert.equal(readFileSync(restored, "utf8"), pending);
+  assert.equal(statSync(restored).mode & 0o777, 0o600);
+  assert.ok(statSync(join(operations, "fork.sock")).isSocket());
+  assert.equal(existsSync(join(backup, "operations", "fork.sock")), false);
 });
 
 test("the first transition accepts only an offline topology, checked archive, matching image and independently verified checkpoint", async t => {

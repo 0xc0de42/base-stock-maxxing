@@ -224,10 +224,10 @@ test("only a clean SIGTERM exit counts as a graceful Anvil stop", () => {
   for (const output of ["", "false", "running 0 false"]) assert.equal(code(stopOutcome(output)), "ANVIL_STOP_STATE_INVALID");
 });
 
-test("the backup needs room for the chain and cache plus a margin", () => {
+test("the combined volume and database estimate needs 20% and 1 GiB of headroom", () => {
   const gib = 1024 ** 3;
-  assert.equal(code(backupFits(`${10 * gib} ${13 * gib + 1}\n`)), "ok");
-  assert.equal(code(backupFits(`${10 * gib} ${12 * gib}`)), "BACKUP_SPACE_INSUFFICIENT");
+  assert.equal(code(backupFits(`${10 * gib} ${13 * gib}\n`)), "ok");
+  assert.equal(code(backupFits(`${10 * gib} ${13 * gib - 1}`)), "BACKUP_SPACE_INSUFFICIENT");
   assert.equal(code(backupFits(`0 ${gib - 1}`)), "BACKUP_SPACE_INSUFFICIENT");
   for (const output of ["", "10", "-1 5", "1.5 3", "ten 3"]) assert.equal(code(backupFits(output)), "BACKUP_SIZE_INVALID");
 });

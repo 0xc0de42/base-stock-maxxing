@@ -28,6 +28,9 @@ export { SOURCE_FILES, type RestartRequest };
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const restartCompose = (context: RestartContext, plan: Transition["plan"]) => compose(deployComposeFiles(restartDirectory(context)), plan.images.backend);
 const volumePath = (name: string) => `$(docker volume inspect --format ${q("{{.Mountpoint}}")} ${q(name)})`;
+/** PostgreSQL is sized with these volumes but backed up separately using pg_dumpall. */
+const ARCHIVE_VOLUMES = ["chain", "cache", "identity", "operations"] as const;
+const archiveMounts = ARCHIVE_VOLUMES.map(key => `${key}=${volumePath(volume(key))}\n`).join("");
 
 /** Read-only: chain, head, pin block, factory code and the 20 public test accounts, from Anvil's own port. */
 function anvilProbeSource(runtime: PublicRuntime, checkpoint: string): string {
@@ -103,8 +106,10 @@ async function inspect(host: Host, request: RestartRequest, start: Start): Promi
   const config = await bindings(host, request.origins);
   if (config.kind === "error") return config;
   const { authorizedDeployments } = config.value;
-  const space = await host(`chain=${volumePath(volume("chain"))}\ncache=${volumePath(volume("cache"))}\ndb=${volumePath(volume("postgres_data"))}\n` +
-    `printf '%s %s\\n' "$(du -sb --total "$chain" "$cache" "$db" | tail -n 1 | cut -f 1)" "$(df -B1 --output=avail ${q(HOST_ROOT)} | tail -n 1 | tr -d ' ')"`, "backup-space");
+  const space = await host(archiveMounts + `db=${volumePath(volume("postgres_data"))}\n` +
+    `required=$(du -sb --total ${ARCHIVE_VOLUMES.map(key => `"$${key}"`).join(" ")} "$db" | tail -n 1 | cut -f 1)\n` +
+    `available=$(df -B1 --output=avail ${q(HOST_ROOT)} | tail -n 1 | tr -d ' ')\n` +
+    `printf '%s %s\\n' "$required" "$available"`, "backup-space");
   if (space.kind === "error") return space;
   const fits = backupFits(space.value);
   if (fits.kind === "error") return fits;
@@ -218,14 +223,19 @@ async function confirmStopped(host: Host, request: RestartRequest, found: Inspec
 /** Quiescent volumes, the two role settings we can change, and the matching database including role grants. */
 async function backup(host: Host, request: RestartRequest, found: Transition): Promise<Result<void, DeployError>> {
   const target = backupDirectory(request.context);
+  // Preserve the launcher's pending receipt, even if truncated. List entries explicitly so
+  // tar cannot descend into a directory again and pick up an excluded Unix socket.
+  const archives = ARCHIVE_VOLUMES.map(key =>
+    `(cd "$${key}" && find . ! -type s -print0 | tar --null --no-recursion -cf - -T -) > ${key}.tar\n`).join("");
+  const archiveFiles = ARCHIVE_VOLUMES.map(key => `${key}.tar`).join(" ");
   const result = await host(lock(ownerGuard(request.context) +
     ("checkpoint" in found ? cutoverGuard() + `cp -p checkpoint.json ${q(target)}\ncp -p SHA256SUMS ${q(target + "/cutover.sha256")}\n` : "") +
-    `chain=${volumePath(volume("chain"))}\ncache=${volumePath(volume("cache"))}\n` +
+    archiveMounts +
     `for file in chain/state.json chain/mnemonic fork.json indexed.json; do test -s "$chain/$file"; done\n` +
     `cp -p ${q(ANVIL_ENV_PATH)} ${q(ROOT_ENV + "/compose.env")} ${q(target)}\ncd ${q(target)}\n` +
-    `tar -C "$chain" -cf chain.tar .\ntar -C "$cache" -cf cache.tar .\n` +
+    archives +
     `docker exec --user postgres ${q(found.database.id)} pg_dumpall --clean --if-exists > postgres.sql\ntest -s postgres.sql\n` +
-    `chmod 600 ./*\nsha256sum anvil.env compose.env chain.tar cache.tar postgres.sql > SHA256SUMS\nchmod 600 SHA256SUMS\n` +
+    `chmod 600 ./*\nsha256sum anvil.env compose.env ${archiveFiles} postgres.sql > SHA256SUMS\nchmod 600 SHA256SUMS\n` +
     `sha256sum -c SHA256SUMS >/dev/null\n` +
     setPhase(request.context, "backed-up")), "backup-anvil-state", undefined, 1_800_000);
   return result.kind === "error" ? result : ok(undefined);

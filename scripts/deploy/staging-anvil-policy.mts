@@ -227,7 +227,7 @@ export function stopOutcome(output: string): Result<void, DeployError> {
     ? ok(undefined) : err({ code: "ANVIL_STOP_NOT_GRACEFUL" });
 }
 
-/** Host disk check before copying the chain state and fork cache: "<required bytes> <available bytes>". */
+/** Preflight for all archived volumes and the PostgreSQL dump: "<required bytes> <available bytes>". */
 export function backupFits(output: string): Result<void, DeployError> {
   const match = /^(\d+) (\d+)$/.exec(output.trim());
   if (!match?.[1] || !match[2]) return err({ code: "BACKUP_SIZE_INVALID" });
