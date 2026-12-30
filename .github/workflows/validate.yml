@@ -363,6 +363,14 @@ jobs:
         run: |
           docker pull postgres:16-bookworm
           npm run test:indexer:db 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-database.log"
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.5.1
+      - name: V5 creation, consumer recovery and canonical replacement
+        id: indexer-recovery
+        run: |
+          npm run compile 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-compile.log"
+          npm run test:indexer:integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-recovery.log"
       - name: Split runtime, gateway and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
