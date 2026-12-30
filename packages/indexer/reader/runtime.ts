@@ -7,6 +7,7 @@ import { contractAddress } from "../src/sources.js";
 import type { ReaderConfig } from "./manifest.js";
 import { observations, type AggregateError } from "./multicall.js";
 import { queries, type Observation, type ObservationQuery } from "./observations.js";
+import { routeWorker, type RouteProgress } from "./route-worker.js";
 import { readerStore, type StoreError } from "./store.js";
 import { verification, type Fetcher, type VerificationError, type VerifiedHead } from "./verification.js";
 
@@ -24,6 +25,8 @@ export interface ChainReader {
   verify(): Promise<SampleResult>;
   /** Internal, fixed read vocabulary. No HTTP handler consumes these inputs. */
   sample(input: readonly ObservationQuery[]): Promise<SampleResult>;
+  /** Drain only the typed PostgreSQL work bound to our verified head. */
+  routes(signal: AbortSignal): Promise<RouteProgress>;
   /** Observe listed stocks and known vault holdings at a shared hash. */
   poll(after?: Option<Address>): Promise<PollResult>;
 }
@@ -42,13 +45,17 @@ const stocks = z
 export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fetcher = fetch): ChainReader {
   const store = readerStore(config, pool);
   const check = verification(config, fetcher);
+  const worker = routeWorker(config, pool, fetcher);
+  let published: { head: VerifiedHead; startedAt: Date } | undefined;
   const batch = observations(config, fetcher);
   let pending: { key: string; task: Promise<SampleResult> } | undefined;
 
   async function run(input: ObservationQuery[]): Promise<SampleResult> {
     const startedAt = new Date();
     async function withdraw(failure: ReaderError): Promise<SampleResult> {
+      published = undefined;
       batch.clear();
+      worker.clear();
       const result = await store.invalidate(startedAt);
       return result.kind === "error" ? result : err(failure);
     }
@@ -68,6 +75,7 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
     }
     const proof = await store.publish(head, startedAt);
     if (proof.kind === "error") return proof;
+    published = { head, startedAt };
     if (!input.length) return ok({ head, observations: [] });
     const unique = [...new Map(input.map((query) => [JSON.stringify(query), query])).values()];
     const collected = await batch.collect(head, unique);
@@ -113,5 +121,20 @@ export function createChainReader(config: ReaderConfig, pool: Pool, fetcher: Fet
     if (sampled.kind === "error") return sampled;
     return vaults.kind === "error" ? vaults : ok({ ...sampled.value, nextVault: vaults.value.next });
   }
-  return { sample, poll, verify: () => sample([]) };
+  async function routes(signal: AbortSignal): Promise<RouteProgress> {
+    const current = published;
+    if (!current || Date.now() - current.startedAt.getTime() >= 15_000) return err({ code: "STALE_PROOF" });
+    return worker.drain(current.head, signal, async () => {
+      const verified = await check.recheck(current.head, true);
+      if (verified.kind === "error" && current === published) {
+        published = undefined;
+        batch.clear();
+        worker.clear();
+        const invalidated = await store.invalidate(current.startedAt);
+        if (invalidated.kind === "error") return invalidated;
+      }
+      return verified;
+    });
+  }
+  return { sample, poll, routes, verify: () => sample([]) };
 }

@@ -21,14 +21,14 @@ import { multicall3, timedOut, type Fetcher, type VerifiedHead } from "./verific
 export type AggregateError = { code: "INVALID_MULTICALL" | "RPC_TIMEOUT" | "RPC_UNAVAILABLE" | "CHAIN_MISMATCH" };
 type Read = { key: string; query: ObservationQuery; call: ReturnType<typeof compile> };
 type Entries = readonly { success: boolean; returnData: Hex }[];
-const aggregate = { abi: multicall3Abi, functionName: "aggregate3" } as const;
-const chainCheck = { target: multicall3, allowFailure: false, callData: "0x3408e470" } as const;
+export const aggregate = { abi: multicall3Abi, functionName: "aggregate3" } as const;
+export const chainCheck = { target: multicall3, allowFailure: false, callData: "0x3408e470" } as const;
 const batchSize = 48;
 const maxCalldata = 12_288;
 
 // Refuse a wrong count, trailing bytes, overlapping offsets or malformed
 // dynamic data. An empty subcall is unavailable, distinct from uint256(0).
-function decode(input: unknown, count: number): Result<Entries, AggregateError> {
+export function decodeAggregate(input: unknown, count: number): Result<Entries, AggregateError> {
   const invalid = err({ code: "INVALID_MULTICALL" } as const);
   if (!isHex(input) || input.length > 64_000 || input.length % 2 !== 0) return invalid;
   try {
@@ -97,7 +97,7 @@ export function observations(config: ReaderConfig, fetchFn: Fetcher = fetch) {
               { blockHash: head.hash, requireCanonical: true },
             ],
           });
-          const rows = decode(raw, reads.length);
+          const rows = decodeAggregate(raw, reads.length);
           if (rows.kind === "error") return rows;
           for (const [i, row] of rows.value.entries()) values.set(reads[i].key, measurement(reads[i].query, row));
           return ok(undefined);

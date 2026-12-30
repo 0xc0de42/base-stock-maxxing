@@ -47,12 +47,22 @@ const native = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
 const nativeHook = "0x5E320eA6278107968C119942E57d876c5F922AcC";
 const v4 = "0xE85A59c628F7d27878ACeB4bf3b35733630083a9";
 const v4Hook = "0xb429d62f8f3bFFb98CdB9569533eA23bF0Ba28CC";
-const attested = ["0x250c9FB2b411B48273f69879007803790A6AeA47", "0x9B84fcE5Dcd9a38d2D01d5D72373F6b6b067c3e1"];
-const registry = [
-  "0x732560fa1d1A76350b1A500155BA978031B53833",
-  "0x375C15db32D28cEcdcAB5C03Ab889bf15cbD2c5E",
-  "0x71cDc0bDF30F5601fb0ac80Cf1d20B771342C035",
-  "0x2A787b2362021cC3eEa3C24C4748a6cD5B687382",
+export const policyIssuers = {
+  v0: "0x250c9FB2b411B48273f69879007803790A6AeA47",
+  v1: "0x9B84fcE5Dcd9a38d2D01d5D72373F6b6b067c3e1",
+  v2: "0x732560fa1d1A76350b1A500155BA978031B53833",
+  v3: "0x375C15db32D28cEcdcAB5C03Ab889bf15cbD2c5E",
+  "v3 presale": "0x71cDc0bDF30F5601fb0ac80Cf1d20B771342C035",
+  "v3.1": "0x2A787b2362021cC3eEa3C24C4748a6cD5B687382",
+  v4,
+  v5: native,
+} as const;
+const attested: readonly string[] = [policyIssuers.v0, policyIssuers.v1];
+const registry: readonly string[] = [
+  policyIssuers.v2,
+  policyIssuers.v3,
+  policyIssuers["v3 presale"],
+  policyIssuers["v3.1"],
 ];
 
 function ordered(a: Address, b: Address) {

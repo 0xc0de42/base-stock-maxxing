@@ -1,7 +1,7 @@
-import { setTimeout as wait } from "node:timers/promises";
 import { none, type Option } from "@fusion/catalog-contracts";
 import type { Address } from "viem";
 import { parseReaderConfig } from "./manifest.js";
+import { routeWake } from "./route-wake.js";
 import { createChainReader } from "./runtime.js";
 import { openReaderPool } from "./store.js";
 
@@ -16,28 +16,43 @@ async function main(): Promise<void> {
   process.once("SIGTERM", () => stop.abort());
   process.once("SIGINT", () => stop.abort());
   const pool = openReaderPool(config.value, () => console.error("READER_DATABASE_IO"));
+  const wake = routeWake(config.value.databaseUrl, stop.signal, () => console.error("READER_LISTEN_IO"));
   try {
     const reader = createChainReader(config.value, pool);
     let nextSample = 0;
+    let nextHead = 0;
+    let verified = false;
     let after: Option<Address> = none();
     while (!stop.signal.aborted) {
+      await wake.subscribe();
       if (Date.now() >= nextSample) {
         const result = await reader.poll(after);
         if (result.kind === "error") console.error(result.error.code);
         else after = result.value.nextVault;
+        verified = result.kind === "ok";
+        nextHead = Date.now() + 5_000;
         nextSample = Date.now() + (after.kind === "some" ? 5_000 : config.value.valuationIntervalMs);
-      } else {
+      } else if (Date.now() >= nextHead) {
         const result = await reader.verify();
+        verified = result.kind === "ok";
+        nextHead = Date.now() + 5_000;
         if (result.kind === "error") console.error(result.error.code);
       }
-      try {
-        await wait(5_000, undefined, { signal: stop.signal });
-      } catch (cause) {
-        if (!stop.signal.aborted || !(cause instanceof Error) || cause.name !== "AbortError") throw cause;
+      if (verified) {
+        const result = await reader.routes(stop.signal);
+        if (result.kind === "error") {
+          console.error(result.error.code);
+          verified = false;
+          nextHead = Math.min(nextHead, Date.now() + 500);
+        } else {
+          if (result.value.writes) console.info("ROUTE_OBSERVATIONS", result.value);
+          if (result.value.more) continue;
+        }
       }
+      await wake.wait(Math.min(nextHead, nextSample) - Date.now());
     }
   } finally {
-    await pool.end();
+    await Promise.all([wake.close(), pool.end()]);
   }
 }
 

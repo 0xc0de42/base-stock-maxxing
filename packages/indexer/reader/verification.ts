@@ -67,10 +67,10 @@ export function verification(config: ReaderConfig, fetchFn: Fetcher = fetch) {
     return anchor.number === BigInt(pin.blockNumber) && anchor.hash === pin.blockHash;
   }
 
-  async function recheck(head: VerifiedHead): Promise<Result<void, VerificationError>> {
+  async function recheck(head: VerifiedHead, requireLatest = false): Promise<Result<void, VerificationError>> {
     try {
       if (!(await identity())) return err({ code: "FORK_IDENTITY_MISMATCH" });
-      const canonical = await client.getBlock({ blockNumber: head.number });
+      const canonical = requireLatest ? await client.getBlock() : await client.getBlock({ blockNumber: head.number });
       if (canonical.number !== head.number || canonical.hash !== head.hash || canonical.timestamp !== head.timestamp)
         return err({ code: "HEAD_CHANGED" });
       return ok(undefined);
