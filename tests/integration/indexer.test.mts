@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Pool } from "pg";
 import { z } from "zod";
+import { runDatabaseCommand } from "../../packages/indexer/db/activation.js";
 import { finishMetadata } from "../../backend/src/indexing/worker.js";
 import { deployV5, scopeId, shares, spent, type Creation } from "../../scripts/indexer/anvil.mjs";
 import { checkChain, progress, recordEvidence, verifyEffects } from "../../scripts/indexer/evidence.mjs";
@@ -34,7 +35,20 @@ test("V5 creation, durable Fusion recovery and canonical replacement", async (t)
   await record("deployment", { factory: deployment.address, start: anchor.blockNumber, hash: anchor.blockHash });
   const g1 = track(await startPonder(deployment, anvil.rpc, pg.urls.ponder, "g1"));
   const emptyHead = await client.getBlock();
-  requireOk(await pg.publish(await g1.ready(emptyHead.hash)));
+  const firstHead = await g1.ready(emptyHead.hash);
+  const activation = {
+    MIGRATOR_DATABASE_URL: pg.urls.migrator,
+    PONDER_DATABASE_URL: pg.urls.ponder,
+    PONDER_SQL_URL: g1.sqlUrl,
+    CHAIN_SCOPE_ID: scopeId,
+    INDEX_GENERATION_ID: "g1",
+    DATABASE_SCHEMA: firstHead.schema,
+  };
+  assert.deepEqual(await runDatabaseCommand("publish", { ...activation, INDEX_GENERATION_ID: "g2" }), {
+    kind: "error",
+    error: { code: "LOCAL_HEAD_UNAVAILABLE" },
+  });
+  requireOk(await runDatabaseCommand("publish", activation));
   const relay = track(await sqlRelay(g1.sqlUrl));
   const run = (mode?: Parameters<typeof startFusion>[3]) =>
     track(startFusion(pg.urls.fusion, relay.sqlUrl, "g1", mode));

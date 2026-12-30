@@ -9,7 +9,13 @@ RUN npm ci --no-audit --no-fund
 COPY packages/catalog-contracts ./packages/catalog-contracts
 COPY packages/indexer ./packages/indexer
 COPY backend/src/catalog/cstockListing.json ./backend/src/catalog/cstockListing.json
-RUN npm run build:indexer && npm run build:reader && npm prune --omit=dev --no-audit --no-fund
+RUN npm run build:indexer && npm run build:reader && npm run build:migrator && npm prune --omit=dev --no-audit --no-fund
+
+FROM base AS migrator
+COPY --from=build /app/backend/dist/migrator.mjs ./
+COPY --from=build /app/packages/indexer/db/*.sql ./
+USER node
+ENTRYPOINT ["node", "migrator.mjs"]
 
 FROM base AS reader
 COPY --from=build /app/backend/dist/reader.mjs ./reader.mjs

@@ -40,6 +40,18 @@ The [publisher](../../packages/indexer/db/migrate.ts) gives `migrator` access to
 
 The test worker restricts Node TCP connections to its PostgreSQL and Ponder endpoints. It reads indexed names and symbols without fetching IPFS, signing or submitting transactions. The fixture exercises one local factory. It does not test staging history, live Base, route registration, production network isolation or the socket mounts below. The [consumer settings](../../backend/src/indexing/settings.ts), [reader settings](../../packages/indexer/reader/settings.ts), [Ponder settings](../../packages/indexer/settings.ts) and [fork policy](../../backend/src/indexing/fork-policy.ts) define the candidate boundaries.
 
+## Database lifecycle
+
+`npm run build:migrator` packages the one-shot command and its SQL in `backend/dist`. The isolated `migrator` target of `docker/indexer.Dockerfile` runs the same bundle. Pass exactly one operation as an argument. Supply each operation its own protected environment. Keep these credentials out of the running web, API and wallet processes.
+
+| Command | Required settings | Effect |
+| --- | --- | --- |
+| `bootstrap` | `POSTGRES_URL` for the administrator and distinct 32-byte lowercase hex values for `PONDER_PASSWORD`, `MIGRATOR_PASSWORD`, `FUSION_PASSWORD` and `READER_PASSWORD` | Creates roles and schema ownership in a fresh database in one transaction. Existing roles cause a failure. Never run during restart or upgrade. |
+| `migrate` | `MIGRATOR_DATABASE_URL` | Applies pending numbered migrations under a lock before workers start. |
+| `publish` | `MIGRATOR_DATABASE_URL`, `PONDER_DATABASE_URL` for the same database, `PONDER_SQL_URL`, `DATABASE_SCHEMA`, `CHAIN_SCOPE_ID` and `INDEX_GENERATION_ID` | Reads the local head through private HTTP and checks its height and hash in the transaction that switches views. Missing or mismatched coverage leaves the previous publication in place. |
+
+Use a separate physical schema for each rebuild. Keep the previous schema and matching fork checkpoint available through verification. If the candidate is still indexing, wait for a committed local head and rerun only `publish`. A health response alone cannot authorize the switch.
+
 ## Independent chain reader
 
 Run the bundled worker with `node backend/dist/reader.mjs` in the isolated reader environment below. Supply `CHAIN_READER_MANIFEST` as strict JSON containing `profile`, the 64-hex public `runtimeGeneration`, ordered [local sources](../../packages/indexer/src/sources.ts), `multicallCodeHash` and `settlementCodeHash`. Use the field name `sources` for that array. Profiles `demo`, `dev` and `stage` require a `pin` with `blockNumber`, `blockHash` and `instance`, policy 1 on the active factory and Base USDC. The isolated `fixture` requires `instanceId` and a non-forked Anvil. The [worker](../../packages/indexer/reader/runtime.ts) checks chain 31337, instance, pin, deployment receipts, bindings and bytecode independently of Ponder. It rechecks canonical hashes before accepting samples.

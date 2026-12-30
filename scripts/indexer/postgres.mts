@@ -1,19 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
-import {
-  migrateConsumer,
-  publishChainViews,
-  type ChainPublication,
-  type MigrationError,
-} from "../../packages/indexer/db/migrate.js";
+import { runDatabaseCommand, type ActivationError } from "../../packages/indexer/db/activation.js";
+import { publishChainViews, type ChainPublication, type MigrationError } from "../../packages/indexer/db/migrate.js";
 
 export type FixtureError =
-  | MigrationError
+  | ActivationError
   | { code: "DOCKER_FAILED"; operation: string }
-  | { code: "INVALID_CONTAINER" | "INVALID_BINDING" | "POSTGRES_TIMEOUT" | "BOOTSTRAP_UNREADABLE" };
+  | { code: "INVALID_CONTAINER" | "INVALID_BINDING" | "POSTGRES_TIMEOUT" };
 
 export interface PostgresFixture {
   readonly containerId: string;
@@ -42,7 +37,10 @@ function docker(
 
 const password = () => randomBytes(32).toString("hex");
 
-async function initialize(containerId: string): Promise<Result<PostgresFixture["urls"], FixtureError>> {
+async function initialize(
+  containerId: string,
+  adminPassword: string,
+): Promise<Result<PostgresFixture["urls"], FixtureError>> {
   const port = docker("port", ["port", containerId, "5432/tcp"]);
   if (port.kind === "error") return port;
   if (!/^127\.0\.0\.1:[0-9]{1,5}$/.test(port.value)) return err({ code: "INVALID_BINDING" });
@@ -57,42 +55,19 @@ async function initialize(containerId: string): Promise<Result<PostgresFixture["
     await delay(150);
   }
 
-  let sql: string;
-  try {
-    sql = await readFile(new URL("../../packages/indexer/db/bootstrap.sql", import.meta.url), "utf8");
-  } catch {
-    return err({ code: "BOOTSTRAP_UNREADABLE" });
-  }
   const credentials = {
     ponder: password(),
     migrator: password(),
     fusion: password(),
     chain_reader: password(),
   };
-  // All four names are fixed here and the generated passwords are hex only.
-  for (const [role, secret] of Object.entries(credentials)) {
-    sql += `\nALTER ROLE ${role} PASSWORD '${secret}';`;
-  }
-  const bootstrap = docker(
-    "bootstrap",
-    [
-      "exec",
-      "-i",
-      containerId,
-      "psql",
-      "-X",
-      "--single-transaction",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-U",
-      "postgres",
-      "-d",
-      "indexer_fixture",
-      "-f",
-      "-",
-    ],
-    sql,
-  );
+  const bootstrap = await runDatabaseCommand("bootstrap", {
+    POSTGRES_URL: `postgresql://postgres:${adminPassword}@${port.value}/indexer_fixture`,
+    PONDER_PASSWORD: credentials.ponder,
+    FUSION_PASSWORD: credentials.fusion,
+    MIGRATOR_PASSWORD: credentials.migrator,
+    READER_PASSWORD: credentials.chain_reader,
+  });
   if (bootstrap.kind === "error") return bootstrap;
 
   const url = (role: keyof typeof credentials) =>
@@ -103,11 +78,12 @@ async function initialize(containerId: string): Promise<Result<PostgresFixture["
     fusion: url("fusion"),
     chain_reader: url("chain_reader"),
   };
-  const migrated = await migrateConsumer(urls.migrator);
+  const migrated = await runDatabaseCommand("migrate", { MIGRATOR_DATABASE_URL: urls.migrator });
   return migrated.kind === "error" ? migrated : ok(urls);
 }
 
 export async function startPostgres(): Promise<Result<PostgresFixture, FixtureError>> {
+  const adminPassword = password();
   const started = docker(
     "run",
     [
@@ -126,7 +102,7 @@ export async function startPostgres(): Promise<Result<PostgresFixture, FixtureEr
       "postgres:16-bookworm",
     ],
     "",
-    { POSTGRES_PASSWORD: password() },
+    { POSTGRES_PASSWORD: adminPassword },
   );
   if (started.kind === "error") return started;
   const containerId = started.value;
@@ -148,7 +124,7 @@ export async function startPostgres(): Promise<Result<PostgresFixture, FixtureEr
   }
   process.once("exit", cleanup);
 
-  const initialized = await initialize(containerId);
+  const initialized = await initialize(containerId, adminPassword);
   if (initialized.kind === "error") {
     const removed = remove();
     return removed.kind === "error" ? removed : initialized;
