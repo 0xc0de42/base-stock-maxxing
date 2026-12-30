@@ -74,7 +74,7 @@ export async function statusRead(target: string, handlers: StatusHandlers, signa
   if (current.kind === "error")
     return ok(Response.json({ status: "unavailable", network: "fork", ...current.error }, { status: 503 }));
   // Explicit projection keeps the private deployment evidence out of both status listeners.
-  const { runtime, indexGeneration, coverage, capabilities, jobs } = current.value;
+  const { runtime, indexGeneration, coverage, capabilities, jobs, routes } = current.value;
   const common = {
     version: runtime.version,
     generation: runtime.generation,
@@ -84,7 +84,9 @@ export async function statusRead(target: string, handlers: StatusHandlers, signa
     capabilities,
   };
   return ok(
-    Response.json(health ? { ...common, status: "ok", catalogProtocolVersion: 1, jobs } : { ...runtime, ...common }),
+    Response.json(
+      health ? { ...common, status: "ok", catalogProtocolVersion: 1, jobs, routes } : { ...runtime, ...common },
+    ),
   );
 }
 

@@ -5,6 +5,7 @@ import type { PublicRuntime } from "../../../packages/fusion-read/src/publicRunt
 import type { ExpectedDeployment } from "./config.js";
 import { consumerKey, transaction, type Store } from "./database.js";
 import type { IndexedContext } from "./features.js";
+import type { RouteProgress } from "./launches.js";
 import { hash, uint, type Outcome } from "./model.js";
 
 interface Coverage {
@@ -19,6 +20,9 @@ export interface IndexedStatus {
   readonly indexGeneration: string;
   readonly coverage: Coverage;
   readonly capabilities: { routeCheck: true; routeRegistration: boolean };
+  readonly routes?:
+    | { status: "observed"; progress: RouteProgress }
+    | { status: "unavailable"; code: "COVERAGE_GAP" | "INDEX_UNAVAILABLE" };
   readonly jobs?: { oldestPendingBlock: Option<number>; failures: number };
 }
 export type Unavailable = { code: "FORK_UNAVAILABLE" | "INDEX_UNAVAILABLE" } | { code: "INDEXING"; coverage: Coverage };

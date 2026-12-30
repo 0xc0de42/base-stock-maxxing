@@ -3,10 +3,11 @@ import { err, none, ok, some, type RouteStatus } from "@fusion/catalog-contracts
 import listing from "../catalog/cstockListing.json" with { type: "json" };
 import type { FusionHandlers } from "../http/fusion.js";
 import type { ExpectedDeployment } from "./config.js";
-import type { Store } from "./database.js";
+import { transaction, type Store } from "./database.js";
 import type { IndexedContext, IndexedFeatures } from "./features.js";
 import type { ForkClient } from "./fork-client.js";
-import { jobProgress, verifiedHead } from "./health.js";
+import { jobProgress, verifiedHead, type IndexedStatus } from "./health.js";
+import { routeProgress } from "./launches.js";
 import { routeStatus, selectRoute, updateVerifier } from "./routes/status.js";
 
 const stocks = new Set(listing.stocks.map(({ address }) => address.toLowerCase()));
@@ -50,9 +51,23 @@ export function indexedHandlers(
       if (detail === "runtime") return ok(status);
       const jobs = await jobProgress(context.store);
       if (jobs.kind === "error") return err({ code: "INDEX_UNAVAILABLE" });
+      // A disabled or lagging Base source cannot suppress the local runtime.
+      // Count only checks at this head. Do not report unknown coverage as zero.
+      const routes =
+        coverage.base.kind === "none"
+          ? err({ code: "COVERAGE_GAP" } as const)
+          : await transaction(context.store, (db) => routeProgress(context, db));
+      const routeReport: NonNullable<IndexedStatus["routes"]> =
+        routes.kind === "ok"
+          ? { status: "observed", progress: routes.value }
+          : {
+              status: "unavailable",
+              code: routes.error.code === "COVERAGE_GAP" ? "COVERAGE_GAP" : "INDEX_UNAVAILABLE",
+            };
       const { oldestPendingBlock, failures } = jobs.value;
       return ok({
         ...status,
+        routes: routeReport,
         jobs: { failures, oldestPendingBlock: oldestPendingBlock === null ? none() : some(oldestPendingBlock) },
       });
     },

@@ -280,6 +280,8 @@ test("bundled direct API reconciles a quiet deployment without RPC and closes on
   assert.equal(health.status, "ok");
   assert.equal(health.coverage.scheduled.value.throughBlock, 7);
   assert.equal(health.coverage.base.kind, "none");
+  assert.deepEqual(health.routes, { status: "unavailable", code: "COVERAGE_GAP" });
+  assert.equal("routes" in published, false);
   assert.deepEqual(health.jobs, { oldestPendingBlock: { kind: "none" }, failures: 0 });
   const selection = { factory: contracts.factory, executor: contracts.executor, token: hex(123, 20), chainId: 31337 };
   const post = (operation: string, body: unknown) =>
