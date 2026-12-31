@@ -1,0 +1,85 @@
+# CI optimization implementation plan
+
+**Baseline** · 31 December 2026 · `master` at `c66b1a7`
+
+Aim for a median of **five minutes to the release gate for presentation-only PRs** and **eight minutes for full validation**. Reduce summed runner time by 30% for comparable PR updates. These are targets. Keep `Release checks` as the stable gate and preserve validation of wallet, transaction, contract and deployment behavior.
+
+This PR adds the plan only. Ship each numbered change separately. Update the [CI architecture guide](../architecture/CI-CD.md) alongside each behavior change.
+
+## What the measurements show
+
+PR #41 had identical frontend and browser-test files in the [earlier run](https://github.com/investifi/base-stock-maxxing/actions/runs/52773943833) and the [later run](https://github.com/investifi/base-stock-maxxing/actions/runs/52896521891).
+
+| Measure | Earlier | Later | Observed reduction |
+| --- | ---: | ---: | ---: |
+| Summed job time | 20m 13s | 15m 29s | 4m 44s (23.4%) |
+| Workflow start to finish | 13m 41s | 12m 07s | 1m 34s (11.4%) |
+| Time to release gate completion | 13m 11s | 11m 39s | 1m 32s |
+
+The earlier gate failed during preview publication. The later run passed with credential-free desktop and mobile checks. Runner and cache variability contributed to the difference. Both runs executed all integration groups.
+
+The later run proposed only `chain` and `runtime`. The other three groups and their exclusive setup took 332 seconds on the sequential integration runner. Removing those steps would have brought the gate to about **6m 07s** if all other timings held. This estimate applies to that run alone. In a replay of 20 historical updates, 19 still selected all groups because they changed broad inputs or the selector itself.
+
+## 1. Restore staging reliability and enforce the gate
+
+- [ ] Inspect the [initial AWS authorization failure](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/job/163780090209) and the [retry that reached host preflight](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/job/163780858885). Verify the intended repository, master ref and audience without broadening the role trust.
+- [ ] Split the compound host check in [staging-release.mts](../../scripts/deploy/staging-release.mts) into separately diagnosed checks for an active transaction, required volumes, Compose environment and executable Anvil binary. Return stable error codes without printing credentials or host configuration.
+- [ ] Exercise each failure in deployment fixtures. Verify that failures prevent activation and temporary access is closed. Confirm a successful rollout records the exact deployed SHA after smoke checks.
+- [ ] Verify `Release checks` appears on docs-only, mixed, fork and full PRs. Confirm a missing or cancelled selected check fails it. Then require this stable check on protected `master`. Leave optional previews and conditional job names out of the required set.
+
+Keep deployment skipping disabled during diagnosis. If a guard fails, stop rollout and follow the existing recovery procedure. Never clear a transaction marker solely to unblock CI.
+
+## 2. Enable integration filtering incrementally
+
+The [selector](../../scripts/ci/change-selection.mts) already logs proposed and actual groups. The repository variable `CI_FILTER_GROUPS` lists groups **eligible to skip** when unaffected. An unset variable keeps all groups for an integration job.
+
+| Stage | Variable value | Evidence required before advancing |
+| --- | --- | --- |
+| Observe | Unset | Compare proposed and actual groups against the complete merge diff and suite imports. |
+| Reader | `["reader"]` | Frontend-only runs can skip launch history. Reader, pricing and launch changes still exercise it. |
+| Database | `["reader","database"]` | Schema, ingestion and replay changes retain database coverage. |
+| Further groups | Add one reviewed group at a time | Demonstrate that wallet, approval, RPC, execution, journal and API changes retain all relevant tests. |
+
+- [ ] Replay mixed changes, deletions and cross-area renames. Keep all groups for shared inputs, selector changes, unknown paths, master, weekly and full manual runs.
+- [ ] Check at least one affected and one unaffected hosted PR per stage against full validation of the same revision. Inspect discrepancies before advancing. A [frontend PR](https://github.com/investifi/base-stock-maxxing/actions/runs/52908072657/job/163800440780) failed its runtime contract test on the first attempt, so keep that coverage and investigate the retry separately.
+- [ ] Verify the [evidence checker](../../scripts/ci/integration-evidence.mts) and PR report agree on intentional skips. Missing, failed or cancelled selected steps must prevent release.
+
+**Rollback** · Clear the variable on the first missed dependency, restore full validation and add a regression test before reenabling that group.
+
+## 3. Shorten the full validation path
+
+[PR #44](https://github.com/investifi/base-stock-maxxing/actions/runs/52898432397) spent 9m 15s in integration after waiting for other jobs. The [next master run](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096) spent 201 seconds on launch history and 106 seconds on the chain journal.
+
+- [ ] Profile [launch fixtures](../../tests/integration/indexer-launches.test.mts) by setup, history ingestion, verification and restart. Reuse deterministic inputs where isolation permits. Preserve empty-hour, restart, reorg and complete-history cases on affected PRs.
+- [ ] Trial three jobs in [Validate](../../.github/workflows/validate.yml) covering chain and runtime, database and recovery, and reader and wallet. Start independent work after selection. Retain actual build prerequisites, isolate databases and ports, and avoid installing unused tooling.
+- [ ] Give each job separate evidence per run attempt. Update artifact downloads, the report, weekly prerequisites and the release gate together. Exercise each group alone, all together, cancellation and missing evidence.
+- [ ] Compare both elapsed and summed job time with the single-runner baseline. Keep the split only if it shortens the critical path without wiping out compute savings. Otherwise restore the shared runner and keep filtering.
+
+## 4. Reduce background work and cache churn
+
+- [ ] Change the [preview sweep](../../.github/workflows/expire-previews.yml) from every five minutes to hourly if the longer cleanup window is acceptable. This reduces scheduled opportunities from 8,640 to 720 per 30 days. Keep immediate close and supersession cleanup. A three-hour preview may persist for nearly four hours plus scheduler delay.
+- [ ] Test two open PRs, a reopened PR, protected aliases, untagged deployments and API errors. Restore the original cadence if expiration requirements are missed.
+- [ ] Track cache bytes, eviction, hits and cold build duration daily for seven days. The audit observed 10.45 GiB across 661 entries. Verify PRs never export Docker caches and master retains separate scopes. Investigate obsolete PR caches before removing anything. Target less than 9 GiB without slowing cold builds.
+- [ ] Preserve publication of the exact validated master image. Compare a clean build and a warm build before changing cache export policy again.
+
+## 5. Skip verified documentation-only releases
+
+- [ ] Compare the GitHub rollout marker against the deployed revision and confirm this workflow is the only staging writer. Enable `CI_SKIP_DOCS_DEPLOY=true` only after those checks pass.
+- [ ] Test consecutive docs merges, a docs merge after a failed runtime push, missing history, a retry, overlapping pushes and rollback. Only a nonempty docs-only diff from the verified ancestor may skip release. Full master validation stays enabled.
+- [ ] Confirm vendor checks, image upload, gate expectations and rollout all use the same decision. Clear the variable before manual staging changes or if the recorded SHA becomes unreliable.
+
+## Verification and follow-up
+
+Run these checks from a fresh checkout for implementation PRs, plus the affected integration suites and Docker targets. For this documentation-only change, the source layout and link check suffices after the root install.
+
+```sh
+npm run setup
+npm run validate -- tooling
+node --import ./scripts/register.mjs --test tests/ci/*.test.mts
+actionlint
+git diff --check
+```
+
+Compare 20 PR updates before and after rollout by changed area. Record sample size, median and p90 time from workflow creation to gate completion, queue delay, summed job time including retries, cancellations, preview count and deployment outcome. Separate successful gate timings from failures. Flag small samples and review any missing checks before claiming savings.
+
+Keep GitHub Actions for the current rollout. Reconsider a Vercel CI pilot only if frontend checks remain on the critical path after filtering. Trial one deterministic task alongside GitHub without deploying, compare cost and cache behavior, and require identical failure detection before changing any required check.
