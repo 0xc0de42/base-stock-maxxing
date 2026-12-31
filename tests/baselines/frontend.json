@@ -2007,14 +2007,14 @@
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "a stalled node exhausts capacity, times out before or after headers and releases all slots",
+      "name": "a short request deadline prevents even the first local retry",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "a transient local wallet fence retries only the validated read, leaving capacity errors to the caller",
+      "name": "a stalled node exhausts capacity, times out before or after headers and releases all slots",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2071,6 +2071,13 @@
     {
       "file": "live-rpc-proxy.test",
       "name": "out-of-order replies preserve pending receipts and simulation revert data",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "receipt reads recover after consecutive local fork checks and leave capacity errors to the caller",
       "nesting": 0,
       "skip": false,
       "todo": false
