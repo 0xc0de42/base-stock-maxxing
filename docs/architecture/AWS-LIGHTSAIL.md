@@ -64,10 +64,53 @@ state bucket, and confirmation that the bundle and blueprint are available in
 the selected region. Infrastructure provisioning alone is not a completed AWS
 migration and does not authorize GCP teardown.
 
+## Proposed migration to compute-optimized Lightsail
+
+The staging target is the **$42/month Linux compute-optimized bundle** in
+Tokyo (`ap-northeast-1`), with public IPv4, 2 dedicated vCPUs, 4 GB RAM,
+160 GB SSD and 5 TB transfer. The current `medium_3_0` costs $24/month
+with 2 burstable vCPUs, 4 GB RAM and 80 GB SSD. The steady-state increase
+is $18/month, excluding temporary host overlap and backups. See [AWS pricing](https://aws.amazon.com/lightsail/pricing/)
+and [dedicated CPU performance](https://aws.amazon.com/about-aws/whats-new/2026/04/lightsail-compute-optimized-instances/).
+The goal is sustained CPU capacity for the indexed runtime. Application
+throughput and memory headroom still need measurement on a populated fork.
+
+### Terraform and cutover boundaries
+
+Both bundles pass the current CPU and RAM check. Resolve the active Linux
+IPv4 compute-optimized bundle ID with `aws lightsail get-bundles --region ap-northeast-1`
+before implementation. Pin that ID in Terraform and assert it in the
+[mocked plan](../../infra/aws/lightsail/tests/instance.tftest.hcl). Verify
+the Ubuntu 24.04 blueprint and compatibility with the pinned images and Anvil
+binary in the target zone.
+
+Lightsail [changes plans by creating a new instance](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-right-size-instance.html).
+Provision a separately named host alongside `fusion-staging-tokyo` with its
+own Terraform resource and restricted firewall. Keep deletion protection on
+the source and the existing [static IP](../../infra/aws/lightsail/network.tf).
+The initial plan must leave the IP attachment and source untouched.
+
+During the maintenance window, suspend releases, restarts and seed writers
+under the deployment lease. Drain traffic and stop the source cleanly.
+Transfer one consistent offline copy of PostgreSQL, chain, cache, binding,
+runtime, identity, operations journals and Caddy data with the matching release
+and checkpoint evidence. Verify the copies and ownership on the isolated target.
+Use an explicit operator handoff for the changed host and volume identities.
+Do not replay a source host's clean reboot record on another machine.
+
+Keep the source stopped. Verify the fork, indexed state and API locally before
+moving the existing static IP attachment. Update the Terraform outputs,
+instance-scoped deployment permissions, verified SSH host key and host references
+in both [release](../../.github/workflows/deploy-lightsail.yml) and
+[restart](../../.github/workflows/staging-anvil.yml) workflows together.
+Check both DNS records, TLS, authenticated API and restricted wallet RPC before
+resuming writes. A failed check keeps traffic blocked for operator review.
+Retire the old host separately after acceptance. [Stopped instances](https://aws.amazon.com/lightsail/faq/) still incur
+charges.
+
 ## Proposed host provisioning and startup
 
-This design keeps the existing instance, bundle, storage, static IP and firewall.
-It describes future startup behavior. The [manual restart policy](LIGHTSAIL-DEPLOYMENT.md#no-automatic-anvil-restart)
+The [manual restart policy](LIGHTSAIL-DEPLOYMENT.md#no-automatic-anvil-restart)
 still applies today. The [stage overlay](../../deploy/compose.stage.yaml) disables
 Anvil restarts while the other five services use `unless-stopped`. Docker can
 therefore attempt to restart clients before their fork exists.
@@ -76,7 +119,7 @@ therefore attempt to restart clients before their fork exists.
 
 | Owner | Responsibility |
 | --- | --- |
-| Terraform | Supply a reviewed, secret-free launch script through Lightsail user data when creating a host. Keep deletion protection and the existing resource identities. |
+| Terraform | Supply a reviewed, secret-free launch script through Lightsail user data when creating the target. Preserve deletion protection and static IP ownership. |
 | Cloud-init | Install Docker Engine and Compose, configure log rotation, create the host accounts and persistent directories, and install the boot unit and volatile directory rules. Record the installed configuration version only after verification. |
 | Deployment operator | Supply role credentials, the verified Anvil binary, authorized release metadata and persistent state through the existing private handoff. The first indexed cutover remains explicit. |
 | systemd | Run one startup and shutdown coordinator after mounted storage, networking and Docker are available. Report readiness or a specific failure to the journal without printing secrets. |
