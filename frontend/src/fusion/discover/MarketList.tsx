@@ -36,6 +36,7 @@ import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, ViewToggle } from "./MarketToolbar";
 import { MarketCardDetail, MarketRowDetail } from "./MarketRowDetail";
 import { useExpandedRow } from "./useExpandedRow";
+import { useHoldings } from "./useHoldings";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 import { QuickBuyReviewFailure } from "./QuickBuyReviewFailure";
 import type { QuickBuySettings } from "./quickBuySettings";
@@ -166,6 +167,8 @@ export function MarketList({
     track: scope === "all",
     resetKey: `${JSON.stringify(query.kind === "ok" ? query.value : null)}:${scope}:${view}`,
   });
+  const visible = rows.slice(geometry.start, geometry.end);
+  const holdings = useHoldings(deployment, visible, expanded.open);
   const failed = data.state.status === "failed";
   const sorts = discoverSorts(data, sort);
   const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
@@ -519,7 +522,7 @@ export function MarketList({
             )}
           >
             {geometry.padTop ? <li aria-hidden="true" style={{ height: geometry.padTop, border: 0 }} /> : null}
-            {rows.slice(geometry.start, geometry.end).map((row) => {
+            {visible.map((row) => {
               const address = rowAddress(row),
                 symbol = row.metadata.symbol,
                 name = row.metadata.name;
@@ -580,7 +583,7 @@ export function MarketList({
                           data-fusion-card-more=""
                           className={cx("absolute inset-x-0 top-full border border-t-0", SURFACE)}
                         >
-                          <MarketCardDetail ui={ui} row={row} deployment={deployment} closing={isClosing} />
+                          <MarketCardDetail ui={ui} row={row} assets={holdings} closing={isClosing} />
                         </div>
                       ) : null}
                     </div>
@@ -651,7 +654,7 @@ export function MarketList({
                   {star(row, "left-2 top-1/2 lg:top-[33px]")}
                   {isOpen || isClosing ? (
                     <div className="hidden lg:col-start-2 lg:col-end-[-1] lg:block">
-                      <MarketRowDetail ui={ui} row={row} deployment={deployment} closing={isClosing} />
+                      <MarketRowDetail ui={ui} row={row} assets={holdings} closing={isClosing} />
                     </div>
                   ) : null}
                   {feedback(row)}

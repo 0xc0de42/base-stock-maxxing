@@ -55,6 +55,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Local identity uploads and reads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` and `identityRead.ts` |
 | Removed approval check | `app/api/local-approval-repair/` with `src/fusion/live/server/approvalRemoval.ts` |
 | Immediate selection and draft eligibility | `src/fusion/index/useIndexBasketEligibility.ts` and `src/fusion/assets/useAssetData.ts` |
+| Names and images of what listed markets hold, loaded before a market opens. Each asset is read once per deployment | `src/fusion/assets/holdings.ts` with `src/fusion/discover/useHoldings.ts` |
 | Asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |
 
 The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. The indexed picker adds ready tokens locally. Final review checks executable amounts at the current head. Factory registration determines which portfolios appear in Fusion discovery.

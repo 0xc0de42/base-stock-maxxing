@@ -179,6 +179,7 @@ async function open(contents: string, broken: string[] = [], pathname = "/", wal
     if (url.pathname === "/api/config") return route.fulfill({ json: deployment });
     if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
     if (url.pathname === "/script.js") return route.fulfill({ contentType: "text/javascript", body: contents });
+    if (/^\/cstocks\/[a-f0-9]{64}\.png$/.test(url.pathname)) return route.fulfill({ path: path.join(frontend, "public", url.pathname) });
     if (path.extname(url.pathname)) return route.fulfill({ status: 404 });
     return route.fulfill({ contentType: "text/html",
       body: `<!doctype html><html><head><style>${css}</style></head><body><div id="fusion-preview-root"></div><script src="/script.js"></script></body></html>` });
@@ -838,6 +839,39 @@ async function rowsOpenOnHover() {
   await close([]);
 }
 
+/** The names and images of what a market holds are loaded before it opens, so opening one waits for nothing. */
+async function detailsAreReady() {
+  const { page, close } = await open(preview);
+  const loaded = () => page.evaluate(() =>
+    performance.getEntriesByType("resource").filter(({ name }) => name.includes("/cstocks/")).length);
+  await expect(markets(page).first()).toBeVisible();
+  await expect.poll(loaded).toBeGreaterThan(0);
+  for (const view of ["List", "Grid"]) {
+    await page.mouse.move(2, 2);
+    await page.getByRole("button", { name: view, exact: true }).click();
+    await expect(page.locator("#markets [data-fusion-reveal]")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    const before = await loaded();
+    // What the details hold in the moment they are added, before anything could have arrived.
+    const first = page.evaluate(() => new Promise<{ text: string; images: string[] }>((done) => {
+      new MutationObserver((_, observer) => {
+        const details = document.querySelector("#markets [data-fusion-reveal=open] ul");
+        if (!details) return;
+        observer.disconnect();
+        done({ text: details.textContent ?? "", images: [...details.querySelectorAll("img")].map((image) => image.src) });
+      }).observe(document.body, { childList: true, subtree: true });
+    }));
+    // The fifth market holds stocks that have a logo.
+    await markets(page).nth(4).hover({ position: { x: 20, y: 20 } });
+    const { text, images } = await first;
+    assert.match(text, /%/);
+    assert.doesNotMatch(text, /0x/, `${view}: names are there`);
+    assert(images.length, `${view}: images are there`);
+    assert.equal(await loaded(), before, `${view}: no image is requested on hover`);
+  }
+  await close([]);
+}
+
 /** Pages and tabs slide in from their side while the shell stays put, and nothing done during a slide is lost. */
 async function pagesSlide() {
   const { page, close } = await open(preview);
@@ -891,6 +925,7 @@ const cases: Record<string, () => Promise<void>> = {
   "shortcuts": shortcutsReachEveryList,
   "market bar": marketBarFloats,
   "row details": rowsOpenOnHover,
+  "row details are ready": detailsAreReady,
   "page slides": pagesSlide,
   "ticker": () => failsInPlace("AssetTicker", "ticker", (page) => page.getByLabel("Latest markets", { exact: true })),
   "stats": () => failsInPlace("AssetDiscoverStats", "stats", (page) => page.locator("[data-fusion-vault-total]")),

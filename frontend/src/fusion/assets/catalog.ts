@@ -9,6 +9,7 @@ import {
 } from "@fusion/catalog-contracts";
 import { logger } from "../../config/logger";
 import { assetQueryKey, type AssetClient, type AssetClientError } from "./client";
+import { createAssetHoldings } from "./holdings";
 import { createAssetStore, type AssetStore } from "./store";
 
 const MAX_INACTIVE_QUERIES = 12;
@@ -56,6 +57,7 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
   function restart() {
     stopSeed();
     seeded = false;
+    holdings.reset();
     for (const { store } of [...entries.values()]) {
       store.pause();
       store.reset();
@@ -89,6 +91,8 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
       return result;
     },
   };
+
+  const holdings = createAssetHoldings(scoped);
 
   function entryFor(query: AssetLoadQuery): Entry {
     const key = assetQueryKey(query);
@@ -234,6 +238,7 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
     },
     check: tick,
     client: scoped,
+    holdings,
   };
 }
 export type AssetCatalog = ReturnType<typeof createAssetCatalog>;
