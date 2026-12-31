@@ -37,6 +37,7 @@ async function upload(directory: string, bindings: VercelBindings, context: Prev
   for (const name of ["PATH", "HOME", "TMPDIR", "TMP", "TEMP"])
     if (process.env[name] !== undefined) env[name] = process.env[name];
   const args = ["deploy", "--prebuilt", "--environment=preview", "--yes", "--scope", bindings.orgId,
+    "--meta", "prPreviewPolicy=fixture-3h-v1", "--meta", `previewPR=${context.pullRequest}`,
     "--meta", `fusionCommitSha=${context.sourceSha}`, "--meta", "fusionEnvironment=PREVIEW",
     "--meta", `fusionHeadSha=${context.headSha}`, "--meta", `fusionPullRequest=${context.pullRequest}`,
     "--meta", `githubCommitSha=${context.sourceSha}`, "--env", "ENV=PREVIEW",
@@ -213,7 +214,7 @@ async function main(): Promise<Result<void, PreviewError>> {
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
       `## Fusion PR preview\n\n[Open the tested frontend preview](${candidate.value.url})\n\n` +
       `PR #${context.value.pullRequest}; tested merge commit \`${context.value.sourceSha}\`; feature head \`${context.value.headSha}\`.\n\n` +
-      `Fixed sample data; wallet and transactions disabled; no backend, fork or RPC. Existing Google Fonts remain a public styling dependency.\n\n` +
+      `Expires after three hours or when replaced. Uses sample data with no backend, fork or RPC. Existing Google Fonts remain a public styling dependency.\n\n` +
       `Desktop/mobile fixture and read-only checks passed on the runner. All ${manifest.value.files.length} published static files match the tested bytes. Direct root, launch and GRAD7 detail routes serve the tested entry with the required CSP. Vercel project access protection remains unchanged.\n`);
     console.log(JSON.stringify({ check: "preview-publication", status: "passed", sourceSha: context.value.sourceSha,
       headSha: context.value.headSha, pullRequest: context.value.pullRequest, deploymentId: candidate.value.id,

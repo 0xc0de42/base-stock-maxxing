@@ -8,7 +8,7 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | Event | Behavior |
 | --- | --- |
 | Feature branch push without an open PR | No Actions CI run. |
-| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)), including the frontend fixture preview when frontend inputs change. Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
+| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)), with a preview only for changes affecting the frontend. Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
 | Push to `master` | Run every validation job and vendor access for the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Every validation job and Base fork acceptance, without vendor access; opens a weekly report issue. It cannot deploy staging. |
 | Manual `Restart staging Anvil` dispatch on `master` | Handles the [first cutover](INDEXER-CUTOVER.md), `upstream`, `config`, `version` and `recover` ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
@@ -25,7 +25,7 @@ selected job must succeed and an unselected job must be skipped. It fails when
 job selection fails, or when a selected job fails, is cancelled or is skipped
 (for example after a failed prerequisite). Vendor access is selected only for
 master pushes, Base fork acceptance only for weekly runs, and the fixture
-preview only for PRs that change frontend inputs. Fork PRs select the preview
+preview for PRs with frontend inputs. Fork PRs with frontend inputs select the preview
 but cannot run it, so their gate fails, as before.
 Branch protection is not configured by this change. A successful check is
 evidence for its exact tested revision; it is not permission to deploy a
@@ -37,15 +37,15 @@ different commit.
 complete PR is classified, not only its latest push. `scripts/ci/change-selection.mts`
 maps paths to jobs; every other event selects every job. Any path no rule names
 (workflows, root package or TypeScript configuration, shared test helpers, the
-script runner) and an empty diff select every job. Tooling always runs because
+script runner) and an empty diff select all validation jobs. Publication is filtered separately. Tooling always runs because
 it checks repository layout and type checks every script and test.
 
-| Changed path | Jobs, besides tooling |
+| Changed path | Jobs besides tooling and the PR preview |
 | --- | --- |
 | `backend/`, `packages/indexer/`, `scripts/indexer/`, `tests/unit/indexing/` | Backend, integration, image |
-| `frontend/` | Frontend, integration, image, preview |
+| `frontend/` | Frontend, integration, image |
 | `contracts/`, `scripts/contracts/` | Contracts, audit, frontend (committed ABIs), integration, image |
-| Other `packages/` | Backend, frontend, integration, image, preview |
+| Other `packages/` | Backend, frontend, integration, image |
 | `scripts/demo/`, `scripts/deploy/`, `deploy/`, `docker/`, `tests/integration/` | Integration, image |
 | `infra/` | Terraform |
 | `docs/`, root Markdown | None |
@@ -236,11 +236,35 @@ The [historical baseline run](https://github.com/investifi/base-stock-maxxing/ac
 checked HTTP, chain 31337 and desktop/mobile behavior without moving the
 alias. It establishes neither the source commit nor the indexed deployment.
 
+## Temporary PR previews
+
+The complete PR diff must touch frontend inputs, a shared frontend package,
+the root dependency manifests or the frontend build script. Documentation,
+tests, server routes and backend-only changes skip publication. A new push
+cancels pending work for that PR. Closing or merging triggers cleanup for
+that PR only. A second check after uploading handles a close during deployment.
+
+To restart an expired preview, open the latest **Validate** run for the current
+open PR in Actions and select **Re-run all jobs**. If its merge revision has
+changed, reopen the PR to request a fresh build. The new ready deployment
+starts another three-hour window.
+
+Each eligible same-repository PR build tags its static deployment with
+`prPreviewPolicy=fixture-3h-v1` and the PR number. The newest ready build
+per project replaces earlier tagged previews, even across different PRs.
+The three hours start at Vercel's ready timestamp. A scheduled job on master
+checks Fusion and Investifi every five minutes. GitHub may delay or skip runs,
+so deletion is best effort. Run **Expire tagged PR previews** manually if needed.
+Monitor failures and keep the schedule enabled while either publisher is active.
+The token must have access to both projects. Never promote a tagged build.
+The job checks deployment details again and refuses production targets, staging
+aliases and custom domains. Existing untagged deployments remain untouched.
+
 ## Frontend fixture preview
 
 `ENV=PREVIEW` selects a separate static entry that mounts the same Fusion view
 as staging over an in-memory sample market. The reusable preview workflow runs for
-same-repository PRs and must pass before that PR's release gate succeeds. It
+eligible same-repository PRs and must pass before that PR's release gate succeeds. It
 does not inherit staging backend or RPC credentials. Ordinary Vercel Git
 previews are not evidence of this frontend-only profile.
 

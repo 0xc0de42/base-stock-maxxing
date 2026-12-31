@@ -255,7 +255,7 @@ export function renderReport(inputs: ReportInputs): string {
   const commit = `${inputs.serverUrl}/${inputs.repository}/commit/${inputs.sha}`;
   const context = inputs.pullRequest.kind === "some" ? `PR #${inputs.pullRequest.value} · ` : "";
   const links = [
-    ...(inputs.previewUrl.kind === "some" ? [`[Test preview](${inputs.previewUrl.value}) (fixture data, wallet disabled)`] : []),
+    ...(inputs.previewUrl.kind === "some" ? [`[Test preview](${inputs.previewUrl.value}) (fixture data, wallet disabled, expires after 3 hours or when replaced)`] : []),
     `[fusion-stg](${STAGING_URL}) (staging, runs the latest master release)`,
   ];
   const lines = [
