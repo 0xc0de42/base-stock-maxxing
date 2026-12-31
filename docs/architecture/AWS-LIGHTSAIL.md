@@ -75,7 +75,7 @@ and [dedicated CPU performance](https://aws.amazon.com/about-aws/whats-new/2026/
 The goal is sustained CPU capacity for the indexed runtime. Application
 throughput and memory headroom still need measurement on a populated fork.
 See the [customer demo handoff](../maintenance/CUSTOMER-DEMO.md) for staging
-frontend ownership, seed recovery and independent Netlify publication.
+frontend ownership, reproducible population and customer access.
 
 ### Terraform and cutover boundaries
 
@@ -92,23 +92,39 @@ own Terraform resource and restricted firewall. Keep deletion protection on
 the source and the existing [static IP](../../infra/aws/lightsail/network.tf).
 The initial plan must leave the IP attachment and source untouched.
 
-During the maintenance window, suspend releases, restarts and seed writers
-under the deployment lease. Drain traffic and stop the source cleanly.
-Transfer one consistent offline copy of PostgreSQL, chain, cache, binding,
-runtime, identity, operations journals and Caddy data with the matching release
-and checkpoint evidence. Verify the copies and ownership on the isolated target.
-Use an explicit operator handoff for the changed host and volume identities.
-Do not replay a source host's clean reboot record on another machine.
+### Fresh staging installation
 
-Keep the source stopped. Verify the fork, indexed state and API locally before
-moving the existing static IP attachment. Update the Terraform outputs,
-instance-scoped deployment permissions, verified SSH host key and host references
-in both [release](../../.github/workflows/deploy-lightsail.yml) and
-[restart](../../.github/workflows/staging-anvil.yml) workflows together.
-Check both DNS records, TLS, authenticated API and restricted wallet RPC before
-resuming writes. A failed check keeps traffic blocked for operator review.
-Retire the old host separately after acceptance. [Stopped instances](https://aws.amazon.com/lightsail/faq/) still incur
-charges.
+Build a Fusion-only host with empty volumes and a new release identity.
+Carry over no database, fork files, credentials, journals, application data
+or other workloads. Record the chosen Base block and hash, release SHA,
+image digests and seed inputs so a second isolated installation can be
+compared against the first. The [demo acceptance checks](../maintenance/CUSTOMER-DEMO.md)
+must demonstrate reproducibility before the address moves.
+
+The existing [indexed cutover](INDEXER-CUTOVER.md) expects previous state.
+A new host needs a separate explicit initialization path under the deployment
+lease. Validate empty volumes, initialize PostgreSQL roles and migrations,
+start the pinned fork privately, bootstrap contracts and funding, then provision
+the binding and index generation. Start reader and Ponder, publish verified views,
+then start the API and Next.js. Populate only after the staging frontend can
+serve configuration and simulations through the approved origin. A partial
+installation requires explicit reconciliation. Never infer a new installation
+from missing state.
+
+### Traffic switch
+
+Rehearse the new stack in isolation. Suspend releases, restarts and seed
+writers on both hosts during handoff. Keep public writes blocked. Move only
+the existing static IP attachment after local checks pass. Coordinate the
+Terraform outputs, tagged instance ARN in the [deploy policy](../../infra/aws/lightsail/github-deploy/policy.json),
+verified SSH host key and target in both [release](../../.github/workflows/deploy-lightsail.yml)
+and [restart](../../.github/workflows/staging-anvil.yml) workflows. Keep master
+trust and avoid firewall changes while temporary SSH access is leased.
+
+Verify frontend and wallet DNS, Caddy TLS and application readiness. Complete
+the controlled population and wallet checks before admitting customers. Leave
+traffic blocked on failure. Retire the old host separately after acceptance.
+[Stopped instances](https://aws.amazon.com/lightsail/faq/) still incur charges.
 
 ## Proposed host provisioning and startup
 
@@ -123,7 +139,7 @@ therefore attempt to restart clients before their fork exists.
 | --- | --- |
 | Terraform | Supply a reviewed, secret-free launch script through Lightsail user data when creating the target. Preserve deletion protection and static IP ownership. |
 | Cloud-init | Install Docker Engine and Compose, configure log rotation, create the host accounts and persistent directories, and install the boot unit and volatile directory rules. Record the installed configuration version only after verification. |
-| Deployment operator | Supply role credentials, the verified Anvil binary, authorized release metadata and persistent state through the existing private handoff. The first indexed cutover remains explicit. |
+| Deployment operator | Supply fresh role credentials, the verified Anvil binary and authorized release metadata through a private handoff. Initiate the first installation explicitly. |
 | systemd | Run one startup and shutdown coordinator after mounted storage, networking and Docker are available. Report readiness or a specific failure to the journal without printing secrets. |
 | Docker Compose | Own the containers, networks and volumes. The coordinator selects services from the installed release. Regular releases keep the existing manual Anvil restart boundary. |
 
@@ -132,7 +148,7 @@ The [instance resource](../../infra/aws/lightsail/instance.tf) ignores changes t
 separate operator invocation. Editing launch data must never force replacement
 or trigger a deployment. Repeating setup preserves credentials, volumes and
 the active release. A freshly provisioned host with no release waits offline
-for the [first cutover](INDEXER-CUTOVER.md).
+for explicit initialization.
 
 ### Clean shutdown and reboot
 
@@ -143,7 +159,7 @@ The coordinator owns boot ordering. Services behind its checks must have
 Docker autostart disabled before unattended resume is enabled.
 
 **Shutdown.** Block public API and wallet requests, drain writes and quiesce
-the backend, reader and Ponder. Capture the quiet fork checkpoint, flush and
+Next.js, the backend, reader and Ponder. Capture the quiet fork checkpoint, flush and
 stop Anvil, then stop PostgreSQL cleanly. Only after successful completion
 write a root-owned, single-use clean shutdown record on persistent storage.
 Bind it to the release, image and binary digests, volume identities, fork pin,
@@ -157,7 +173,7 @@ shutdown leaves no valid record.
    before starting the runtime so an interrupted boot cannot reuse it.
 2. Recreate the [volatile directories](INDEXER-CUTOVER.md#prepare-the-offline-handoff)
    under `/run/fusion/stage` with their documented owners and modes. Restore the
-   deployment allowlist from verified release authorization. Never replay
+   reviewed service identity from protected configuration. Never replay
    approval evidence or restore a stale socket.
 3. Start PostgreSQL and verify the expected database. Caddy may start early only
    with a maintenance configuration that returns 503 for public application and
@@ -169,8 +185,9 @@ shutdown leaves no valid record.
    Provision the new index generation for the resumed node, recreate reader and
    Ponder in its network namespace, publish the verified index and start the API.
    Confirm the runtime manifest, fork continuity and indexed checkpoint locally.
+   Start the installed Next.js image and verify its configuration against that API.
 6. Enable Caddy forwarding only after those checks pass. Verify the authenticated
-   API and restricted wallet origins before reporting ready. Close forwarding
+   frontend-to-API path and restricted wallet origin before reporting ready. Close forwarding
    again if either check fails.
 
 A missing or stale record, crash, OOM, failed check or timeout leaves traffic
