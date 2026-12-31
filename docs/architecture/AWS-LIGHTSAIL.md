@@ -79,8 +79,8 @@ frontend ownership, reproducible population and customer access.
 
 ### Terraform and cutover boundaries
 
-Both bundles pass the current CPU and RAM check. Resolve the active Linux
-IPv4 compute-optimized bundle ID with `aws lightsail get-bundles --region ap-northeast-1`
+Both bundles pass the current CPU and RAM check. Reconfirm the active Linux
+IPv4 compute-optimized bundle `c_large_1_0` with `aws lightsail get-bundles --region ap-northeast-1`
 before implementation. Pin that ID in Terraform and assert it in the
 [mocked plan](../../infra/aws/lightsail/tests/instance.tftest.hcl). Verify
 the Ubuntu 24.04 blueprint and compatibility with the pinned images and Anvil
@@ -96,7 +96,7 @@ The initial plan must leave the IP attachment and source untouched.
 
 Build a Fusion-only host with empty volumes and a new release identity.
 Carry over no database, fork files, credentials, journals, application data
-or other workloads. Record the chosen Base block and hash, release SHA,
+or other workloads. Retain the verified staging Base block and hash. Record the pin, release SHA,
 image digests and seed inputs so a second isolated installation can be
 compared against the first. The [demo acceptance checks](../maintenance/CUSTOMER-DEMO.md)
 must demonstrate reproducibility before the address moves.

@@ -8,14 +8,14 @@ resets and seed jobs during scheduled presentations.
 | Entry point | Destination | Purpose |
 | --- | --- | --- |
 | Validated `master` release | Lightsail | Next.js, indexed API and test fork |
-| `stg.jitterlabs.xyz` (proposed) | Caddy → Next.js | Browser UI and same-origin application routes |
+| `fusion.jitterlabs.xyz` | Caddy → Next.js | Browser UI and same-origin application routes |
 | `rpc-stg.jitterlabs.xyz` | Caddy → restricted wallet listener | Test wallets on chain 31337 |
 | Disposable `preview/**` PR | Vercel fixture preview | Visual review without staging credentials or live data |
 | Local demo | Loopback | Independent seeded fork and screen-sharing fallback |
 
 ## Frontend and release boundary
 
-Point the frontend DNS A record to the Lightsail static IPv4 address and use
+At cutover, point the Cloudflare DNS-only A record for `fusion.jitterlabs.xyz` to the Lightsail static IPv4 address and use
 Caddy for HTTPS. Bind the public app origin, recovery links, metadata URLs,
 wallet origin checks and [batch endpoint](../../scripts/demo/batch/endpoints.ts)
 to the same reviewed staging URL. Verify public and internal routing separately.
@@ -32,7 +32,7 @@ and frontend readiness checks. Update smoke probes and release reports. A
 regular master release must succeed with Vercel unavailable and leave the
 running fork intact. Preview publication stays independent.
 
-## Authentication proposal for review
+## Private API and public demo access
 
 Have the browser call Next.js on its own origin. Only the Next.js server
 calls Fusion on the private Compose API network. Keep the raw node, database
@@ -40,7 +40,7 @@ and API container ports unpublished. Inventory consumers of the existing
 public API hostname before retiring its Caddy route. Move authenticated
 probes to the private network or exercise them through the frontend.
 
-The proposed service identity is a staging-only credential mounted read-only
+Use a dedicated staging service credential mounted read-only
 into the two services. Bind authorization to the active release, rotate on
 deployment and revoke superseded access. Reject missing, expired, stale and
 wrong-environment credentials. Agree on issuance and renewal across reboots
@@ -51,15 +51,17 @@ Update the [stage schema](../../packages/fusion-read/src/serviceSettings.ts),
 [private backend URL validation](../../packages/fusion-read/src/splitConfig.ts),
 [service client](../../frontend/src/fusion/catalog/service.ts) and
 [API verifier](../../backend/src/http/auth.ts) together. Preserve the current
-checks until the replacement passes negative tests. The service identity
-does not control who may visit the site. Decide visitor admission and test
-fund distribution before sharing the URL. Preserve wallet confirmation,
-origin restrictions, RPC method checks and final simulation.
+checks until the replacement passes negative tests. The demo is public. Visitors can browse without a password, invitation or
+wallet. Display a test-funds notice and require wallet confirmation and final
+simulation for transactions. Keep method and origin restrictions, bound public
+RPC and upload traffic, and keep funding and administrative operations private.
+Decide how visitors receive test funds before advertising self-service trading.
 
 ## Prove reproducibility and readiness
 
 - Exercise the [fresh installation](../architecture/AWS-LIGHTSAIL.md#fresh-staging-installation)
-  twice on isolated empty volumes. Use the same reviewed inputs and compare
+  twice on isolated empty volumes. Preserve the verified staging Base block
+  and hash for both builds. Use the same reviewed inputs and compare
   expected assets, funding, contracts, launch counts, canonical receipts and
   indexed visibility within each run. Record differences in generated addresses,
   hashes and timestamps. The [batch runner](../../scripts/demo/bootstrap.ts)
