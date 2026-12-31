@@ -22,7 +22,7 @@ The later run proposed only `chain` and `runtime`. The other three groups and th
 
 ## Handoff after the manual cutover
 
-On 31 December the [manual cutover](https://github.com/investifi/base-stock-maxxing/actions/runs/52910703518) succeeded. In [attempt 3](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/attempts/3) the AWS preflight passed and the Vercel candidate upload failed. Activation and population were skipped. The current blocker is provider access. Preserve the trust policy and leave docs release skipping off until the complete release has a verified marker.
+On 31 December the [manual cutover](https://github.com/investifi/base-stock-maxxing/actions/runs/52910703518) succeeded. In [attempt 3](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/attempts/3) the AWS preflight passed and the Vercel candidate upload failed. Activation and population were skipped. The proposed recovery is a [Netlify staging pilot](CUSTOMER-DEMO.md). Preserve the trust policy and leave docs release skipping off until the complete release has a verified marker.
 
 - [ ] Use the [49-second docs run](https://github.com/investifi/base-stock-maxxing/actions/runs/52914077409) as a control. Confirm the refreshed plan still schedules the gate.
 - [ ] Reproduce [PR #45's failing browser check](https://github.com/investifi/base-stock-maxxing/actions/runs/52913815345/job/163817509304) before measuring performance. Hovering a List row increased image requests from seven to eight. Preserve this assertion. Integration was skipped after the failure, so exclude that run from savings estimates.
@@ -90,4 +90,4 @@ git diff --check
 
 Compare 20 PR updates before and after rollout by changed area. Record sample size, median and p90 time from workflow creation to gate completion, queue delay, summed job time including retries, cancellations, preview count and deployment outcome. Separate successful gate timings from failures. Flag small samples and review any missing checks before claiming savings.
 
-Keep GitHub Actions for the current rollout. Reconsider a Vercel CI pilot only if frontend checks remain on the critical path after filtering. Trial one deterministic task alongside GitHub without deploying, compare cost and cache behavior, and require identical failure detection before changing any required check.
+Keep GitHub Actions as the single staging publisher. For the [Netlify pilot](CUSTOMER-DEMO.md), disable duplicate Git-triggered publication, keep PR checks credential-free and run only the selected hosting job after the release gate. Test failed uploads, stale candidate SHAs, failed alias checks and rollback. No failed handover may start a seed or advance the verified rollout marker. Track hosting credits separately from GitHub runner minutes.
