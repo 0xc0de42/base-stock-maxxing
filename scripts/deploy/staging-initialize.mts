@@ -13,7 +13,7 @@ import { chainReady, restartOverride } from "./staging-anvil-policy.mjs";
 import { ACTIVE, ROOT_ENV, applicationReady, armBootUnit, bindings, cancelOperations, cancellation, command, compose, containers, credentialRelease,
   deployComposeFiles, hostAdapter, installHostRuntime, jsonCommand, lock, privateApi, proof, publicIngress, pullReleaseImage, uploadSources, writeRemote,
   type Host } from "./staging-host.mjs";
-import { STAGING_PIN, TEMPLATES, emptyHost, emptyHostGuard, hostFacts, roleSettings, seedIdentity, seedInputs,
+import { STAGING_PIN, TEMPLATES, emptyHost, emptyHostGuard, hostFacts, parseIndexUpstream, roleSettings, seedIdentity, seedInputs,
   type RoleFile, type SeedInputs, type Templates } from "./staging-initialize-policy.mjs";
 import { APPLICATIONS, COMPOSE_PROJECT, HOST_ROOT, INGRESS_IMAGE, POSTGRES_IMAGE, VOLUMES, configuredOrigins, imageDigest, imageId, parseHandoff, releaseId,
   revision, shellQuote as q, transactionId, verifyTopology, type Container, type DeployError, type Handoff, type RuntimeProof, type StagingOrigins } from "./staging-policy.mjs";
@@ -233,7 +233,7 @@ async function installRequest(sha: string, origins: StagingOrigins, secrets: { u
   if (!imageDigest(image)) return err({ code: "INVALID_INSTALLATION_IMAGE" });
   const upstream = parseUpstream(secrets.upstream);
   if (upstream.kind === "error") return upstream;
-  const indexUpstream = parseUpstream(secrets.index);
+  const indexUpstream = parseIndexUpstream(secrets.index);
   if (indexUpstream.kind === "error") return err({ code: indexUpstream.error.code, operation: INDEX_UPSTREAM });
   const templates: Partial<Templates> = {};
   try { for (const name of TEMPLATES) templates[name] = await readFile(path.join("deploy", "env", "stage", name + ".env.example"), "utf8"); }

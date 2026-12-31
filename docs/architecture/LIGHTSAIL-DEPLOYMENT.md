@@ -73,7 +73,7 @@ Supply the secrets through the environment, never as arguments:
 | `RELEASE_IMAGE` | `ghcr.io/investifi/base-stock-maxxing@sha256:…` built from that commit |
 | `STAGING_APP_ORIGIN`, `STAGING_WALLET_RPC_ORIGIN` | The origins in [deploy-lightsail.yml](../../.github/workflows/deploy-lightsail.yml) |
 | `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Anvil's archive URL |
-| `STAGING_PONDER_BASE_RPC_URL` | A different read-only archive URL for Ponder |
+| `STAGING_PONDER_BASE_RPC_URL` | The existing read-only `https://base-rpc.publicnode.com` or a separate Alchemy archive for Ponder |
 | `GHCR_TOKEN`, `GITHUB_ACTOR` | Registry login that can read the image |
 
 ```sh

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import type { BasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { anvilHash } from "../demo/base-anvil.cts";
-import { renderAnvilEnv, type UpstreamUrl } from "./staging-anvil-env.mjs";
+import { parseUpstream, renderAnvilEnv, type UpstreamUrl } from "./staging-anvil-env.mjs";
 import { ACTIVE, ROOT_ENV } from "./staging-host.mjs";
 import { COMPOSE_PROJECT, HOST_ROOT, envLines, shellQuote as q, type DeployError, type StagingOrigins } from "./staging-policy.mjs";
 
@@ -74,7 +74,14 @@ export interface SettingsInput {
   /** Anvil's archive URL. */
   upstream: UpstreamUrl;
   /** Ponder's own read-only archive URL, so indexing never spends Anvil's quota. */
-  indexUpstream: UpstreamUrl;
+  indexUpstream: Pick<UpstreamUrl, "reveal">;
+}
+
+/** Only Ponder may use staging's existing read-only PublicNode endpoint. Keep Anvil on its reviewed archive. */
+export function parseIndexUpstream(value: unknown): Result<SettingsInput["indexUpstream"], DeployError> {
+  const endpoint = "https://base-rpc.publicnode.com";
+  if (value === endpoint || value === endpoint + "/") return ok({ reveal: () => endpoint });
+  return parseUpstream(value);
 }
 
 type Fill = string | ((template: string) => string);

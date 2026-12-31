@@ -8,7 +8,7 @@ import test from "node:test";
 import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { anvilHash } from "../../scripts/demo/base-anvil.cts";
 import { parseUpstream } from "../../scripts/deploy/staging-anvil-env.mjs";
-import { STAGING_PIN, TEMPLATES, emptyHost, emptyHostGuard, hostFacts, roleSettings, seedIdentity, seedInputs, type SettingsInput,
+import { STAGING_PIN, TEMPLATES, emptyHost, emptyHostGuard, hostFacts, parseIndexUpstream, roleSettings, seedIdentity, seedInputs, type SettingsInput,
   type Templates } from "../../scripts/deploy/staging-initialize-policy.mjs";
 import { APP_ORIGIN, HOST_ROOT, envLines, stageBindings, type StagingOrigins } from "../../scripts/deploy/staging-policy.mjs";
 
@@ -145,4 +145,14 @@ test("equal seed inputs identify equal installations, and the pin is the verifie
   const guide = readFileSync("docs/architecture/MANUAL-STAGING.md", "utf8");
   assert.ok(guide.includes(String(STAGING_PIN.blockNumber)) && guide.includes(STAGING_PIN.blockHash));
   assert.equal(seedInputs("4".repeat(40), "DEMO_HISTORY=\n").kind, "error");
+});
+
+test("only the indexer accepts staging's exact PublicNode endpoint", () => {
+  const endpoint = "https://base-rpc.publicnode.com";
+  const parsed = parseIndexUpstream(endpoint);
+  assert.equal(parsed.kind, "ok");
+  assert.equal(parsed.value.reveal(), endpoint);
+  assert.equal(parseUpstream(endpoint).kind, "error");
+  for (const invalid of [endpoint + ".example.org", endpoint + "/redirect", endpoint + "?key=abc", "http://base-rpc.publicnode.com"])
+    assert.equal(parseIndexUpstream(invalid).kind, "error");
 });
