@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { none, some } from "@fusion/catalog-contracts";
@@ -143,4 +147,33 @@ test("commit areas and artifact attempts", () => {
   assert.deepEqual(latestAttempt(["validation-backend-1", "validation-backend-3", "validation-backend-x", "validation-frontend-9"],
     "validation-backend"), some("validation-backend-3"));
   assert.deepEqual(latestAttempt([], "validation-backend"), none());
+});
+
+test("report reads the newest compact retry evidence with no diagnostic files", t => {
+  const root = mkdtempSync(join(tmpdir(), "fusion-report-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const event = join(root, "event.json");
+  const summary = join(root, "summary.md");
+  writeFileSync(event, "{}");
+  for (const [attempt, status] of [[1, "failed"], [2, "passed"]] as const) {
+    const dir = join(root, "validation", "backend", "validation-backend-" + attempt);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "steps.json"), "{}");
+    writeFileSync(join(dir, "suites.jsonl"), JSON.stringify({ id: "typecheck:backend", status }));
+  }
+  const env = {
+    ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "owner/repo",
+    GITHUB_SERVER_URL: "https://github.com", GITHUB_API_URL: "https://example.invalid", GITHUB_TOKEN: "unused",
+    GITHUB_SHA: sha, GITHUB_RUN_ID: "42", GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary,
+    REPORT_ARTIFACTS: root, REPORT_NEEDS: JSON.stringify({ backend: { result: "success" } }),
+  };
+  const run = () => spawnSync(process.execPath, ["--import", "./scripts/register.mjs", "scripts/ci/report.mts"],
+    { env, encoding: "utf8" });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(summary, "utf8"), /✅ Backend type check/);
+  rmSync(join(root, "validation", "backend", "validation-backend-2", "steps.json"));
+  const incomplete = run();
+  assert.equal(incomplete.status, 1);
+  assert.match(incomplete.stderr, /REPORT_VALIDATION_EVIDENCE_MISSING/);
 });

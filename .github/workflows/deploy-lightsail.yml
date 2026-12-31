@@ -97,7 +97,7 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install locked tooling before obtaining deployment credentials
-        run: npm ci
+        run: npm ci --no-audit --no-fund
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
           role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
@@ -155,8 +155,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install rollout and browser tooling before obtaining vendor credentials
         run: |
-          npm ci
-          npx --no-install playwright install --with-deps chromium
+          npm ci --no-audit --no-fund
+          npx --no-install playwright install --with-deps --only-shell chromium
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: staging-handoff-${{ github.run_attempt }}

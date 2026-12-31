@@ -1,0 +1,28 @@
+name: Upload validation evidence
+description: Keep per-attempt report files separate from short-lived diagnostics.
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      if: always()
+      with:
+        name: validation-${{ github.job }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/fusion-ci/steps.json
+          ${{ runner.temp }}/fusion-ci/suites.jsonl
+          ${{ runner.temp }}/fusion-ci/revision.txt
+        retention-days: 7
+        if-no-files-found: error
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      if: always()
+      with:
+        name: diagnostics-${{ github.job }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/fusion-ci/
+          !${{ runner.temp }}/fusion-ci/steps.json
+          !${{ runner.temp }}/fusion-ci/suites.jsonl
+          test-results/
+          frontend/test-results/
+          contracts/test-results/
+        retention-days: ${{ job.status == 'success' && (github.event_name == 'pull_request' && 1 || github.event_name == 'push' && 3) || 7 }}
+        if-no-files-found: error

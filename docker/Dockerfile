@@ -1,20 +1,28 @@
 # Both image indexes include native linux/arm64 (Apple Silicon) and linux/amd64 (Intel).
 FROM ghcr.io/foundry-rs/foundry:v1.5.1@sha256:3a70bfa9bd2c732a767bb60d12c8770b40e8f9b6cca28efc4b12b1be81c7f28e AS foundry
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS demo
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS base
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
-COPY package*.json ./
-COPY packages/catalog-contracts ./packages/catalog-contracts
-COPY packages/indexer/package.json ./packages/indexer/
-RUN npm ci --no-audit --no-fund
+
+# Keep compilation independent of application source and dependency changes.
+FROM base AS fixtures
 COPY contracts/package*.json ./contracts/
-COPY frontend/package*.json ./frontend/
-RUN npm --prefix contracts ci --no-audit --no-fund && npm --prefix frontend ci --no-audit --no-fund
-COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
-COPY contracts ./contracts
-COPY frontend/config ./frontend/config
+RUN npm --prefix contracts ci --no-audit --no-fund
+COPY contracts/hardhat.config.js ./contracts/
+COPY contracts/contracts ./contracts/contracts
 # Hardhat updates its file cache even when the deployment artifacts are current.
 RUN npm --prefix contracts run compile && chown -R 10002:10002 contracts/cache
+
+FROM fixtures AS demo
+COPY package*.json ./
+COPY packages/catalog-contracts/package.json ./packages/catalog-contracts/
+COPY packages/indexer/package.json ./packages/indexer/
+RUN npm ci --no-audit --no-fund
+COPY frontend/package*.json ./frontend/
+RUN npm --prefix frontend ci --no-audit --no-fund
+COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
+COPY contracts ./contracts
+COPY packages/catalog-contracts ./packages/catalog-contracts
 COPY frontend ./frontend
 COPY packages/catalog-domain ./packages/catalog-domain
 COPY packages/indexer ./packages/indexer
