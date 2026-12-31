@@ -74,6 +74,8 @@ is $18/month, excluding temporary host overlap and backups. See [AWS pricing](ht
 and [dedicated CPU performance](https://aws.amazon.com/about-aws/whats-new/2026/04/lightsail-compute-optimized-instances/).
 The goal is sustained CPU capacity for the indexed runtime. Application
 throughput and memory headroom still need measurement on a populated fork.
+See the [customer demo handoff](../maintenance/CUSTOMER-DEMO.md) for staging
+frontend ownership, seed recovery and independent Netlify publication.
 
 ### Terraform and cutover boundaries
 
