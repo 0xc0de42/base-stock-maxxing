@@ -3,6 +3,7 @@ import type { Context, Event } from "ponder:registry";
 import { getContractAddress, isAddressEqual, parseAbi, zeroAddress, type Address } from "viem";
 import { canonical, cloneCode, factoryAbi, type BindingClient, type Head } from "./deployment.js";
 import { label, verifiedSalt } from "./initialization.js";
+import { readEvidence } from "./receipts.js";
 import type { LocalSource } from "./sources.js";
 import { inspectCreation, type Seed } from "./creation.js";
 
@@ -112,12 +113,8 @@ export async function verifyCreation(
 ): Promise<Result<VerifiedSeed, BindingError>> {
   if (!source && event.transactionReceipt?.status !== "success") return err({ code: "INVALID_RECEIPT" });
   const { transaction, block } = event;
-  let receipt: unknown;
-  try {
-    receipt = await client.getTransactionReceipt({ hash: transaction.hash });
-  } catch {
-    return err({ code: "RECEIPT_UNAVAILABLE" });
-  }
+  const receipt = await readEvidence(() => client.getTransactionReceipt({ hash: transaction.hash }));
+  if (receipt.kind === "error") return receipt;
   const seed = inspectCreation(
     factory,
     {
@@ -130,7 +127,7 @@ export async function verifyCreation(
       transactionIndex: transaction.transactionIndex,
       log: event.log,
     },
-    receipt,
+    receipt.value,
   );
   if (seed.kind === "error") return seed;
 
