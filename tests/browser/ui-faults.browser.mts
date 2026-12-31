@@ -757,6 +757,13 @@ async function shortcutsReachEveryList() {
   await close([]);
 }
 
+/** Scrolls far down the list. It may still be loading or returning to where it was, so this repeats until it holds. */
+const scrollFar = (page: Page) => expect.poll(() => page.evaluate(() => {
+  const held = window.scrollY > 2000;
+  window.scrollTo({ top: 2500, behavior: "instant" });
+  return held;
+})).toBe(true);
+
 /** The title and toolbar stay in view while the list scrolls, and a new search shows its results from the start. */
 async function marketBarFloats() {
   const { page, close } = await open(preview);
@@ -764,12 +771,7 @@ async function marketBarFloats() {
   await expect(markets(page).first()).toBeVisible();
   for (const [width, height] of [[1280, 844], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
-    // The list may still be returning to where it was, so the scroll is repeated until it holds.
-    await expect.poll(() => page.evaluate(() => {
-      const held = window.scrollY > 2000;
-      window.scrollTo({ top: 2500, behavior: "instant" });
-      return held;
-    })).toBe(true);
+    await scrollFar(page);
     await expect(search).toBeInViewport({ ratio: 1 });
     if (width > 390) await expect(title).toBeInViewport({ ratio: 1 });
     // The first arrow press picks a market that the bar doesn't cover.
@@ -814,6 +816,72 @@ async function rowsOpenOnHover() {
   // Keyboard focus opens a row as well.
   await page.keyboard.press("ArrowDown");
   await expect(row(0).locator("[data-fusion-reveal=open]")).toBeVisible();
+  // A card grows over its neighbours, which stay where they are, and its Buy button pops on its own hover.
+  await page.getByRole("button", { name: "Grid", exact: true }).click();
+  await expect(details).toHaveCount(0);
+  // Measured from the page's top, because reaching a card can scroll the page.
+  const places = () => page.evaluate(() => [...document.querySelectorAll("#markets [data-row-key]")].slice(0, 8)
+    .map((card) => { const { x, y, height } = card.getBoundingClientRect(); return [x, y + window.scrollY, height].map(Math.round); }));
+  const before = await places();
+  // On the corner of its picture: the middle of the card is the Buy button.
+  await row(1).hover({ position: { x: 20, y: 20 } });
+  await expect(row(1).getByRole("list", { name: "Inside this market" }).getByRole("listitem").first()).toContainText("%");
+  await expect(row(1).locator("[data-fusion-card=open]")).toHaveCSS("scale", "1.05");
+  assert.deepEqual(await places(), before);
+  const buy = row(1).locator("[data-fusion-qb]");
+  await expect(buy).toHaveCSS("scale", "none");
+  await buy.hover();
+  await expect(buy).toHaveCSS("scale", "1.08");
+  await expect(details).toHaveCount(1);
+  await close([]);
+}
+
+/** Pages and tabs slide in from their side while the shell stays put, and nothing done during a slide is lost. */
+async function pagesSlide() {
+  const { page, close } = await open(preview);
+  // Each slide sets this attribute once, so none is missed however short it is.
+  await page.evaluate(() => {
+    const seen: string[] = Object.assign(window, { slides: [] as string[] }).slides, root = document.documentElement;
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = (update) => {
+      seen.push(`${root.dataset.fusionSlide} ${root.style.getPropertyValue("--fusion-slide")}`);
+      return start(update as ViewTransitionUpdateCallback);
+    };
+  });
+  const slides = () => page.evaluate(() => (window as unknown as { slides: string[] }).slides.splice(0));
+  const settled = () => expect(page.locator("html[data-fusion-slide]")).toHaveCount(0);
+  await expect(markets(page).first()).toBeVisible();
+  await scrollFar(page);
+  // The list notes its position once per frame.
+  const left = await page.evaluate(() => new Promise<number>((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(window.scrollY), 50)))));
+  // From far down the list, a page still opens at its top. Going back returns to the same place.
+  await press(page, "l");
+  await expect.poll(slides).toEqual(["page 1"]);
+  await expect(launchName(page)).toBeVisible();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  await settled();
+  await press(page, "m");
+  await expect.poll(slides).toEqual(["page -1"]);
+  await settled();
+  await expect(markets(page).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(left - 400);
+  await press(page, "f");
+  await expect.poll(slides).toEqual(["list 1"]);
+  await settled();
+  // The browser's own back and forward buttons slide too.
+  await page.goBack();
+  await expect.poll(slides).toEqual(["page 1"]);
+  await expect(launchName(page)).toBeVisible();
+  // Keys pressed in the middle of a slide are followed in order, and the last one wins.
+  for (const key of ["m", "l", "h", "l", "m", "f"]) await press(page, key);
+  await expect(page.locator("#markets").getByRole("button", { name: "Favorites", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await settled();
+  await slides();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await press(page, "l");
+  await expect(launchName(page)).toBeVisible();
+  assert.deepEqual(await slides(), []);
   await close([]);
 }
 
@@ -821,6 +889,7 @@ const cases: Record<string, () => Promise<void>> = {
   "shortcuts": shortcutsReachEveryList,
   "market bar": marketBarFloats,
   "row details": rowsOpenOnHover,
+  "page slides": pagesSlide,
   "ticker": () => failsInPlace("AssetTicker", "ticker", (page) => page.getByLabel("Latest markets", { exact: true })),
   "stats": () => failsInPlace("AssetDiscoverStats", "stats", (page) => page.locator("[data-fusion-vault-total]")),
   "hero": () => failsInPlace("Hero", "hero", (page) => page.locator("[data-fusion-hero]")),

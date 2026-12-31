@@ -8,10 +8,10 @@ const SETTLED_MS = 220;
 
 type Timer = ReturnType<typeof setTimeout>;
 
-/** Which row of a list shows its details. One row closes while the next one opens, so the rows below both stay where
+/** Which row or card of a list shows its details. One row closes while the next one opens, so the rows below both stay where
  * they are and the pointer keeps its place. Only a moving mouse or keyboard focus opens a row: scrolling under a
  * resting pointer does not, and touch has no hover. */
-export function useExpandedRow(enabled: boolean) {
+export function useExpandedRow(view: string) {
   const [state, setState] = useState<{ open?: string; closing?: string }>({});
   const intent = useRef<Timer>(undefined);
   const settled = useRef<Timer>(undefined);
@@ -35,12 +35,10 @@ export function useExpandedRow(enabled: boolean) {
     [show],
   );
   useEffect(() => {
-    if (!enabled) {
-      wanted.current = undefined;
-      clearTimeout(intent.current);
-      setState({});
-    }
-  }, [enabled]);
+    wanted.current = undefined;
+    clearTimeout(intent.current);
+    setState({});
+  }, [view]);
   useEffect(
     () => () => {
       clearTimeout(intent.current);
@@ -69,5 +67,5 @@ export function useExpandedRow(enabled: boolean) {
       },
     };
   }, [plan, show]);
-  return { open: state.open, closing: state.closing, listeners: enabled ? listeners : undefined };
+  return { open: state.open, closing: state.closing, listeners };
 }

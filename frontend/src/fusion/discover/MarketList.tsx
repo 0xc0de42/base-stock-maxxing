@@ -34,7 +34,7 @@ import { ACCENT_TEXT, R_CTRL, SURFACE, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, ViewToggle } from "./MarketToolbar";
-import { MarketRowDetail } from "./MarketRowDetail";
+import { MarketCardDetail, MarketRowDetail } from "./MarketRowDetail";
 import { useExpandedRow } from "./useExpandedRow";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 import { QuickBuyReviewFailure } from "./QuickBuyReviewFailure";
@@ -110,7 +110,7 @@ export function MarketList({
   const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
   const query = assetViewQuery({ deployment, view: "discover", search: settledSearch, sources: ["fusion"], sort });
   const data = useAssetData(query.kind === "ok" ? some(query.value) : none());
-  const expanded = useExpandedRow(view === "list");
+  const expanded = useExpandedRow(view);
   const [menu, setMenu] = useState<"filter" | "qb" | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -535,42 +535,55 @@ export function MarketList({
               const open = () => ctx.open?.(address, row.identity);
               const backingText = backing.kind === "value" ? backing.text : "—";
               const tags = <>{created?.fresh ? <Sticker tone="new">{ui.t("discover.new")}</Sticker> : null}</>;
+              const isOpen = expanded.open === row.identity.address,
+                isClosing = !isOpen && expanded.closing === row.identity.address;
               if (view === "grid") {
                 return (
                   <li
                     key={row.identity.address}
                     data-row-key={row.identity.address}
                     title={creatorText}
-                    className="group relative"
+                    className={cx("group relative scroll-mb-64 scroll-mt-32", isOpen ? "z-[11]" : isClosing && "z-10")}
                   >
-                    <button
-                      type="button"
-                      disabled={!ctx.snap}
-                      onClick={open}
-                      className={cx(
-                        "flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]",
-                        R_CTRL,
-                      )}
-                    >
-                      <TokenAvatar seed={address} symbol={symbol} src={src} size="lg" />
-                      <span className="flex w-full flex-1 flex-col gap-1.5 p-3">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-black">{symbol}</span>
-                          {tags}
+                    {/* The card itself grows, inside its place in the grid, so no other card moves. */}
+                    <div data-fusion-card={isOpen ? "open" : isClosing ? "closing" : ""} className="relative">
+                      <button
+                        type="button"
+                        disabled={!ctx.snap}
+                        onClick={open}
+                        className={cx(
+                          "flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]",
+                          R_CTRL,
+                        )}
+                      >
+                        <TokenAvatar seed={address} symbol={symbol} src={src} size="lg" />
+                        <span className="flex w-full flex-1 flex-col gap-1.5 p-3">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-black">{symbol}</span>
+                            {tags}
+                          </span>
+                          <span className="block truncate text-xs text-muted">{name}</span>
+                          <MetricValue ui={ui} cell={unit} className="text-xs font-bold" />
+                          <span className="flex items-baseline justify-between gap-2 whitespace-nowrap font-mono text-micro text-dim">
+                            <span title={backing.title}>{ui.t("discover.metaShort", { vault: backingText })}</span>
+                            <span className="max-sm:hidden">{created?.text ?? ""}</span>
+                          </span>
                         </span>
-                        <span className="block truncate text-xs text-muted">{name}</span>
-                        <MetricValue ui={ui} cell={unit} className="text-xs font-bold" />
-                        <span className="flex items-baseline justify-between gap-2 whitespace-nowrap font-mono text-micro text-dim">
-                          <span title={backing.title}>{ui.t("discover.metaShort", { vault: backingText })}</span>
-                          <span className="max-sm:hidden">{created?.text ?? ""}</span>
-                        </span>
-                      </span>
-                    </button>
-                    {star(row, "right-2 top-6")}
-                    <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end p-3">
-                      <div className="pointer-events-auto w-full">{buyBtn(row, "card")}</div>
+                      </button>
+                      {star(row, "right-2 top-6")}
+                      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end p-3">
+                        <div className="pointer-events-auto w-full">{buyBtn(row, "card")}</div>
+                      </div>
+                      {feedback(row)}
+                      {isOpen || isClosing ? (
+                        <div
+                          data-fusion-card-more=""
+                          className={cx("absolute inset-x-0 top-full border border-t-0", SURFACE)}
+                        >
+                          <MarketCardDetail ui={ui} row={row} deployment={deployment} closing={isClosing} />
+                        </div>
+                      ) : null}
                     </div>
-                    {feedback(row)}
                   </li>
                 );
               }
@@ -636,14 +649,9 @@ export function MarketList({
                   ))}
                   {/* Level with the first line of the row, whether or not its details are open. */}
                   {star(row, "left-2 top-1/2 lg:top-[33px]")}
-                  {expanded.open === row.identity.address || expanded.closing === row.identity.address ? (
+                  {isOpen || isClosing ? (
                     <div className="hidden lg:col-start-2 lg:col-end-[-1] lg:block">
-                      <MarketRowDetail
-                        ui={ui}
-                        row={row}
-                        deployment={deployment}
-                        closing={expanded.open !== row.identity.address}
-                      />
+                      <MarketRowDetail ui={ui} row={row} deployment={deployment} closing={isClosing} />
                     </div>
                   ) : null}
                   {feedback(row)}
