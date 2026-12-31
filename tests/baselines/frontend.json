@@ -187,7 +187,21 @@
     },
     {
       "file": "asset-data.test",
+      "name": "a failed read of holdings settles them, and the next request tries again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "a first load that throws shows a failure that a refresh clears",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "a holding left out during an outage is read again when it is next wanted",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -209,6 +223,13 @@
     {
       "file": "asset-data.test",
       "name": "a read that throws shows a failure that a refresh clears, and keeps the rows it had",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "a replaced fork drops the holdings read before, and a late answer for them",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -293,6 +314,13 @@
     {
       "file": "asset-data.test",
       "name": "exhausting retries never allows a reorged listing through a later refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "holdings are read once, in batches and most urgent first",
       "nesting": 0,
       "skip": false,
       "todo": false

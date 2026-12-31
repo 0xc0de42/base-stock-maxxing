@@ -36,6 +36,7 @@ import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, ViewToggle } from "./MarketToolbar";
 import { MarketCardDetail, MarketRowDetail } from "./MarketRowDetail";
 import { useExpandedRow } from "./useExpandedRow";
+import { useHoldings } from "./useHoldings";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 import { QuickBuyReviewFailure } from "./QuickBuyReviewFailure";
 import type { QuickBuySettings } from "./quickBuySettings";
@@ -46,14 +47,15 @@ const METRIC_COLUMNS = metricColumns("discover");
 const TABLE_COLS = "lg:grid-cols-[28px_minmax(200px,320px)_128px_repeat(2,minmax(120px,1fr))]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
 const TABLE_MIN = "lg:min-w-[680px]";
-/** Space left above the section, as its `scroll-mt-4` does. */
+/** Space left above the section, as its `scroll-mt-4` does. The page's scroll padding comes on top of it. */
 const SECTION_GAP = 16;
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
 
 /** Brings the start of the market section back when the visitor had scrolled past it. */
 export function scrollToStart(section: Element | null | undefined, from = window.scrollY): void {
   if (!section) return;
-  const start = section.getBoundingClientRect().top + window.scrollY - SECTION_GAP;
+  const pinned = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  const start = section.getBoundingClientRect().top + window.scrollY - SECTION_GAP - pinned;
   if (from > start) window.scrollTo({ top: start, behavior: "instant" });
 }
 
@@ -166,6 +168,8 @@ export function MarketList({
     track: scope === "all",
     resetKey: `${JSON.stringify(query.kind === "ok" ? query.value : null)}:${scope}:${view}`,
   });
+  const visible = rows.slice(geometry.start, geometry.end);
+  const holdings = useHoldings(deployment, visible, expanded.open);
   const failed = data.state.status === "failed";
   const sorts = discoverSorts(data, sort);
   const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
@@ -287,7 +291,7 @@ export function MarketList({
         ref={toolbarRef}
         data-fusion-marketbar=""
         className={cx(
-          "sticky top-0 flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 pb-3 max-sm:px-3 max-lg:pt-3 lg:top-[60px]",
+          "sticky top-0 flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 pb-3 max-sm:px-3 max-lg:pt-3 lg:top-[calc(var(--fusion-top,0px)+60px)]",
           menu ? "z-[60]" : "z-20",
           SURFACE,
         )}
@@ -519,7 +523,7 @@ export function MarketList({
             )}
           >
             {geometry.padTop ? <li aria-hidden="true" style={{ height: geometry.padTop, border: 0 }} /> : null}
-            {rows.slice(geometry.start, geometry.end).map((row) => {
+            {visible.map((row) => {
               const address = rowAddress(row),
                 symbol = row.metadata.symbol,
                 name = row.metadata.name;
@@ -580,7 +584,7 @@ export function MarketList({
                           data-fusion-card-more=""
                           className={cx("absolute inset-x-0 top-full border border-t-0", SURFACE)}
                         >
-                          <MarketCardDetail ui={ui} row={row} deployment={deployment} closing={isClosing} />
+                          <MarketCardDetail ui={ui} row={row} assets={holdings} closing={isClosing} />
                         </div>
                       ) : null}
                     </div>
@@ -651,7 +655,7 @@ export function MarketList({
                   {star(row, "left-2 top-1/2 lg:top-[33px]")}
                   {isOpen || isClosing ? (
                     <div className="hidden lg:col-start-2 lg:col-end-[-1] lg:block">
-                      <MarketRowDetail ui={ui} row={row} deployment={deployment} closing={isClosing} />
+                      <MarketRowDetail ui={ui} row={row} assets={holdings} closing={isClosing} />
                     </div>
                   ) : null}
                   {feedback(row)}

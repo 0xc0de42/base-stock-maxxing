@@ -111,7 +111,7 @@ export function useMarketRow(
 }
 
 /** The backing assets a public row names, so their images can be requested before the verified read finishes. */
-function listedHoldings(row: AssetRow | undefined): string[] {
+export function listedHoldings(row: AssetRow | undefined): string[] {
   return row?.extension.kind === "fusion"
     ? (row.extension.basket?.holdings.filter((holding) => holding.kind !== "cash").map((holding) => holding.address) ??
         [])

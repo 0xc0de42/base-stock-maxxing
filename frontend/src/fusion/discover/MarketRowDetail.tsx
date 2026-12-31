@@ -1,7 +1,6 @@
 "use client";
 import type { AssetRow } from "@fusion/catalog-contracts";
-import type { AssetDeploymentScope } from "../assets/views";
-import { usePortfolioAssets } from "../assets/useAssetData";
+import type { AssetHoldingsValue } from "../assets/holdings";
 import { metricCell, rowAddress, rowImage, shortAddress } from "../assetTable/cells";
 import { MetricValue } from "../assetTable/MetricValue";
 import type { Ui } from "../shell/context";
@@ -22,12 +21,11 @@ function shares(row: AssetRow) {
 }
 
 type Holding = ReturnType<typeof shares>[number];
-type Assets = ReturnType<typeof usePortfolioAssets>;
 const percentText = ({ share }: Holding) => (share === undefined ? "—" : `${(share * 100).toFixed(1)}%`);
-const symbolOf = (assets: Assets, { address }: Holding) =>
+const symbolOf = (assets: AssetHoldingsValue, { address }: Holding) =>
   assets.rows.get(address.toLowerCase())?.metadata.symbol ?? shortAddress(address);
 
-function HoldingAvatar({ assets, holding }: { assets: Assets; holding: Holding }) {
+function HoldingAvatar({ assets, holding }: { assets: AssetHoldingsValue; holding: Holding }) {
   const asset = assets.rows.get(holding.address.toLowerCase());
   const image = asset && rowImage(asset);
   return (
@@ -36,7 +34,7 @@ function HoldingAvatar({ assets, holding }: { assets: Assets; holding: Holding }
       symbol={symbolOf(assets, holding)}
       size="xs"
       src={image?.kind === "some" ? image.value : undefined}
-      pending={assets.pending}
+      pending={!assets.settled.has(holding.address.toLowerCase())}
     />
   );
 }
@@ -44,14 +42,13 @@ function HoldingAvatar({ assets, holding }: { assets: Assets; holding: Holding }
 interface DetailProps {
   ui: Ui;
   row: AssetRow;
-  deployment: AssetDeploymentScope;
+  assets: AssetHoldingsValue;
   closing: boolean;
 }
 
-/** What a market holds, shown under its row. The basket comes with the row, so it is there at once; names and images
- * follow from the lookup that the market's own page starts with. */
-export function MarketRowDetail({ ui, row, deployment, closing }: DetailProps) {
-  const assets = usePortfolioAssets(deployment, undefined, row);
+/** What a market holds, shown under its row. The basket comes with the row; the list loads the names and images of its
+ * assets ahead (useHoldings), so all of it is there at once. */
+export function MarketRowDetail({ ui, row, assets, closing }: DetailProps) {
   const holdings = shares(row);
   const volume = metricCell(ui, row, "volume24h");
   const change = metricCell(ui, row, "return24h");
@@ -109,8 +106,7 @@ export function MarketRowDetail({ ui, row, deployment, closing }: DetailProps) {
 const CARD_HOLDINGS = 5;
 
 /** The same details as a part that grows out of the bottom of a card, over the cards below it. */
-export function MarketCardDetail({ ui, row, deployment, closing }: DetailProps) {
-  const assets = usePortfolioAssets(deployment, undefined, row);
+export function MarketCardDetail({ ui, row, assets, closing }: DetailProps) {
   const holdings = shares(row);
   const volume = metricCell(ui, row, "volume24h");
   const more = holdings.length - CARD_HOLDINGS;

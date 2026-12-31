@@ -127,9 +127,9 @@ export function ShellNavigation({
 
   return (
     <>
-      {/* The rail starts under the ticker, level with the first panel, and stays at the top left while scrolling.
+      {/* The rail starts under the ticker, level with the first panel, and stays there while scrolling.
           Its wrapper has no height, so it takes no room from the page. */}
-      <div className="sticky top-0 z-50 hidden h-0 lg:block">
+      <div className="sticky top-[var(--fusion-top,0px)] z-50 hidden h-0 lg:block">
         <nav aria-label={t("side.label")} className="absolute left-4 top-4 flex flex-col items-center gap-2">
           <style>{"@keyframes h-side-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}"}</style>
           {[...navItems, ...linkItems, ...(showTop ? [topItem] : [])].map((item) => {

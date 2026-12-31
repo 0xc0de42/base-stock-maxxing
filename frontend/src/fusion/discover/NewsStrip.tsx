@@ -68,7 +68,7 @@ export function NewsStrip({ label, labels, items }: { label: string; labels: { u
         disabled={!item.open}
         onClick={item.open}
         tabIndex={copy ? -1 : undefined}
-        className="flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap border-r border-white/10 px-4 font-mono text-xs hover:bg-white/[0.03]"
+        className="flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap border-r border-white/10 px-4 font-mono text-xs hover:bg-white/[0.03] lg:min-h-0"
       >
         {item.content}
       </button>
@@ -86,8 +86,9 @@ export function NewsStrip({ label, labels, items }: { label: string; labels: { u
         aria-label={labels.updates}
         tabIndex={0}
         className={cx(
-          "flex min-w-0 flex-1 overflow-x-auto py-1",
-          looped ? "[scrollbar-width:none]" : "[scrollbar-width:thin]",
+          // One height on desktop, where other bars stick below the strip. A visible scrollbar takes the padding's place.
+          "flex min-w-0 flex-1 overflow-x-auto py-1 lg:h-11",
+          looped ? "[scrollbar-width:none]" : "[scrollbar-width:thin] lg:py-0",
         )}
         onPointerEnter={(event) => {
           if (event.pointerType === "mouse") hovered.current = true;

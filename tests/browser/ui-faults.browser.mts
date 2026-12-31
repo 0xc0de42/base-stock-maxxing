@@ -7,6 +7,7 @@ import { chromium, expect, type Page } from "@playwright/test";
 import { build, type Plugin } from "esbuild";
 import { frontend, frontendRequire } from "../helpers/paths.cts";
 
+const stockLogos: Record<string, string> = JSON.parse(await readFile(path.join(frontend, "config/cstock-icons.json"), "utf8"));
 const DEFECT = "injected defect";
 const REVIEW_FAILED = "The review couldn't be shown. Nothing was bought.";
 const SECTION_FAILED = "This section couldn't be shown.";
@@ -179,6 +180,7 @@ async function open(contents: string, broken: string[] = [], pathname = "/", wal
     if (url.pathname === "/api/config") return route.fulfill({ json: deployment });
     if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
     if (url.pathname === "/script.js") return route.fulfill({ contentType: "text/javascript", body: contents });
+    if (/^\/cstocks\/[a-f0-9]{64}\.png$/.test(url.pathname)) return route.fulfill({ path: path.join(frontend, "public", url.pathname) });
     if (path.extname(url.pathname)) return route.fulfill({ status: 404 });
     return route.fulfill({ contentType: "text/html",
       body: `<!doctype html><html><head><style>${css}</style></head><body><div id="fusion-preview-root"></div><script src="/script.js"></script></body></html>` });
@@ -766,7 +768,7 @@ const scrollFar = (page: Page) => expect.poll(() => page.evaluate(() => {
   return held;
 })).toBe(true);
 
-/** The title and toolbar stay in view while the list scrolls, and a new search shows its results from the start. */
+/** The ticker, title and toolbar stay in view while the list scrolls, and a new search shows its results from the start. */
 async function marketBarFloats() {
   const { page, close } = await open(preview);
   const search = page.locator("#markets input[data-fusion-search]"), title = page.locator("#markets-title");
@@ -775,7 +777,17 @@ async function marketBarFloats() {
     await page.setViewportSize({ width, height });
     await scrollFar(page);
     await expect(search).toBeInViewport({ ratio: 1 });
-    if (width > 390) await expect(title).toBeInViewport({ ratio: 1 });
+    if (width > 390) {
+      await expect(title).toBeInViewport({ ratio: 1 });
+      // The ticker, title, toolbar and navigation share the top without covering each other.
+      const [ticker, heading, toolbar, menu] = await page.evaluate(() =>
+        ["[data-fusion-ticker]", "#markets [data-fusion-slides=title]", "[data-fusion-marketbar]", "nav[aria-label='Quick menu']"].map((part) => {
+          const { top, bottom } = document.querySelector(part)?.getBoundingClientRect() ?? { top: NaN, bottom: NaN };
+          return { top, bottom };
+        }));
+      assert.deepEqual([ticker.top, heading.top, toolbar.top], [0, ticker.bottom, heading.bottom]);
+      assert(menu.top >= ticker.bottom, "the navigation starts below the ticker");
+    }
     // The first arrow press picks a market that the bar doesn't cover.
     await press(page, "ArrowDown");
     const covered = await page.evaluate(() => (document.activeElement?.closest("li")?.getBoundingClientRect().top ?? 0)
@@ -838,6 +850,36 @@ async function rowsOpenOnHover() {
   await close([]);
 }
 
+/** The names and images of what a market holds are loaded before it opens, so opening one waits for nothing. */
+async function detailsAreReady() {
+  const { page, close } = await open(preview);
+  // The fifth market holds these two stocks. Their logos arrive without any market being opened.
+  const stocks = { NVDA: "0xb20000000000000000000078ee7ce2fe4908108c", TSLA: "0xb2000000000000000000001e800a7f5189430cd0" };
+  const names = Object.keys(stocks), logos = Object.values(stocks).map((stock) => `${origin}/cstocks/${stockLogos[stock]}.png`);
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").map(({ name }) => name)))
+    .toEqual(expect.arrayContaining(logos));
+  for (const view of ["List", "Grid"]) {
+    await page.mouse.move(2, 2);
+    await page.getByRole("button", { name: view, exact: true }).click();
+    await expect(page.locator("#markets [data-fusion-reveal]")).toHaveCount(0);
+    const market = markets(page).nth(4), key = await market.getAttribute("data-row-key");
+    // What its details hold in the moment they are added, before anything could have arrived.
+    const first = page.evaluate((row) => new Promise<{ text: string; images: string[] }>((done) => {
+      new MutationObserver((_, observer) => {
+        const details = document.querySelector(`#markets [data-row-key="${row}"] [data-fusion-reveal=open] ul`);
+        if (!details) return;
+        observer.disconnect();
+        done({ text: details.textContent ?? "", images: [...details.querySelectorAll("img")].map((image) => image.src) });
+      }).observe(document.body, { childList: true, subtree: true });
+    }), key);
+    await market.hover({ position: { x: 20, y: 20 } });
+    const { text, images } = await first;
+    for (const name of names) assert(text.includes(name), `${view}: ${name} is named in "${text}"`);
+    assert.deepEqual(images, logos, `${view}: the logos are there`);
+  }
+  await close([]);
+}
+
 /** Pages and tabs slide in from their side while the shell stays put, and nothing done during a slide is lost. */
 async function pagesSlide() {
   const { page, close } = await open(preview);
@@ -891,6 +933,7 @@ const cases: Record<string, () => Promise<void>> = {
   "shortcuts": shortcutsReachEveryList,
   "market bar": marketBarFloats,
   "row details": rowsOpenOnHover,
+  "row details are ready": detailsAreReady,
   "page slides": pagesSlide,
   "ticker": () => failsInPlace("AssetTicker", "ticker", (page) => page.getByLabel("Latest markets", { exact: true })),
   "stats": () => failsInPlace("AssetDiscoverStats", "stats", (page) => page.locator("[data-fusion-vault-total]")),

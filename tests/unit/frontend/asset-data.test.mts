@@ -7,6 +7,7 @@ import {
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import type { AssetCollection } from "../../../backend/src/assets/collection.js";
 import { createAssetClient, type AssetClient } from "../../../frontend/src/fusion/assets/client.js";
+import { createAssetHoldings } from "../../../frontend/src/fusion/assets/holdings.js";
 import { createAssetStore, type AssetDataValue } from "../../../frontend/src/fusion/assets/store.js";
 import { createAssetCatalog } from "../../../frontend/src/fusion/assets/catalog.js";
 import { assetPickerQuery, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
@@ -1024,4 +1025,82 @@ test("a superseded launch reply cannot resurrect a reorged share", async () => {
     assert.deepEqual(page(store.getSnapshot()).rows.map(item => item.identity.address), [original]);
     assert.equal(store.getSnapshot().state.status, "ready");
   } finally { gate.resolve(); store.pause(); }
+});
+
+const holding = (index: number) => row(index).identity.address;
+/** The asset numbers of each lookup, in the order they were sent. */
+const lookups = (requests: readonly AssetLoadRequestV2[]) => requests.map((request) => {
+  assert.equal(request.kind, "lookup");
+  return request.addresses.map((address) => Number.parseInt(address.slice(2), 16));
+});
+test("holdings are read once, in batches and most urgent first", async () => {
+  const { client, requests } = fixture(30);
+  const holdings = createAssetHoldings(client);
+  const seen: number[] = [];
+  holdings.subscribe(() => seen.push(holdings.getSnapshot().rows.size));
+  holdings.want(query.scope, Array.from({ length: 12 }, (_, i) => holding(i + 1)));
+  // A market opens while the first batch is on its way: its asset goes before the rest.
+  holdings.want(query.scope, [holding(20), ...Array.from({ length: 12 }, (_, i) => holding(i + 1)), holding(20)]);
+  await settle(); await settle();
+  assert.deepEqual(lookups(requests), [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [20, 11, 12]]);
+  assert.deepEqual(seen, [10, 13]);
+  holdings.want(query.scope, [holding(20).toUpperCase().replace("0X", "0x"), holding(1)]);
+  await settle();
+  assert.equal(requests.length, 2);
+  // An asset the catalog does not know is settled without a row, and is not asked for again.
+  holdings.want(query.scope, [holding(99)]); await settle();
+  holdings.want(query.scope, [holding(99), holding(1)]); await settle();
+  assert.equal(requests.length, 3);
+  assert.deepEqual([holdings.getSnapshot().settled.has(holding(99)), holdings.getSnapshot().rows.has(holding(99))], [true, false]);
+});
+test("a holding left out during an outage is read again when it is next wanted", async () => {
+  const { client, requests, source } = fixture(5);
+  const holdings = createAssetHoldings(client);
+  const [healthy] = source.sources;
+  source.sources = [{ ...healthy, status: "stale" }];
+  holdings.want(query.scope, [holding(1), holding(9)]); await settle();
+  assert.deepEqual(lookups(requests), [[1, 9]]);
+  assert.ok(holdings.getSnapshot().settled.has(holding(9)));
+  source.sources = [healthy];
+  source.rows.push(row(9));
+  holdings.want(query.scope, [holding(9), holding(1)]); await settle();
+  assert.deepEqual(lookups(requests), [[1, 9], [9]]);
+  assert.ok(holdings.getSnapshot().rows.has(holding(9)));
+});
+test("a failed read of holdings settles them, and the next request tries again", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture(5);
+  let answer: "refuse" | "throw" | "read" = "refuse";
+  const holdings = createAssetHoldings({ async read(request, signal) {
+    if (answer === "throw") throw new Error("defect");
+    return answer === "refuse" ? err({ code: "NETWORK_ERROR" }) : client.read(request, signal);
+  } });
+  for (const next of ["throw", "read"] as const) {
+    holdings.want(query.scope, [holding(1)]); await settle();
+    assert.ok(holdings.getSnapshot().settled.has(holding(1)));
+    assert.equal(holdings.getSnapshot().rows.size, 0);
+    answer = next;
+  }
+  assert.deepEqual(lines, [{ event: "assets.holdings.defect", message: "defect" }]);
+  holdings.want(query.scope, [holding(1)]); await settle();
+  assert.ok(holdings.getSnapshot().rows.has(holding(1)));
+});
+test("a replaced fork drops the holdings read before, and a late answer for them", async () => {
+  const { client } = fixture(5);
+  const gate = Promise.withResolvers<void>();
+  let wait = false;
+  const holdings = createAssetHoldings({ async read(request, signal) {
+    const response = await client.read(request, signal);
+    if (wait) await gate.promise;
+    return response;
+  } });
+  holdings.want(query.scope, [holding(1)]); await settle();
+  assert.equal(holdings.getSnapshot().rows.size, 1);
+  wait = true;
+  holdings.want(query.scope, [holding(2)]); await settle();
+  holdings.reset();
+  gate.resolve(); await settle();
+  assert.deepEqual([holdings.getSnapshot().rows.size, holdings.getSnapshot().settled.size], [0, 0]);
+  holdings.want(query.scope, [holding(1)]); await settle();
+  assert.equal(holdings.getSnapshot().rows.size, 1);
 });

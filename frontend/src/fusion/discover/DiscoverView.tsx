@@ -100,12 +100,12 @@ export function DiscoverView({
         aria-labelledby="markets-title"
         className="scroll-mt-4"
       >
-        {/* On desktop the title and tabs stay in view with the toolbar below them (MarketList), which starts at this
+        {/* On desktop the title and tabs stay in view under the ticker, with the toolbar below them (MarketList), which starts at this
             row's height. Phones keep only the toolbar, so the list has room. */}
         <div
           data-fusion-slides="title"
           className={cx(
-            "flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4 lg:sticky lg:top-0 lg:z-20 lg:h-[60px] lg:flex-nowrap lg:py-0",
+            "flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4 lg:sticky lg:top-[var(--fusion-top,0px)] lg:z-20 lg:h-[60px] lg:flex-nowrap lg:py-0",
             SURFACE,
           )}
         >
