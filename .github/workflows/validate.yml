@@ -381,10 +381,24 @@ jobs:
             contracts/package-lock.json
       - name: Install locked dependencies
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Prepare native Solidity compiler for integration fixtures
+        id: fixture-solc
+        if: contains(fromJSON(needs.changes.outputs.groups), 'chain') || contains(fromJSON(needs.changes.outputs.groups), 'database') || contains(fromJSON(needs.changes.outputs.groups), 'reader') || contains(fromJSON(needs.changes.outputs.groups), 'wallet')
+        run: |
+          compiler="$RUNNER_TEMP/solc-0.8.39"
+          if ! curl --fail --silent --show-error --max-time 15 -o "$compiler" \
+            https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v0.8.39+commit.ce47f2c8; then
+            echo "::warning::Native compiler unavailable. Using locked solc-js."
+            exit 0
+          fi
+          echo "b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666  $compiler" | sha256sum --check
+          chmod +x "$compiler"
+          echo "path=$compiler" >> "$GITHUB_OUTPUT"
       - name: Run the integration suites
         id: suites
         if: contains(fromJSON(needs.changes.outputs.groups), 'chain')
         env:
+          FUSION_FIXTURE_SOLC: ${{ steps.fixture-solc.outputs.path }}
           FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
         run: npm run validate -- integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
       - name: Prepare PostgreSQL
@@ -400,6 +414,8 @@ jobs:
         with:
           version: v1.5.1
       - name: Compile contract fixtures
+        env:
+          FUSION_FIXTURE_SOLC: ${{ steps.fixture-solc.outputs.path }}
         if: contains(fromJSON(needs.changes.outputs.groups), 'database') || contains(fromJSON(needs.changes.outputs.groups), 'reader') || contains(fromJSON(needs.changes.outputs.groups), 'wallet')
         run: npm run compile 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-compile.log"
       - name: V5 creation, consumer recovery and canonical replacement

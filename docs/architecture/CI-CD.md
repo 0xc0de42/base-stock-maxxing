@@ -113,6 +113,13 @@ Its status comes from the job result and its logs are in the validation artifact
 Integration waits for the backend, contracts, frontend and tooling jobs and is
 skipped when any of them fails or is cancelled. A job that change selection
 skipped does not block it; integration compiles its own contracts and bundles.
+For the journal and indexer fixtures, Hardhat uses native Linux solc 0.8.39
+from the [Solidity binary manifest](https://binaries.soliditylang.org/linux-amd64/list.json).
+Validate checks the pinned SHA-256 before use. A failed download falls back to
+the locked solc-js package. A checksum mismatch fails integration. Keep the
+URL, checksum and Hardhat build identifier together when upgrading. Local
+builds and the contracts job retain solc-js for production artifact checks.
+
 Base fork acceptance requires all five jobs to succeed.
 `npm run validate -- <job>` runs one job's suites; `npm run validate` still runs
 the Node suites locally. The audit commands below require additional tools.
@@ -311,10 +318,12 @@ Remove and reapply the label to request a new run without rerunning validation. 
 appear in the `PR frontend preview` run summary. Fork PRs cannot publish.
 The workflow receives no staging backend or RPC credentials.
 
-[Preview cleanup](../../scripts/ci/expire-previews.mts) keeps the newest ready
-tagged preview per PR and removes it on close or after three hours. A scheduled
-workflow checks both configured projects every five minutes. Runner delays can
-extend that interval. Untagged, staging and production deployments are excluded.
+[Preview cleanup](../../scripts/ci/expire-previews.mts) runs after publication
+and on PR close. Each project keeps its newest ready tagged preview until it
+is three hours old, measured from readiness, or until superseded or closed.
+The scheduled sweep checks both projects every three hours at 17 minutes past
+the hour UTC. A preview can remain available for nearly six hours plus any
+scheduler delay. Untagged, staging and production deployments are excluded.
 
 The preview (`frontend/src/fusion/preview`) is a standalone app. `seed.ts` creates
 sample stocks, Clanker tokens and vaults, so every launch tab has rows, and one
