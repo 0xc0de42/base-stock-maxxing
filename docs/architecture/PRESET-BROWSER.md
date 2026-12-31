@@ -221,9 +221,10 @@ returned the hash. Journal recovery found the original purchase, which spent
 4.694724 USDC. This deployment listed no prior factories.
 
 A separate browser run stopped after approval when the local proxy returned
-502. Only the approval mined. The dev proxy now retries a listener 503 twice
-within the original timeout for validated reads. It preserves rate limiting,
-request cancellation and the separate write path.
+502. Only the approval mined. The dev proxy retries a listener 503 up to
+five times for validated reads, with 5.5 seconds of total backoff inside
+the original timeout. This covers longer verification after a redemption.
+It preserves rate limiting, request cancellation and the separate write path.
 
 The subsequent full run on the rebuilt frontend used separate disposable
 wallets 14 and 12. All confirmations completed automatically. Each journal

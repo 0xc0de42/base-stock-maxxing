@@ -94,11 +94,11 @@ async function forwardRpc(
       },
       replySchema(request),
     );
-  // The local listener may briefly fence reads while verifying a mined
-  // block. Retry only validated reads within the original request deadline.
+  // After a redemption the listener can fence several consecutive receipt
+  // reads while the new block is verified. Keep the original deadline.
   const deadline = Date.now() + config.RPC_REQUEST_TIMEOUT_MS;
   let reply = await read(config.RPC_REQUEST_TIMEOUT_MS);
-  for (const wait of [250, 750]) {
+  for (const wait of [250, 750, 1_000, 1_500, 2_000]) {
     if (
       config.APP_ENV !== "dev" ||
       reply.kind === "ok" ||
