@@ -32,6 +32,24 @@ and frontend readiness checks. Update smoke probes and release reports. A
 regular master release must succeed with Vercel unavailable and leave the
 running fork intact. Preview publication stays independent.
 
+## Demo population and resets
+
+| Event | Expected behavior |
+| --- | --- |
+| Explicit initial installation or manual reset | Bootstrap the new fork, then populate once after readiness checks |
+| Each newly deployed `master` SHA | Append one demo batch to the running fork, even when only application code changed |
+| Retry of the same deployment | Resume the matching journal or verify the completed batch without duplicate writes |
+| Preview, skipped deployment, failed activation or reboot | Leave population untouched |
+
+Remove the [unchanged-demo skip](../../scripts/deploy/staging-release.mts)
+for new deployments. Preserve the bounded-history guard. If unsafe to proceed,
+report blocked population separately from deployment success. Under the
+release lease, drain competing writes, run the validated release's batch
+against the existing Anvil instance and verify receipts and indexed visibility.
+Test two consecutive deployments with identical seed inputs but different SHAs.
+Verify that the fork identity and prior holdings survive. Only an explicit
+operator action can reset the fork.
+
 ## Private API and public demo access
 
 Have the browser call Next.js on its own origin. Only the Next.js server
@@ -55,7 +73,9 @@ checks until the replacement passes negative tests. The demo is public. Visitors
 wallet. Display a test-funds notice and require wallet confirmation and final
 simulation for transactions. Keep method and origin restrictions, bound public
 RPC and upload traffic, and keep funding and administrative operations private.
-Decide how visitors receive test funds before advertising self-service trading.
+Visitors use the [public prefunded demo accounts](../DEMO.md#accounts-and-public-test-keys).
+Their keys are shared. Use test funds only and a separate development wallet.
+Check funding on staging before sharing the demo. A faucet is out of scope.
 
 ## Prove reproducibility and readiness
 
