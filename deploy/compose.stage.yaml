@@ -16,6 +16,8 @@ services:
     restart: "no"
   ponder:
     restart: "no"
+    healthcheck:
+      start_period: 20m
   reader:
     restart: "no"
   permissions:

@@ -24,6 +24,7 @@ export function isInterruption(error: unknown): boolean {
   for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
     // Node can append a comparison to an assertion's own message.
     if (temporaryRead(current) || current.name === "TimeoutError" || movedHead.has(current.message.split("\n")[0])) return true;
+    if ("code" in current && current.code === "APP_CONFIG_INDEX_PENDING") return true;
     if ("code" in current && typeof current.code === "string" && connectionCodes.has(current.code)) return true;
     if ("simulationCode" in current && current.simulationCode === "STALE_HASH") return true;
     current = current.cause;

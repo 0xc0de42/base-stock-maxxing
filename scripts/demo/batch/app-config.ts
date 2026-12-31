@@ -21,6 +21,13 @@ export function networkCause(error: unknown): string {
   return "UNKNOWN";
 }
 
+/** A fresh index may be temporarily behind the funding transaction. Never retry a configured
+ * manifest mismatch, a redirect or an authorization failure as an indexing delay. */
+export function waitingForIndex({ status, body }: AppConfig): boolean {
+  return status === 503 || (status === 200 && typeof body === "object" && body !== null &&
+    "configured" in body && body.configured === false);
+}
+
 /** Reads `/api/config` without following redirects: the application answers on its own origin. */
 export async function readAppConfig(origin: URL, request: typeof fetch = fetch): Promise<Result<AppConfig, AppConfigError>> {
   let response: Response;

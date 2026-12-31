@@ -1,5 +1,6 @@
 /** Read-only smoke of the public staging application over HTTP and in a browser. The release coordinator runs it
  * before a release commits. Diagnostics name a stage, a status and counts, never a response body. */
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, type Browser, type BrowserContext } from "@playwright/test";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 
@@ -15,6 +16,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const atStage = (error: CheckError, stage: SmokeStage): Result<never, SmokeError> => err({ ...error, stage });
 
 export function stagingConfiguration(value: unknown): Result<{ walletRpcUrl: string }, CheckError> {
+  if (isRecord(value) && value.configured === false) return err({ code: "STAGING_CONFIGURATION_PENDING" });
   if (!isRecord(value) || value.configured !== true || !isRecord(value.manifest) || value.manifest.chainId !== 31337)
     return err({ code: "STAGING_CONFIGURATION_INVALID" });
   // Wallets are given this address. Without it they cannot reach the test network.
@@ -87,6 +89,8 @@ async function probeBrowser(browser: Browser, origin: string, viewport: Viewport
 
   const inspect = async (): Promise<Result<void, SmokeError>> => {
     const page = await context.newPage();
+    let temporaryStatus = 0;
+    let permanentFailure = false;
     page.on("pageerror", () => { counts.pageErrors += 1; });
     page.on("console", message => { if (message.type() === "error") counts.consoleErrors += 1; });
     page.on("requestfailed", request => {
@@ -94,7 +98,11 @@ async function probeBrowser(browser: Browser, origin: string, viewport: Viewport
     });
     page.on("response", response => {
       if (!sameOrigin(response.url(), origin) || response.status() < 400) return;
-      if (new URL(response.url()).pathname.startsWith("/api/") || response.request().resourceType() === "script") counts.failedResponses += 1;
+      const path = new URL(response.url()).pathname;
+      if (!path.startsWith("/api/") && response.request().resourceType() !== "script") return;
+      counts.failedResponses += 1;
+      if (temporaryApiResponse(path, response.status())) temporaryStatus = response.status();
+      else permanentFailure = true;
     });
     stage = "browser-navigation";
     const [configResponse, navigation] = await Promise.all([
@@ -112,6 +120,8 @@ async function probeBrowser(browser: Browser, origin: string, viewport: Viewport
     stage = "browser-hydration";
     await page.locator("[data-fusion-root] nav:visible").first().waitFor({ state: "visible", timeout: 45_000 });
     stage = "browser-runtime";
+    if (temporaryStatus && !permanentFailure && !counts.pageErrors && !counts.failedRequests)
+      return failure({ code: "STAGING_API_PENDING", status: temporaryStatus });
     if (Object.values(counts).some(count => count > 0)) return failure({ code: "STAGING_BROWSER_RUNTIME_FAILED" });
     // A fresh fork can have no markets. Row counts are not a readiness condition.
     console.log(JSON.stringify({ check: "staging-browser", viewport: viewport.name, status: "passed" }));
@@ -126,7 +136,7 @@ async function probeBrowser(browser: Browser, origin: string, viewport: Viewport
   return result;
 }
 
-export async function smokeStaging(origin: string): Promise<Result<void, SmokeError>> {
+async function probeOnce(origin: string): Promise<Result<void, SmokeError>> {
   const http = await probeStagingHttp(origin);
   if (http.kind === "error") return http;
   console.log(JSON.stringify({ check: "staging-http", status: "passed", chainId: 31337 }));
@@ -142,3 +152,31 @@ export async function smokeStaging(origin: string): Promise<Result<void, SmokeEr
   }
   return result;
 }
+
+/** Replay can temporarily invalidate the load snapshot or make the API unavailable. */
+export function temporaryApiResponse(path: string, status: number): boolean {
+  return (path === "/api/v1/load" && status === 409) ||
+    (path.startsWith("/api/") && [502, 503, 504].includes(status));
+}
+
+type ProbeResult = Result<void, SmokeError>;
+
+/** Run the complete gate again with fresh browser contexts. Never combine partial successes. */
+export async function verifyAfterReplay(
+  probe: () => Promise<ProbeResult>,
+  wait: (ms: number) => Promise<void> = ms => delay(ms),
+): Promise<ProbeResult> {
+  for (let attempt = 1; ; attempt++) {
+    const result = await probe();
+    if (result.kind === "ok" || attempt >= 4) return result;
+    const { code, stage, status, counts } = result.error;
+    if (counts?.pageErrors || counts?.failedRequests) return result;
+    const unavailable = (code === "STAGING_HTTP_FAILED" || code === "STAGING_BROWSER_CONFIG_FAILED") &&
+      status !== undefined && [502, 503, 504].includes(status);
+    if (!unavailable && code !== "STAGING_API_PENDING" && code !== "STAGING_CONFIGURATION_PENDING") return result;
+    console.warn(JSON.stringify({ check: "staging-smoke", attempt, stage, code, status, retry: true }));
+    await wait(10_000 * attempt);
+  }
+}
+
+export const smokeStaging = (origin: string) => verifyAfterReplay(() => probeOnce(origin));
