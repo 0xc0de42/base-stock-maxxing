@@ -11,6 +11,7 @@ COPY packages/catalog-domain/src ./packages/catalog-domain/src
 COPY packages/fusion-read/src ./packages/fusion-read/src
 COPY packages/http/src ./packages/http/src
 COPY packages/indexer ./packages/indexer
+COPY backend/src/catalog/cstockPools.json ./backend/src/catalog/cstockPools.json
 COPY backend/src/catalog/cstockListing.json ./backend/src/catalog/cstockListing.json
 COPY backend/src/catalog/clankerTrending.ts ./backend/src/catalog/clankerTrending.ts
 COPY tests/unit/catalog/fixtures/clanker-logs.json ./tests/unit/catalog/fixtures/clanker-logs.json

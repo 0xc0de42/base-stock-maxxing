@@ -33,12 +33,21 @@ const fees = { depositPercent: "2", withdrawalPercent: "2", accumulationPercent:
 const launch = { name: "My mix", symbol: "MIX", description: "", metadataURI: "data:application/json,%7B%7D", budgetUsdc: "5", slippagePercent: "1", draftId: "draft", fees };
 
 test("every launch tab and Discover start with sample rows, and scrolling reaches the last one", async () => {
-  const { read, assetScope: scope } = setup();
+  const { market, read, assetScope: scope } = setup();
   const first = await read({ version: 2, kind: "bootstrap", scope });
   if (first.kind !== "bootstrap") return assert.fail();
   for (const name of ASSET_DESTINATIONS) {
     const entry = first.destinations[name];
     assert.ok(entry.status === "ready" && (entry.snapshot.pages[0]?.rows.length ?? 0) >= 40, name);
+  }
+  for (const listing of [first.destinations.clanker, first.destinations.stocks]) {
+    assert.equal(listing.status, "ready");
+    for (const row of listing.snapshot.pages.flatMap(page => page.rows)) {
+      assert.deepEqual(row.capabilities, {
+        status: "verified", deploymentId: scope.deploymentId, funding: true, redemption: true,
+        block: { number: String(market.block.number), hash: market.block.hash },
+      });
+    }
   }
   const { all } = first.destinations;
   if (all.status !== "ready") return assert.fail();

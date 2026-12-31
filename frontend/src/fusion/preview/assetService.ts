@@ -125,7 +125,13 @@ export function createPreviewAssetService(market: PreviewMarket) {
         venues: ["Sample"],
       }),
       holders: { status: "unavailable", reason: "not-reported" },
-      capabilities: { status: "unverified", deploymentId: scope.deploymentId },
+      capabilities: {
+        status: "verified",
+        funding: true,
+        redemption: true,
+        deploymentId: scope.deploymentId,
+        block: { number: String(market.block.number), hash: market.block.hash },
+      },
       extension: { kind: "none" },
     };
   }
