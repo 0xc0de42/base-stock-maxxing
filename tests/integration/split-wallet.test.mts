@@ -11,7 +11,7 @@ import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
 import { anvilSettings } from "../../scripts/demo/anvil-settings.cts";
 import { createLocalRpcQueue } from "../../scripts/demo/local-rpc.cts";
 import { startWalletListener } from "../../scripts/demo/wallet-listener.cts";
-import { checkBackendHealth } from "../../scripts/demo/wallet-transport.cts";
+import { checkBackendHealth, type ForkProfile } from "../../scripts/demo/wallet-transport.cts";
 
 const host = "127.0.0.1";
 const explorer = "https://explorer.ethui.dev";
@@ -105,7 +105,7 @@ function post(url: string, body: unknown, headers: Record<string, string> = {}, 
   });
 }
 
-async function fixture(t: TestContext, initial = true) {
+async function fixture(t: TestContext, initial = true, profile: ForkProfile = "stage") {
   const root = await mkdtemp(join(tmpdir(), "fusion-wallet-"));
   const files = {
     pin,
@@ -190,7 +190,7 @@ async function fixture(t: TestContext, initial = true) {
   queue.server.listen(0, host);
   await once(queue.server, "listening");
   const privateRpc = "http://" + host + ":" + port(queue.server);
-  const wallet = startWalletListener(files, queue, { host, port: 0 });
+  const wallet = startWalletListener(files, queue, { host, port: 0 }, profile);
   t.after(async () => {
     for (const server of [wallet, queue.server, anvil, api]) close(server);
     await rm(root, { recursive: true, force: true });
@@ -414,6 +414,24 @@ test("the shared rolling budget counts batch members, excludes OPTIONS and reser
   assert.equal((await post(f.privateRpc, { ...read, params: [] })).status, 200);
   t.mock.timers.tick(60_000);
   assert.equal((await f.post(read)).status, 200);
+});
+
+test("an idle dev fork admits a bounded confirmation burst and refills ten operations per second", async (t) => {
+  const f = await fixture(t, true, "dev");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const batch = (size: number) => Array.from({ length: size }, (_, id) => ({ ...read, id }));
+  t.mock.timers.tick(180_000);
+  for (let i = 0; i < 12; i++) assert.equal((await f.post(batch(80))).status, 200);
+  assert.equal((await f.post(batch(41))).status, 429);
+  assert.equal((await f.post(batch(40))).status, 200);
+  assert.equal((await f.post(read)).status, 429);
+  t.mock.timers.tick(999);
+  assert.equal((await f.post(batch(10))).status, 429);
+  assert.equal((await f.post(batch(9))).status, 200);
+  t.mock.timers.tick(1);
+  assert.equal((await f.post(read)).status, 200);
+  assert.equal((await f.post(read)).status, 429);
+  assert.equal(f.calls.length, 1_010);
 });
 
 test("the thirteenth concurrent request fails before verification, private work still enters the queue", async (t) => {

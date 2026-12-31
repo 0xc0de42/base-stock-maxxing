@@ -207,8 +207,10 @@ lost receipt reads to HTTP 503. The driver reconciled the journal, nonce,
 calldata, receipt block, allowances and balances before continuing. A later
 sale review timed out before a wallet submission. Separate wallet reads during
 accounting also reached the listener's 600 operations per rolling minute.
-The mixed test closes each page and waits one budget window after accounting
-before requesting the next review. The listener limits remain unchanged.
+The mixed test closes each page and waits one minute after accounting
+before requesting the next review. Local dev forks now use the bounded
+[wallet burst allowance](CATALOG-SERVER.md) to keep receipt reads moving
+through a single purchase. Staging and demo retain the rolling limit.
 
 On the recovered run, the launch spent 4.949995 USDC. The buyer spent
 4.949982 USDC and received 2.347215 and 2.351653 USDC on the two exits.

@@ -114,8 +114,12 @@ also aborts the fetch. This setting is independent of the catalog deadline,
 | 504 | `RPC_TIMEOUT` | Proxy deadline, transport timeout or upstream HTTP 408/504 |
 
 The [wallet listener](../../scripts/demo/wallet-listener.cts) allows 12 concurrent
-requests and 600 operations in a rolling minute. Each batch member counts.
-Both frontend reads and direct wallet submissions use this budget.
+requests. Staging and demo allow 600 operations in a rolling minute. On a
+local dev fork, the listener starts with 1,000 operations and replenishes
+one every 100 ms up to that limit. This accommodates the reads for review,
+approval, confirmation and the local settlement audit in a single burst.
+Each batch member counts. Frontend reads and direct wallet submissions share
+the budget. The runtime selects the profile when it starts the listener.
 Responses use `Cache-Control: no-store`. Every request ID must have exactly one
 reply, in any order, with either a result or a JSON-RPC error. Valid replies
 preserve simulation revert data and null receipts. A timeout or null receipt

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { matchesResponse, parseReads, type RpcRequest } from "../../packages/fusion-read/src/readRpc";
 import type { LocalRpcQueue } from "./local-rpc.cts";
 import { verifyWalletFork, walletDeployment, type WalletBinding, type WalletFork } from "./wallet-fork.cts";
-import { queuedRpc, readWalletBody } from "./wallet-transport.cts";
+import { queuedRpc, readWalletBody, type ForkProfile } from "./wallet-transport.cts";
 
 const explorer = "https://explorer.ethui.dev";
 const signed = z.strictObject({
@@ -96,16 +96,38 @@ async function forward(
   });
 }
 
-function walletListener(fork: WalletFork, queue: LocalRpcQueue, binding: WalletBinding): RequestListener {
-  let inFlight = 0;
+function walletBudget(profile: ForkProfile): (count: number) => boolean {
+  if (profile === "dev") {
+    // One local review, approval, confirmation and settlement audit can exceed
+    // 600 reads. Allow an idle fork to absorb that burst, then refill at 10/s.
+    const capacity = 1_000;
+    const millisPerOperation = 100;
+    let available = capacity;
+    let last = Date.now();
+    return (count) => {
+      const elapsed = Math.max(0, Date.now() - last);
+      const refill = Math.floor(elapsed / millisPerOperation);
+      last += refill * millisPerOperation;
+      available = Math.min(capacity, available + refill);
+      if (count > available) return false;
+      available -= count;
+      return true;
+    };
+  }
+
   const operations: number[] = [];
-  function admit(count: number) {
+  return (count) => {
     const now = Date.now();
     while (operations.length && operations[0] <= now - 60_000) operations.shift();
     if (operations.length + count > 600) return false;
     for (let i = 0; i < count; i++) operations.push(now);
     return true;
-  }
+  };
+}
+
+function walletListener(fork: WalletFork, queue: LocalRpcQueue, binding: WalletBinding, profile: ForkProfile): RequestListener {
+  let inFlight = 0;
+  const admit = walletBudget(profile);
 
   const serve: RequestListener = async (req, res) => {
     res.setHeader("cache-control", "no-store");
@@ -164,6 +186,7 @@ export function startWalletListener(
   fork: WalletFork,
   queue: LocalRpcQueue,
   address: { host: string; port: number },
+  profile: ForkProfile = "stage",
 ): Server {
   const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 });
   const stop = new AbortController();
@@ -175,7 +198,7 @@ export function startWalletListener(
       setTimeout(probe, 1000).unref();
       return;
     }
-    server.on("request", walletListener(fork, queue, ready.value));
+    server.on("request", walletListener(fork, queue, ready.value, profile));
     server.listen({ ...address, signal: stop.signal });
   }
   function probe() {

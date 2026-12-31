@@ -230,7 +230,7 @@ async function main() {
             // Only the wallet-facing interface has this alias. Binding all
             // interfaces would expose wallet RPC on the private SQL network.
             const host = profile === "demo" ? "127.0.0.1" : "wallet";
-            const wallet = startWalletListener(deployment, queue, { host, port: 8546 });
+            const wallet = startWalletListener(deployment, queue, { host, port: 8546 }, profile);
             wallet.once("error", () => console.error("Cannot start the restricted wallet listener."));
             node.once("close", () => wallet.close());
           });
