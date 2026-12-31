@@ -60,9 +60,15 @@ export function selectGeneration(generation: string): string {
     `chmod 600 ${file}.next\nmv -Tf ${file}.next ${file}\n`;
 }
 
-export const up = (deployed: string, service: (typeof START_ORDER)[number]) => service !== "reader" && service !== "caddy"
-  ? `timeout --signal=TERM --kill-after=15s 630 ${deployed} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 600 ${service}\n`
-  : `timeout --signal=TERM --kill-after=15s 120 ${deployed} up -d --no-deps --no-build --pull never --force-recreate ${service}\n`;
+/** A cold staging index can take more than ten minutes to backfill from the public archive.
+ * Keep the wait within the coordinator's 25 minute application budget. */
+export function up(deployed: string, service: (typeof START_ORDER)[number]): string {
+  const start = `${deployed} up -d --no-deps --no-build --pull never --force-recreate`;
+  if (service === "reader" || service === "caddy")
+    return `timeout --signal=TERM --kill-after=15s 120 ${start} ${service}\n`;
+  const seconds = service === "ponder" ? 1200 : 600;
+  return `timeout --signal=TERM --kill-after=15s ${seconds + 30} ${start} --wait --wait-timeout ${seconds} ${service}\n`;
+}
 
 /** Binds the new generation, indexes it, publishes its verified views and only then starts the API and the
  * application, which share a credential issued for this release. */

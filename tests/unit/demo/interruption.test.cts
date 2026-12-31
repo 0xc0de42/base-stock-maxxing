@@ -29,6 +29,7 @@ test("connection failures are interruptions, including those behind another erro
   const unreachable = await rpc.getBlockNumber().then(() => assert.fail("expected a refused connection"), (error: unknown) => error);
   rpc.destroy();
   for (const error of [refused, timedOut, unreachable,
+    coded("Index deployment not ready for population.", { code: "APP_CONFIG_INDEX_PENDING" }),
     makeError("server response 502", "SERVER_ERROR", { request: "" }),
     coded("The fork changed during review. Request a fresh quote.", { code: "SHARED_LIQUIDITY", simulationCode: "STALE_HASH" }),
     new Error("Chain snapshot changed. Refresh the quote."),

@@ -92,6 +92,7 @@ node --import ./scripts/register.mjs scripts/deploy/staging-initialize.mts popul
 5. Record the [staging pin](MANUAL-STAGING.md#deployment-history), start Anvil,
    deploy the contracts and fund the accounts.
 6. Index, publish, issue the credential and start Fusion and Next.js.
+   Allow up to 20 minutes for a cold Ponder backfill. The installer waits for readiness.
 7. Check the pin, funding, coverage, private API and application configuration
    from inside the host. Only then start Caddy.
 8. Write `installation.json` in the release directory with the commit, image IDs,
@@ -176,6 +177,8 @@ It is derived only from the journal, the launch records and the receipts of
 the journaled transactions; values the evidence lacks are explicit `none`. A
 batch that stopped early gets a `partial` manifest with its phase and stop code.
 No manifest is written when the start block is no longer canonical.
+
+An unavailable index at the start of the originals phase uses the bounded journal retry. A mismatched configured deployment remains a hard failure.
 
 The job log stays in the release directory (`populate.log`, 0600). Only its
 last non-empty line, the outcome, leaves the host, as a `staging-populate` evidence record in

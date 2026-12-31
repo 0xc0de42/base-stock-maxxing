@@ -5,7 +5,7 @@ import { populateIndexDemo } from "./populate-index-demo";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { demoPortfolio } from "./portfolio";
 import { hashValue } from "../../frontend/src/fusion/live/units";
-import { describeAppConfigError, networkCause, readAppConfig } from "./batch/app-config";
+import { describeAppConfigError, networkCause, readAppConfig, waitingForIndex } from "./batch/app-config";
 import { failureExit } from "./batch/interruption";
 import { populateRequest } from "./populate-request";
 
@@ -53,6 +53,8 @@ async function main() {
   const read = await readAppConfig(origin);
   if (read.kind === "error") throw Object.assign(new Error(describeAppConfigError(origin, read.error)), { code: read.error.code });
   const response = read.value;
+  if (batch && waitingForIndex(response))
+    throw Object.assign(new Error("Index deployment not ready for population."), { code: "APP_CONFIG_INDEX_PENDING" });
   const config = response.body;
   if (
     response.ok &&

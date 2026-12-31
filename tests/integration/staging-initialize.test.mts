@@ -119,6 +119,7 @@ test("a fresh installation builds the fork privately, verifies it, then opens Ca
   assert.match(fork, /prepare-fork[^\n]*\n[^\n]*--force-recreate --wait --wait-timeout 600 anvil\n$/);
   assert.match(fake.body("start-applications"),
     /-T provision\n[\s\S]* reader\n[\s\S]* ponder\n[\s\S]*-T publish\n[\s\S]*openssl rand -hex 32[\s\S]* backend\n[\s\S]* frontend\n/);
+  assert.match(fake.body("start-applications"), /--wait-timeout 1200 ponder\n/);
   assert.equal(issuedRelease(fake.body("start-applications")), `${SHA}-${TRANSACTION}`);
   // Every private check answers before the first public listener exists.
   for (const check of ["chain-proof", "anvil-state", "private-api", "application-configuration"])

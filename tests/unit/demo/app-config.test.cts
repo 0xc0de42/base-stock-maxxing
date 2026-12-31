@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describeAppConfigError, networkCause, readAppConfig } from "../../../scripts/demo/batch/app-config";
+import { describeAppConfigError, networkCause, readAppConfig, waitingForIndex } from "../../../scripts/demo/batch/app-config";
 
 const origin = new URL("https://fusion.jitterlabs.xyz");
 const answer = (response: Response): typeof fetch => async () => response;
@@ -20,6 +20,10 @@ test("a non-JSON answer keeps its status", async () => {
 });
 
 test("a JSON answer is returned with its status, also when it is not OK", async () => {
+  assert.ok(waitingForIndex({ ok: false, status: 503, body: {} }));
+  assert.ok(waitingForIndex({ ok: true, status: 200, body: { configured: false } }));
+  assert.equal(waitingForIndex({ ok: true, status: 200, body: { configured: true } }), false);
+  assert.equal(waitingForIndex({ ok: false, status: 401, body: { configured: false } }), false);
   assert.deepEqual(await readAppConfig(origin, answer(Response.json({ configured: false }, { status: 503 }))),
     { kind: "ok", value: { ok: false, status: 503, body: { configured: false } } });
 });
