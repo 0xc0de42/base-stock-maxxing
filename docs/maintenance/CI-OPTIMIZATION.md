@@ -4,7 +4,7 @@
 
 Aim for a median of **five minutes to the release gate for presentation-only PRs** and **eight minutes for full validation**. Reduce summed runner time by 30% for comparable PR updates. These are targets. Keep `Release checks` as the stable gate and preserve validation of wallet, transaction, contract and deployment behavior.
 
-This PR adds the plan only. Ship each numbered change separately. Update the [CI architecture guide](../architecture/CI-CD.md) alongside each behavior change.
+This PR covers planning only. See the [CPU audit](STAGING-CPU.md) and [customer demo recovery](CUSTOMER-DEMO.md) for the related release work. Ship each numbered change separately. Update the [CI architecture guide](../architecture/CI-CD.md) alongside each behavior change.
 
 ## What the measurements show
 
@@ -19,6 +19,14 @@ PR #41 had identical frontend and browser-test files in the [earlier run](https:
 The earlier gate failed during preview publication. The later run passed with credential-free desktop and mobile checks. Runner and cache variability contributed to the difference. Both runs executed all integration groups.
 
 The later run proposed only `chain` and `runtime`. The other three groups and their exclusive setup took 332 seconds on the sequential integration runner. Removing those steps would have brought the gate to about **6m 07s** if all other timings held. This estimate applies to that run alone. In a replay of 20 historical updates, 19 still selected all groups because they changed broad inputs or the selector itself.
+
+## Handoff after the manual cutover
+
+On 31 December the [manual cutover](https://github.com/investifi/base-stock-maxxing/actions/runs/52910703518) succeeded. In [attempt 3](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/attempts/3) the AWS preflight passed and the Vercel candidate upload failed. Activation and population were skipped. The current blocker is provider access. Preserve the trust policy and leave docs release skipping off until the complete release has a verified marker.
+
+- [ ] Use the [49-second docs run](https://github.com/investifi/base-stock-maxxing/actions/runs/52914077409) as a control. Confirm the refreshed plan still schedules the gate.
+- [ ] Reproduce [PR #45's failing browser check](https://github.com/investifi/base-stock-maxxing/actions/runs/52913815345/job/163817509304) before measuring performance. Hovering a List row increased image requests from seven to eight. Preserve this assertion. Integration was skipped after the failure, so exclude that run from savings estimates.
+- [ ] Start with the reader replay in section 2 while hosting recovery proceeds. Keep the selector in observation mode until replay passes. Record the proposed and actual groups on a successful frontend PR and a mixed PR before changing the repository variable.
 
 ## 1. Restore staging reliability and enforce the gate
 
