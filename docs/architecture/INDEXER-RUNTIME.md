@@ -102,7 +102,7 @@ Health exposes local execution, scheduling and Base coverage separately. The `ro
 | Profile | API and wallet boundary | Verification |
 | --- | --- | --- |
 | Standalone `demo` profile | A service token authenticates loopback API requests. Wallet ingress is loopback only. | Verify the pin, local instance and deployment before exposing the wallet. This profile disables registration. |
-| Root demo preset and split dev | Both use the `dev` profile. The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Only explicit token selection can request registration. |
+| Root demo preset and split dev | Both use the `dev` profile. The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Policy 2 uses the [bounded registration queue](CLANKER-INDEX.md#local-registration). |
 | Staging | The API host requires a Preview OIDC identity and a separate wallet host serves the restricted listener. | Reload the deployment allowlist on SIGHUP after atomically replacing its file. Only staging accepts operator approval-removal evidence. Keep the fork lifecycle manual. |
 | Live Base | Disabled for these profiles. | Reject live execution, including a Base manifest mixed with local fork evidence. |
 
@@ -145,7 +145,7 @@ The API obtains current verifier readiness on the operations socket. The launche
 
 Withdraw the observation on signer or socket failure. Invalidate on expiry, a new head or a changed binding. Check freshness again when serving a previously visible choice. A matching row permits only a read-only registration simulation from the verifier address. Hide candidates needing registration on failure. Existing canonical registrations still require current route checks.
 
-Only an authenticated explicit selection may request registration. Send a typed operation with the token and bound canonical launch, deployment, path and digest evidence. Reject arbitrary URLs, methods, accounts, destinations, calldata and caller-selected paths. Never authorize submission from a stored observation. The launcher repeats identity and current evidence checks, simulates pending state and serializes submissions per signer. Skip stocks and matching registrations. Require a verified receipt and matching digest. Reconcile uncertain submissions read-only without automatic resubmission. Approval proof accepts only a transaction hash on a matching staging fork and checks the operator record inside the launcher.
+The policy 2 worker requires a local operator batch and an eligible ranked or explicitly approved candidate. Policy 1 retains the authenticated legacy operation. Send a typed operation with the token and bound canonical launch, deployment, path and digest evidence. Reject arbitrary URLs, methods, accounts, destinations, calldata and caller-selected paths. Never authorize submission from a stored observation. The launcher repeats identity and current evidence checks, simulates pending state and serializes submissions per signer. Skip stocks and matching registrations. Require a verified receipt and matching digest. Reconcile uncertain submissions read-only without automatic resubmission. Approval proof accepts only a transaction hash on a matching staging fork and checks the operator record inside the launcher.
 
 ### Restart after an uncertain registration
 

@@ -15,6 +15,7 @@ const poolEntry = z.object({
   }),
 });
 const metadata = z.object({
+  deployed_at: z.unknown().optional(),
   tx_hash: z.unknown().optional(),
   chain_id: z.literal(8453),
   contract_address: trendingToken.shape.address,
@@ -29,7 +30,7 @@ export const trendingFeed = z
     tokens: z.record(z.string(), z.unknown()),
   })
   .transform(({ trending, tokens }) => {
-    const ranked = new Map<string, TrendingToken & { transaction: Option<Hash> }>();
+    const ranked = new Map<string, TrendingToken & { transaction: Option<Hash>; deployedAt: Option<number> }>();
     for (const entry of trending) {
       const pool = poolEntry.safeParse(entry);
       if (!pool.success) continue;
@@ -40,7 +41,9 @@ export const trendingFeed = z
         continue;
       const hash = token.data.tx_hash;
       const transaction = typeof hash === "string" && isHash(hash) && hash !== zeroHash ? some(hash) : none<Hash>();
-      ranked.set(address, { address, name, symbol, transaction });
+      const date = z.iso.datetime({ offset: true }).safeParse(token.data.deployed_at);
+      const deployedAt = date.success ? some(Math.floor(Date.parse(date.data) / 1000)) : none<number>();
+      ranked.set(address, { address, name, symbol, transaction, deployedAt });
     }
     return [...ranked.values()];
   })

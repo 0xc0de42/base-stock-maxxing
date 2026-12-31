@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
-import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethers";
+import { AbiCoder, JsonRpcProvider, ZeroAddress, ZeroHash, getAddress, keccak256 } from "ethers";
 
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
 import { prunedRegistration, save } from "../helpers/preset-evidence.mts";
 import { addressValue } from "../helpers/assert-values.cts";
 import { capture, stocks } from "../helpers/launch-pair.mts";
 import { pendingExit } from "../helpers/preset-exit.mts";
-import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
+import { walletReader, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
 import { verifySettlement } from "../helpers/preset-accounting.mts";
 import { cap } from "../helpers/preset-inputs.mts";
 import { exclusive } from "../helpers/preset-journal.mts";
@@ -18,8 +19,8 @@ import { creation, wallet } from "../helpers/preset-wallet.mts";
 
 // Without a specific in-window launch fixture this exercises the stock picker.
 const [mode = "inspect", fixture] = process.argv.slice(2);
-assert(process.argv.length <= 4 && ["inspect", "register", "review", "trade", "exit"].includes(mode));
-assert(mode !== "register" || fixture !== undefined, "Select an in-window Clanker fixture for registration");
+assert(process.argv.length <= 4 && ["inspect", "register", "review", "trade", "mixed", "exit"].includes(mode));
+assert((mode !== "mixed" && mode !== "register") || fixture !== undefined, "Select a ready Clanker fixture");
 const tab = fixture === undefined ? "Stocks" : "Clanker";
 const token = getAddress(fixture ?? stocks[0].token);
 const asset = fixture === undefined ? "stock" : token.toLowerCase();
@@ -53,6 +54,11 @@ async function registration(fork: PresetFork) {
   const event = executor.interface.decodeEventLog("RouteRegistered", log.data, log.topics);
   const [target, issuer, route] = executor.interface.decodeFunctionData("registerRoute", tx.data);
   assert.equal(target, token);
+  if (mode === "mixed") {
+    const pair = route.v4.at(-1);
+    assert.equal(pair?.currency0, ZeroAddress);
+    assert.equal(pair?.currency1, token);
+  }
   assert.equal(issuer, event.issuer);
   const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
   assert.equal(event.digest, digest);
@@ -106,7 +112,7 @@ async function run(browser: Browser, fork: PresetFork) {
   const { manifest, digest } = identity;
   const { factory: registry } = manifest.contracts;
 
-  if (tab === "Clanker" && ["trade", "review", "exit"].includes(mode)) assert(digest && digest !== ZeroHash, "REGISTER_FIRST");
+  if (tab === "Clanker" && ["trade", "review", "mixed", "exit"].includes(mode)) assert(digest && digest !== ZeroHash, "REGISTER_FIRST");
   const creator = await wallet(browser, fork, directory, "creator", stage);
   const { page } = creator;
   monitor(page);
@@ -123,20 +129,27 @@ async function run(browser: Browser, fork: PresetFork) {
     stage("discovery");
     await browse(page);
     creator.healthy();
-    assert.equal(requests,0);
+    assert.equal(requests, 0);
     if (tab === "Clanker" && (mode === "register" || digest !== ZeroHash)) await registration(fork);
     return;
   }
   if (tab === "Clanker") await registration(fork);
-  const claim = root + "/" + identity.deployment.hash + "-" + asset + ".json";
+  if (mode === "mixed") {
+    const [launch] = identity.assets;
+    launch.tab = "Trending";
+    const [stock] = stocks;
+    identity.assets.push({ token: getAddress(stock.token), symbol: stock.symbol, tab: stock.tab, decimals: 8 });
+  }
+  const claim = root + "/" + identity.deployment.hash + "-" + asset + (mode === "mixed" ? "-mixed" : "") + ".json";
   async function launchPortfolio() {
     if (mode === "exit") {
       const pending = await pendingExit(fork, claim, token);
       exclusive(claim + ".exit", { directory });
       return pending;
     }
-    const { review } = await reviewLaunch(page, directory, identity, "control", stage, "inline");
+    const { review } = await reviewLaunch(page, directory, identity, "control", stage, mode === "mixed" ? "mixed" : "inline");
     creator.healthy();
+    assert.equal(requests, 0);
     if (mode === "review") return;
     // Scope to the deployed chain, since Anvil instance IDs rotate on resume.
     exclusive(claim, { directory });
@@ -152,30 +165,41 @@ async function run(browser: Browser, fork: PresetFork) {
   if (!portfolio) return;
   const { address, seed, symbol } = portfolio;
   await page.close();
-  const buyer = await wallet(browser, fork, directory, "buyer", stage);
-  monitor(buyer.page);
-  buyer.page.setDefaultTimeout(90_000);
   const url = new URL("/portfolio/" + address, origin);
   url.searchParams.set("chainId", "31337");
   url.searchParams.set("factory", registry.toLowerCase());
-  await buyer.page.goto(url.href, { waitUntil: "domcontentloaded" });
+
   let amount = portfolio.amount;
-  for (const side of ["buy", "sell"] as const) {
+  const steps = mode === "mixed" ? ["buy", "half", "sell"] as const : ["buy", "sell"] as const;
+  for (const step of steps) {
+    const side = step === "buy" ? "buy" : "sell";
+    const folder = step === "half" ? directory + "/partial" : directory;
+    if (step === "half") mkdirSync(folder);
     if (mode === "exit" && side === "buy") continue;
-    stage(side + "-review");
-    const terms = await reviewTrade(buyer.page, directory, identity.assets, symbol, side, amount, true);
+    // The accounting audit shares the listener's rolling minute with
+    // browser confirmations. Let its reads drain before opening a new quote.
+    if (mode === "mixed") await delay(60_000);
+    const buyer = await wallet(browser, fork, folder, "buyer", stage);
+    monitor(buyer.page);
+    buyer.page.setDefaultTimeout(90_000);
+    await buyer.page.goto(url.href, { waitUntil: "domcontentloaded" });
+    stage(step + "-review");
+    const size = step === "half" ? amount / 2n : amount;
+    const terms = await reviewTrade(buyer.page, folder, identity.assets, symbol, side, size, true);
     const mined = await buyer.sign(terms, address);
     const settlement = await verifySettlement(fork, mined, terms, address);
-    save(directory + "/" + side + "-settlement.json", settlement);
+    save(folder + "/" + side + "-settlement.json", settlement);
     amount = settlement.direct.after.shares;
-    if (side === "sell") assert.equal(settlement.direct.after.supply, seed);
+    if (step === "half") assert.equal(amount, settlement.direct.before.shares - size);
+    if (step === "sell") assert.equal(settlement.direct.after.supply, seed);
     buyer.healthy();
+    await buyer.page.close();
   }
   assert.equal(amount, 0n);
   if (tab === "Clanker") await registration(fork);
 }
 
-const rpc = new JsonRpcProvider(endpoint, undefined, { cacheTimeout: -1, pollingInterval: 250 });
+const rpc = walletReader();
 const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1 });
 let browser: Browser | undefined;
 try {

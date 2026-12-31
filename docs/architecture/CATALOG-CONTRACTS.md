@@ -57,13 +57,10 @@ Query search is bounded to 200 characters, sources to a nonempty unique subset o
 Clanker/Stocks, page size to 1–100, and cursor to 1–4096 characters or none.
 The indexed API binds opaque cursors to the query, sort, execution snapshot,
 launch coverage, labels and eligibility revision. The GET endpoint and both load
-protocols admit Clankers only through `fusion_app.tradable_clanker`. Exact lookup
+protocols admit Clankers only through `fusion_app.ready_clanker`. Exact lookup
 and text search share this rule. Missing labels use the token address. Without
 provider rank observations, Trending orders eligible launches newest first.
-The stock list remains independent. A stock needs both a reviewed pool and a
-successful stock-kind observation at the verified execution head for purchase.
-The load protocols retain disabled stocks after eligible rows. A failed observation
-degrades source health while preserving the total for a complete stock inventory.
+A picker stock requires a reviewed executor pool and a fresh two-way [stock check](CATALOG-SERVER.md#coinbase-cstocks). Missing evidence degrades coverage and leaves totals unknown. Unsupported entries are excluded before pagination.
 
 A continuation, watch or hydration request rechecks membership against the
 current checkpoint. Changed eligibility, expiry or eviction returns

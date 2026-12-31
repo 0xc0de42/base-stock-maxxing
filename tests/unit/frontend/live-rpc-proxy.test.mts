@@ -338,3 +338,20 @@ test("a stalled node exhausts capacity, times out before or after headers and re
       assert.deepEqual(await response.json(), success);
     }
   });
+
+test("a transient local wallet fence retries only the validated read, leaving capacity errors to the caller", async t => {
+  const handler = createRpcProxy(settingsFrom(splitEnvironment));
+  const receipt = { ...call, method: "eth_getTransactionReceipt", params: ["0x" + "a".repeat(64)] };
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (_target: unknown, options: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(options.body)), receipt);
+    attempts++;
+    if (attempts === 1) return new Response(null, { status: 503 });
+    if (attempts === 2) return Response.json({ ...success, result: null });
+    return new Response(null, { status: 429 });
+  });
+  assert.equal((await post(receipt, splitEnvironment.PUBLIC_APP_ORIGIN, handler)).status, 200);
+  assert.equal(attempts, 2);
+  await expectFailure(await post(receipt, splitEnvironment.PUBLIC_APP_ORIGIN, handler), 429, "RPC_CAPACITY");
+  assert.equal(attempts, 3);
+});

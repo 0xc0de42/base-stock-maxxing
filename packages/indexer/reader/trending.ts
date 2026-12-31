@@ -5,7 +5,7 @@ import { blockHash, contractAddress } from "../src/sources.js";
 import type { Pool } from "pg";
 import { fetchTrending } from "../../../backend/src/catalog/clankerTrending.js";
 import { pairTypeOf } from "../src/base/events.js";
-import type { Hint } from "./historical-launch.js";
+import type { Hint, HistoricalFailure } from "./historical-launch.js";
 import { verification, type Fetcher } from "./verification.js";
 import type { ReaderConfig } from "./manifest.js";
 import { database } from "./store.js";
@@ -14,8 +14,8 @@ function nullable<T>(value: Option<T>) {
   return value.kind === "some" ? value.value : null;
 }
 
-type ProofOutcome =
-  "MISSING_HINT" | "POST_PIN" | "INVALID_HISTORICAL_LAUNCH" | "UNSUPPORTED_FACTORY" | "UPSTREAM_FAILURE" | "VERIFIED";
+type ProofOutcome = HistoricalFailure["code"] | "MISSING_HINT" | "UPSTREAM_FAILURE" | "VERIFIED";
+
 async function recordProof(
   pool: Pool,
   key: string[],
@@ -62,7 +62,10 @@ export async function discoverTrending(
     );
     const retries = z.array(z.object({ address: contractAddress, transaction: blockHash })).safeParse(pending.rows);
     if (!retries.success) return err({ code: "INVALID_BINDING" } as const);
-    return ok({ complete: new Set(rows.rows.map((row) => row.token)), retries: retries.data });
+    return ok({
+      complete: new Set(rows.rows.map((row) => row.token)),
+      retries: retries.data,
+    });
   });
   if (known.kind === "error") return console.warn("HISTORICAL_DISCOVERY_UNAVAILABLE", known.error.code);
   const reader = verification(config, fetcher);
@@ -83,7 +86,10 @@ export async function discoverTrending(
         key,
         hint.address,
         hint.transaction,
-        code === "POST_PIN" || code === "INVALID_HISTORICAL_LAUNCH" || code === "UNSUPPORTED_FACTORY"
+        code === "POST_PIN" ||
+          code === "POST_PIN_HINT" ||
+          code === "INVALID_HISTORICAL_LAUNCH" ||
+          code === "UNSUPPORTED_FACTORY"
           ? code
           : "UPSTREAM_FAILURE",
       );
@@ -144,7 +150,13 @@ export async function runTrending(config: ReaderConfig, pool: Pool, signal: Abor
           [
             config.scopeId,
             config.generationId,
-            JSON.stringify(result.value.map(({ address, name, symbol }) => ({ address, name, symbol }))),
+            JSON.stringify(
+              result.value.map(({ address, name, symbol }) => ({
+                address,
+                name,
+                symbol,
+              })),
+            ),
           ],
         );
         return ok(undefined);
@@ -163,8 +175,16 @@ export async function runTrending(config: ReaderConfig, pool: Pool, signal: Abor
         await discoverTrending(
           config,
           pool,
-          result.value.flatMap(({ address, transaction }) =>
-            transaction.kind === "some" ? [{ address, transaction: transaction.value }] : [],
+          result.value.flatMap(({ address, transaction, deployedAt }) =>
+            transaction.kind === "some"
+              ? [
+                  {
+                    address,
+                    transaction: transaction.value,
+                    deployedAt: deployedAt.kind === "some" ? deployedAt.value : undefined,
+                  },
+                ]
+              : [],
           ),
           signal,
         );

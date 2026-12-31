@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { Wallet, keccak256, type JsonRpcProvider } from "ethers";
@@ -80,7 +81,14 @@ export async function receiptOf(fork: BrowserFork, directory: string, operation:
   assert.equal((await rpc.getBlock(intent.before.number))?.hash, intent.before.hash);
   const txHash = existsSync(prefix + "-submitted.json")
     ? hash.parse(readJson(prefix + "-submitted.json")) : await findMined(rpc, intent);
-  const receipt = replay ? await rpc.getTransactionReceipt(txHash) : await rpc.waitForTransaction(txHash, 1, 30_000);
+  // Poll the known hash directly. Provider block subscriptions can reject
+  // outside the caller's promise when the local wallet RPC is busy.
+  const deadline = Date.now() + 30_000;
+  let receipt = await rpc.getTransactionReceipt(txHash);
+  while (!receipt && !replay && Date.now() < deadline) {
+    await delay(500);
+    receipt = await rpc.getTransactionReceipt(txHash);
+  }
   const tx = await rpc.getTransaction(txHash);
   assert(receipt && tx);
   if (!replay) save(prefix + "-receipt.json", { transaction: tx.toJSON(), receipt: receipt.toJSON() });

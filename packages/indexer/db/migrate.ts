@@ -72,6 +72,7 @@ const migrations = [
   [11, "011-route-spot.sql"],
   [12, "012-stock-check.sql"],
   [13, "013-discovery.sql"],
+  [14, "014-proof-hint.sql"],
 ] as const;
 
 export async function migrateConsumer(migratorUrl: string): Promise<MigrationResult> {

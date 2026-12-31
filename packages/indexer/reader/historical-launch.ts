@@ -17,7 +17,11 @@ const receipt = z.object({
 const canonical = header.extend({ transactions: z.array(blockHash) });
 const invalid = err({ code: "INVALID_HISTORICAL_LAUNCH" } as const);
 
-export type Hint = { address: string; transaction: Hash };
+export type Hint = { address: string; transaction: Hash; deployedAt?: number };
+export type HistoricalFailure = {
+  code: "INVALID_HISTORICAL_LAUNCH" | "POST_PIN" | "POST_PIN_HINT" | "UNSUPPORTED_FACTORY";
+};
+
 export type HistoricalLaunch = {
   eventId: Hash;
   blockNumber: number;
@@ -37,7 +41,17 @@ export async function historicalLaunch(
   hint: Hint,
   raw: unknown,
   readBlock: (height: number) => Promise<unknown>,
-): Promise<Result<HistoricalLaunch, { code: "INVALID_HISTORICAL_LAUNCH" | "POST_PIN" | "UNSUPPORTED_FACTORY" }>> {
+): Promise<Result<HistoricalLaunch, HistoricalFailure>> {
+  if (raw === null && hint.deployedAt !== undefined) {
+    const anchor = header.safeParse(await readBlock(pin.blockNumber));
+    if (
+      anchor.success &&
+      anchor.data.number === pin.blockNumber &&
+      anchor.data.hash === pin.blockHash &&
+      hint.deployedAt > anchor.data.timestamp
+    )
+      return err({ code: "POST_PIN_HINT" });
+  }
   const parsed = receipt.safeParse(raw);
   if (!parsed.success) return invalid;
   const { transactionHash, transactionIndex, blockNumber, blockHash, logs } = parsed.data;
@@ -65,7 +79,10 @@ export async function historicalLaunch(
       matches.push({
         launch: decoded.value,
         logIndex,
-        eventId: eventId(scope, blockHash, transactionHash, { ...entry, logIndex }),
+        eventId: eventId(scope, blockHash, transactionHash, {
+          ...entry,
+          logIndex,
+        }),
       });
   }
   if (matches.length !== 1) return invalid;

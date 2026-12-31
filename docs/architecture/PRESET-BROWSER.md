@@ -24,13 +24,11 @@ node --import ./scripts/register.mjs tests/browser/preset-browser.mts inspect "$
 node --import ./scripts/register.mjs tests/browser/preset-browser.mts register "${TOKEN:?}"
 node --import ./scripts/register.mjs tests/browser/preset-browser.mts review "${TOKEN:?}"
 node --import ./scripts/register.mjs tests/browser/preset-browser.mts trade "${TOKEN:?}"
+node --import ./scripts/register.mjs tests/browser/preset-browser.mts mixed "${TOKEN:?}"
 ```
 
-- `inspect` is the default. It looks up the address in the browser, blocks
-  registration and checks the receipt and route digest if registered.
-- `register` requires a zero digest and allows one matching picker request.
-  It checks the verifier, mined receipt, route calldata and digest. After
-  a timeout, run `inspect` and reconcile the registration before retrying.
+- `inspect` checks a ready address in the browser and verifies the receipt and digest for Clankers.
+- `register` checks selection after the [local worker](CLANKER-INDEX.md#local-registration) registers the token. It requires zero picker route requests and verifies the mined receipt, calldata and digest.
 - `review` requires a supported stock or a registered Clanker. It opens the single-asset launch
   review with wallet submissions disabled.
 - `trade` creates a single-asset control portfolio with wallet 18, then
@@ -38,6 +36,11 @@ node --import ./scripts/register.mjs tests/browser/preset-browser.mts trade "${T
   each use a 5 USDC cap. Population wallets 2 and 3 remain separate.
   The control uses 2% buy and sell fees, 40% accumulation and 60% creator
   allocation of the post-protocol fee.
+- `mixed` selects a registered ETH-paired Clanker from Trending and AAPLc from Stocks,
+  checks the equal-weight review and launches with wallet 18. Wallet 17 buys,
+  redeems half its shares, then sells its remaining shares. Each step checks
+  the receipt, exact USDC movement and share balances. The half sale uses a
+  separate `partial/` journal.
 - If a run failed in `sell-review` or `sell-sign` before any sell intent,
   `exit` checks the original launch and purchase receipts, verifies the
   unchanged position and obtains a new sale review. For example, run
@@ -51,6 +54,11 @@ and wallet identities, route evidence, reviews, intents, receipts, settlement
 deltas in raw units and final status. Preserve any registration evidence with its fork. A trade claim blocks a second submission on the same
 deployment even after a restart. On a partial run, reconcile the recorded
 intent, nonce and transaction hash before recovery. Keep claims intact.
+
+The preset driver polls the recorded transaction hash directly. Its read
+transport retries validated reads on HTTP 429 or 503 within a bounded window.
+The wallet sends each signed transaction once through a separate transport.
+A timeout requires reconciliation before another attempt.
 
 For other browser flows, reuse `presetFork` in
 `tests/helpers/preset-fork.mts` with independent wallet and app RPC providers
@@ -175,3 +183,65 @@ does not authorize replay. Inspect the original intent, nonce, calldata
 hash and canonical receipt before any further action. Quick Buy has no
 automatic resubmission or exit recovery. Keep incomplete claims intact
 and resolve holdings separately on the same copy.
+
+## Local picker observations
+
+On a disposable copy pinned to Base block 77,231,149, one enabled batch
+submitted one DRB registration. The first registered two-way pass appeared
+about 26 seconds after enabling the batch. With the budget reset to zero,
+the queue held one ready entry and 14 unsubmitted entries. The populated
+picker returned 41 Stocks, 3 Clankers, 44 Trending and 115 Fusion rows
+after the first mixed launch. All returned 159 distinct identities across
+the initial page and continuation. Trending started with noice, AAOIc, DRB,
+AAPLc, KIT and ADBEc. These counts depend on the current head and feed.
+
+The populated v2 bootstrap took 604 ms in one sample. A separate sample
+during tests took 2,078 ms and the All continuation took 1,077 ms. These
+single observations cannot establish a latency percentile. The 100,000
+launch fixture took 2,139 ms to read the first page in the same test run.
+
+### Confirmation and recovery
+
+The first KIT and AAPLc launch and buy each mined once. The browser driver
+lost receipt reads to HTTP 503. The driver reconciled the journal, nonce,
+calldata, receipt block, allowances and balances before continuing. A later
+sale review timed out before a wallet submission. Separate wallet reads during
+accounting also reached the listener's 600 operations per rolling minute.
+The mixed test closes each page and waits one budget window after accounting
+before requesting the next review. The listener limits remain unchanged.
+
+On the recovered run, the launch spent 4.949995 USDC. The buyer spent
+4.949982 USDC and received 2.347215 and 2.351653 USDC on the two exits.
+The buyer ended with zero shares. A separate purchase of the existing vault
+at block 77,231,354 reloaded the browser after broadcast, before the wallet
+returned the hash. Journal recovery found the original purchase, which spent
+4.949986 USDC. The buyer sold all purchased shares at block 77,231,355 for
+4.694724 USDC. This deployment listed no prior factories.
+
+A separate browser run stopped after approval when the local proxy returned
+502. Only the approval mined. The dev proxy now retries a listener 503 twice
+within the original timeout for validated reads. It preserves rate limiting,
+request cancellation and the separate write path.
+
+The subsequent full run on the rebuilt frontend used separate disposable
+wallets 14 and 12. All confirmations completed automatically. Each journal
+entry matched its original transaction, receipt and balance change.
+
+| Operation | Local block | Wallet USDC change | Buyer shares after |
+| --- | ---: | ---: | ---: |
+| Creator launch | 77,231,357 | −4.949993 | 0 |
+| Purchase | 77,231,359 | −4.949986 | 4.820446381974094460 |
+| Half redemption | 77,231,360 | +2.347216 | 2.410223190987047230 |
+| Final redemption | 77,231,361 | +2.351656 | 0 |
+
+The creator's 4.850993 shares remained outstanding. The purchase took about
+87 seconds from approval prompt to purchase prompt. Across the run the browser
+recorded 51 RPC 429s, six RPC 502s, ten load 409s and four load 503s. Successful
+confirmation does not establish a latency or availability guarantee.
+
+At the settled head the picker returned 160 distinct All entries, 116 Fusion,
+44 Trending, 41 Stocks and three Clankers. Bootstrap took 670 ms and the All
+continuation took 381 ms. The latest 20 provider rows comprised three ready,
+13 awaiting registration, three missing proofs and one unsupported currency.
+The ranking changed during the run. The observation budget remained at zero
+after the single DRB registration.

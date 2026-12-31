@@ -30,38 +30,24 @@ const bundle = await build({
   stdin: { resolveDir: frontend, loader: "tsx", contents: `
     import { StrictMode, useState, useEffect } from "react";
     import { createRoot } from "react-dom/client";
-    import { Interface, keccak256 } from "ethers";
     import { none } from "@fusion/catalog-contracts";
-    import { UnregisteredVaultAsset } from "../packages/fusion-read/src/vaultRoutes";
     import { BASE_USDC } from "../packages/fusion-read/src/routeQuotes";
     import { LaunchBasketStep } from "./src/fusion/create/LaunchBasketStep";
     import { useCreateFlow } from "./src/fusion/create/useCreateFlow";
-    import { vaultGross } from "./src/fusion/index/feePolicy";
     import { emptyAssetView } from "./src/fusion/assets/store";
     import messages from "./src/fusion/i18n.json";
     const [token, stock] = ${JSON.stringify(rows)};
     const { factory, executor } = ${JSON.stringify(identity)};
-    const manifest = { executionVersion: 5, chainId: 31337, routePolicyVersion: 1,
+    const manifest = { executionVersion: 5, chainId: 31337, routePolicyVersion: 2,
       contracts: { factory, executor }, settlementToken: BASE_USDC, preview: executor };
     const block = { number: 10, hash: ${JSON.stringify(hash)}, timestamp: 1_700_000_000 };
-    const preview = new Interface(["function simulate(bytes) returns(address,bytes32,uint256,uint256,uint256,uint256)"]);
+    const unexpectedRead = async () => {
+      window.routeCalls = (window.routeCalls ?? 0) + 1;
+      throw new Error("Unexpected per-asset funding request");
+    };
     const indexClient = {
       manifest, validate: async () => {}, unchanged: async () => {}, block: async () => block,
-      async route(asset) {
-        window.routeCalls=(window.routeCalls??0)+1;
-        if (asset === token.identity.address && !window.registered) throw new UnregisteredVaultAsset();
-        return { route: asset === stock.identity.address ? { kind: "aerodrome", pool: executor }
-          : { kind: "v3", tokens: [BASE_USDC, asset], fees: [500] }, ratio: { numerator: 1n, denominator: 1n } };
-      },
-      cost: async () => 1_000_000n,
-      provider: {
-        getBlock: async () => block,
-        async call({ data }) {
-          const [creation] = preview.decodeFunctionData("simulate", data);
-          return preview.encodeFunctionResult("simulate", [factory, keccak256(creation),
-            vaultGross(1_000_000n, 2_000_000n), 10n ** 18n, 1_000_000n, 900_000n]);
-        },
-      },
+      route: unexpectedRead, cost: unexpectedRead, provider: { getBlock: async () => block, call: unexpectedRead },
     };
     const data = { ...emptyAssetView, state: { status: "ready" }, pages: [{ rows: [token, stock] }] };
     const picker = { data, lookupQuery: none(), queryKey: "fixture", sort: "interleaved-discovery" };
@@ -130,12 +116,16 @@ try {
     const advance = () => page.evaluate(() => window.dispatchEvent(new Event("advance")));
     const blocked = (expected: boolean) => expect(page.locator("[data-blocked]")).toHaveAttribute("data-blocked", String(expected));
     await open();
+    for (const name of ["Trending", "Stocks", "Clanker", "All"]) {
+      await page.locator("#launch-assets").getByRole("button", { name, exact: true }).click({ timeout: 3000 });
+    }
     await pick.click();
     await expect(routes).toContainText("SPRING: Ready");
     await stock.click();
     await expect(routes).toContainText("STOCK: Ready");
     await blocked(false);
     await capture("ready");
+    assert.equal(await page.evaluate(() => Reflect.get(window, "routeCalls") ?? 0), 0);
     await open();
     await expect(routes).toContainText("SPRING: Ready");
     await blocked(false);

@@ -31,7 +31,7 @@ database and deployment jobs, then starts the indexed services.
 
 Account 16 supplies the verifier address in the executor constructor.
 The stock showcase needs no verifier signature or Clanker registration.
-Only explicit selection of a supported Clanker can request registration.
+The [local registration queue](CLANKER-INDEX.md#local-registration) starts in observation mode. Enable a bounded batch after seeding.
 The [catalog rules](CLANKER-INDEX.md) require covered launch and executable
 route evidence. A complete window may contain zero qualifying launches.
 

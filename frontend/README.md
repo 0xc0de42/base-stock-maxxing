@@ -54,10 +54,10 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Fixed deployment and read-only RPC | `app/api/config/` with `src/fusion/live/server/publicConfig.ts`, `app/api/rpc/` with `rpcProxy.ts` |
 | Local identity uploads and reads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` and `identityRead.ts` |
 | Removed approval check | `app/api/local-approval-repair/` with `src/fusion/live/server/approvalRemoval.ts` |
-| Read-only vault checks and explicit fork registration | `app/api/v1/assets/route-check/` and `route-register/` with `src/fusion/index/routeCheck.ts` and `routeSelection.ts` |
+| Immediate selection and draft eligibility | `src/fusion/index/useIndexBasketEligibility.ts` and `src/fusion/assets/useAssetData.ts` |
 | Asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |
 
-The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. Search results are candidates; adding one re-reads ERC20 metadata and verifies its route against chain state. Factory registration determines which portfolios appear in Fusion discovery.
+The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. The indexed picker adds ready tokens locally. Final review checks executable amounts at the current head. Factory registration determines which portfolios appear in Fusion discovery.
 
 ## Browsing during a read outage
 
@@ -98,7 +98,7 @@ The frontend server authenticates requests to Fusion. It sends validated chain r
 
 The RPC route allows reads and simulations only. Wallet writes go through the user's injected EIP-1193 provider. Each frontend bounds concurrent reads with `RPC_MAX_IN_FLIGHT`. The fork listener charges every operation in a batch to one shared budget. A denied request returns HTTP 429 without a retry. Asset listing and lookup use the authenticated Fusion API. The private chain reader collects observations independently of page traffic.
 
-Set `PUBLIC_APP_ORIGIN` to the exact public origin, such as `https://fusion.example.com`. A new Clanker selection on a capable fork can request one registration after a read-only check. The frontend requires the configured origin for registration. Restoring a draft, changing blocks and checking again only read the route.
+Set `PUBLIC_APP_ORIGIN` to the exact public origin, such as `https://fusion.example.com`. The indexed picker never requests registration. Policy 2 uses a bounded background worker on local development forks.
 
 The complete factory registry is read for each snapshot. This implementation is suitable for integration and initial operation; a larger public deployment should add a shared indexed/cache-backed read service and pagination. The process-local quotas are not a distributed deployment's global rate limiter. API failures leave search/enrichment unavailable without inventing prices or routes.
 

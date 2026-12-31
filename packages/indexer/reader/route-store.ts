@@ -129,7 +129,7 @@ export function claimRouteCheck(store: RouteStore, token?: string): Promise<Stor
               OR c.retry_at<=now() OR c.expires_at<=now()+interval '30 seconds'
               OR (c.reason='REGISTRATION_DISABLED' AND t.task->>'readiness' IS NOT NULL
                   AND c.checked_at<now()-interval '5 seconds'))))
-        ORDER BY t.requested_at NULLS LAST,c.expires_at NULLS LAST,c.attempt NULLS FIRST,t.id LIMIT 1
+        ORDER BY t.requested_at NULLS LAST,(t.registration_id IS NULL),c.expires_at NULLS LAST,c.attempt NULLS FIRST,t.id LIMIT 1
       ), leased AS (
         INSERT INTO chain_ops.route_check AS c
           (job_id,revision,route_digest,registration_id,block_number,block_hash,attempt,started_at,lease_expires_at,request_id)

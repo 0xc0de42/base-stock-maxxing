@@ -2014,6 +2014,13 @@
     },
     {
       "file": "live-rpc-proxy.test",
+      "name": "a transient local wallet fence retries only the validated read, leaving capacity errors to the caller",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
       "name": "a transport timeout before the proxy deadline also returns 504",
       "nesting": 0,
       "skip": false,

@@ -157,11 +157,9 @@ The bundled [Base listing](../../backend/src/catalog/cstockListing.json)
 and [issuer snapshot](../../backend/src/catalog/cstocks.json) identify 136
 stocks by contract. The [pool list](../../backend/src/catalog/cstockPools.json)
 contains 41 reviewed markets. The [stock projection](../../backend/src/indexing/stocks.ts)
-requires a reviewed entry and an executor `assetKind` observation of Stock
-at this head to allow selection. That row still needs transaction review.
-Missing evidence disables selection and degrades source health. A confirmed
-unsupported stock stays visible as `route-unavailable`. Execution support can
-vary with the deployment and pin. Stock selection never registers a route.
+requires a matching reviewed pool, executor stock kind, correct currency order, eight token decimals, positive depth and an unlocked market. The [reader](../../packages/indexer/reader/stock-check.ts) quotes exact output from USDC and exact input back to USDC for the same raw quantity. The spot price uses the unrounded pool ratio.
+
+Migration 012 stores the results for the verified deployment and block. Two probes run concurrently, yielding to pending reviews. Cold RPC calls have a 12-second timeout. The reader retries transient failures after five seconds and renews after 60 seconds. A check expires after 120 seconds or as soon as the verified head changes. A failed direction removes the stock before paging. Missing observations and transient failures produce partial coverage and unknown totals. The complete directory stays available for accounting.
 
 These are the original 14 markets;
 the other 27 are in `cstockPools.json`.

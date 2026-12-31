@@ -60,13 +60,7 @@ export async function reserveRegistration(ctx: IndexedContext, job: Candidate): 
   const { fork, store } = ctx;
   if (fork.profile !== "dev" || fork.policy !== 2 || fork.chainId !== 31337) return ok(false);
   return transaction(store, async (db) => {
-    // Serialize competing reservations. The persistent submitted state fences
-    // later workers even after the database connection has been released.
-    const locked = await db.query(
-      `SELECT 1 FROM fusion_app.registration_control WHERE ${deployment} AND max_submissions>0`,
-      binding(ctx),
-    );
-    if (!locked.rowCount) return ok(false);
+    // The guarded update and the unique in-flight index fence competing workers.
     const result = await db.query(
       `UPDATE fusion_app.registration_queue q SET state='submitted',updated_at=now(),
  batch=(SELECT batch FROM fusion_app.registration_control WHERE ${deployment})
@@ -92,7 +86,7 @@ export async function registerNext(
   if (next.value.kind === "none") return ok(undefined);
   const job = next.value.value;
   const { chainId, factory, executor } = ctx.fork;
-  let reserved = false;
+  let reservation: Outcome<boolean> = ok(false);
   const status = await registerChecked(
     ctx,
     expected,
@@ -100,12 +94,12 @@ export async function registerNext(
     { chainId, factory, executor, token: job.token },
     async (digest) => {
       if (digest !== job.route_digest) return false;
-      const result = await reserveRegistration(ctx, job);
-      reserved = result.kind === "ok" && result.value;
-      return reserved;
+      reservation = await reserveRegistration(ctx, job);
+      return reservation.kind === "ok" && reservation.value;
     },
   );
-  if (!reserved) return ok(undefined);
+  if (reservation.kind === "error") return reservation;
+  if (!reservation.value) return ok(undefined);
   // Ambiguous replies stay fenced until the launcher journal settles and
   // the indexed registration has fresh two-way evidence.
   const state =

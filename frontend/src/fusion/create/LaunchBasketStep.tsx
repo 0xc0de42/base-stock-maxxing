@@ -101,7 +101,7 @@ export function LaunchBasketStep({
             </ul>
           )}
           {form.picks.some(({ asset }) =>
-            ["unavailable", "error","stale"].includes(basketEligibility[low(asset)]?.status ?? ""),
+            ["unavailable", "error", "stale"].includes(basketEligibility[low(asset)]?.status ?? ""),
           ) && (
             <button
               type="button"

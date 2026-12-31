@@ -5,9 +5,16 @@ import fixtures from "../../../tests/unit/catalog/fixtures/clanker-logs.json" wi
 import { historicalLaunch } from "../reader/historical-launch.js";
 import { blockHash, contractAddress } from "../src/sources.js";
 
-const pin = { blockNumber: 77231149, blockHash: numberToHex(1, { size: 32 }), instance: numberToHex(2, { size: 32 }) };
+const pin = {
+  blockNumber: 77231149,
+  blockHash: numberToHex(1, { size: 32 }),
+  instance: numberToHex(2, { size: 32 }),
+};
 const { log, token } = fixtures[0];
-const hint = { address: contractAddress.parse(token), transaction: blockHash.parse(log.transactionHash) };
+const hint = {
+  address: contractAddress.parse(token),
+  transaction: blockHash.parse(log.transactionHash),
+};
 const receipt = { ...log, status: "0x1", logs: [log] };
 const block = {
   number: log.blockNumber,
@@ -34,7 +41,10 @@ await test("missing, ambiguous, removed, unrelated and noncanonical launches fai
     { ...receipt, status: "0x0" },
     { ...receipt, logs: [] },
     { ...receipt, transactionHash: pin.instance },
-    { ...receipt, logs: [log, { ...log, logIndex: numberToHex(Number(log.logIndex) + 1) }] },
+    {
+      ...receipt,
+      logs: [log, { ...log, logIndex: numberToHex(Number(log.logIndex) + 1) }],
+    },
     ...[
       { removed: true },
       { address: hint.address },
@@ -58,4 +68,33 @@ await test("missing, ambiguous, removed, unrelated and noncanonical launches fai
     (await historicalLaunch("scope", pin, { ...hint, address: log.address }, receipt, async () => block)).kind,
     "error",
   );
+});
+
+await test("post-pin receipts and unsupported emitters have separate discovery reasons", async () => {
+  const earlier = { ...pin, blockNumber: Number(log.blockNumber) - 1 };
+  const postPin = await historicalLaunch("scope", earlier, hint, receipt, async () => block);
+  assert.deepEqual(postPin, { kind: "error", error: { code: "POST_PIN" } });
+  const unknownFactory = {
+    ...receipt,
+    logs: [{ ...log, address: hint.address }],
+  };
+  const unsupported = await historicalLaunch("scope", pin, hint, unknownFactory, async () => block);
+  assert.deepEqual(unsupported, {
+    kind: "error",
+    error: { code: "UNSUPPORTED_FACTORY" },
+  });
+});
+
+await test("a provider timestamp can explain a missing receipt but cannot override a canonical launch", async () => {
+  const bound = {
+    ...pin,
+    blockNumber: Number(log.blockNumber),
+    blockHash: blockHash.parse(log.blockHash),
+  };
+  const later = { ...hint, deployedAt: Number(log.blockTimestamp) + 1 };
+  assert.deepEqual(await historicalLaunch("scope", bound, later, null, async () => block), {
+    kind: "error",
+    error: { code: "POST_PIN_HINT" },
+  });
+  assert.equal((await historicalLaunch("scope", bound, later, receipt, async () => block)).kind, "ok");
 });

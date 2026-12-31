@@ -1,3 +1,4 @@
+import { refreshStocks } from "../../packages/indexer/reader/stock-check.js";
 import { nextRegistration, reserveRegistration } from "../../backend/src/indexing/routes/registration.js";
 import pins from "../../backend/src/catalog/cstockPools.json" with { type: "json" };
 import assert from "node:assert/strict";
@@ -497,4 +498,40 @@ test("local registration requires current ranked or operator evidence and a boun
   assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
   await admin.query("UPDATE fusion_app.registration_queue SET state='ready' WHERE state='submitted'");
   assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+});
+
+test("a timed-out stock probe replaces the expired pass only at the same verified head", async (t) => {
+  const { ctx, reader, query } = await fixture(t);
+  const config = {
+    ...ctx.store,
+    runtimeGeneration: ctx.runtime.generation,
+    manifestHash: ctx.manifestHash,
+    rpcUrl: "http://127.0.0.1:8545",
+  };
+  await reader.query("UPDATE chain_ops.stock_check SET checked_at=now()-interval '121 seconds' WHERE asset=$1", [
+    overlap,
+  ]);
+  const timeout = async () => {
+    throw new Error("timeout");
+  };
+  assert(await refreshStocks(config, reader, ctx.store.signal, timeout));
+  const check = await reader.query("SELECT outcome,proceeds FROM chain_ops.stock_check WHERE asset=$1", [overlap]);
+  assert.deepEqual(check.rows, [{ outcome: "rpc_failure", proceeds: null }]);
+  assert.deepEqual((await query(stocks)).total, none());
+  await reader.query("UPDATE chain_ops.stock_check SET checked_at=now()-interval '121 seconds' WHERE asset=$1", [
+    overlap,
+  ]);
+  await refreshStocks(config, reader, ctx.store.signal, async () => {
+    await reader.query("UPDATE chain_ops.verified_head SET invalidated=true");
+    return timeout();
+  });
+  assert.equal(
+    (
+      await reader.query(
+        "SELECT 1 FROM chain_ops.stock_check WHERE asset=$1 AND checked_at>now()-interval '120 seconds'",
+        [overlap],
+      )
+    ).rowCount,
+    0,
+  );
 });

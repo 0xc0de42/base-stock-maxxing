@@ -13,7 +13,7 @@ import { z } from "zod";
 import { verifyDeployment, type BindingClient, type DeploymentFailure } from "../src/deployment.js";
 import { blockHash } from "../src/sources.js";
 import { parseLabel } from "../src/base/enrichment.js";
-import { historicalLaunch, type Hint, type HistoricalLaunch } from "./historical-launch.js";
+import { historicalLaunch, type Hint, type HistoricalFailure, type HistoricalLaunch } from "./historical-launch.js";
 import type { ReaderConfig } from "./manifest.js";
 
 export const multicall3 = "0xca11bde05977b3631167028862be2a173976ca11";
@@ -138,14 +138,7 @@ export function verification(config: ReaderConfig, fetchFn: Fetcher = fetch) {
     return { name, symbol };
   }
 
-  async function historical(
-    hint: Hint,
-  ): Promise<
-    Result<
-      HistoricalLaunch,
-      VerificationError | { code: "INVALID_HISTORICAL_LAUNCH" | "POST_PIN" | "UNSUPPORTED_FACTORY" }
-    >
-  > {
+  async function historical(hint: Hint): Promise<Result<HistoricalLaunch, VerificationError | HistoricalFailure>> {
     try {
       if (manifest.profile === "fixture" || !(await identity())) return err({ code: "FORK_IDENTITY_MISMATCH" });
       const receipt = await rpc.request({ method: "eth_getTransactionReceipt", params: [hint.transaction] });

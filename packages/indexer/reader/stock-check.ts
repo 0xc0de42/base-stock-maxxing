@@ -2,10 +2,11 @@ import { probeAmount } from "./probe.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { ok } from "@fusion/catalog-contracts";
 import { formatUnits, parseAbiItem, type Address } from "viem";
-import type { Pool } from "pg";
+import type { Pool, ClientBase } from "pg";
 import { z } from "zod";
 import pins from "../../../backend/src/catalog/cstockPools.json" with { type: "json" };
 import { blockHash, contractAddress } from "../src/sources.js";
+import type { Fetcher } from "./verification.js";
 import type { ReaderConfig } from "./manifest.js";
 import { ordered, usdc } from "./route-policy.js";
 import { call, routeRpc, type RouteRpc } from "./route-rpc.js";
@@ -73,13 +74,52 @@ const task = z.object({
   block_timestamp: z.string().regex(/^\d+$/).transform(BigInt),
 });
 export async function runStocks(config: ReaderConfig, pool: Pool, signal: AbortSignal) {
-  const key = [config.scopeId, config.generationId, config.manifest.runtimeGeneration, config.manifestHash];
   while (!signal.aborted) {
-    const work = await database(async () =>
-      ok(
-        (
-          await pool.query(
-            `SELECT o.asset,h.executor,h.block_hash,h.block_number,h.block_timestamp
+    const busy = await refreshStocks(
+      {
+        scopeId: config.scopeId,
+        generationId: config.generationId,
+        runtimeGeneration: config.manifest.runtimeGeneration,
+        manifestHash: config.manifestHash,
+        rpcUrl: config.rpcUrl,
+      },
+      pool,
+      signal,
+    );
+    await delay(busy ? 75 : 1000, undefined, { signal }).catch((cause: unknown) => {
+      if (!signal.aborted) throw cause;
+    });
+  }
+}
+
+type StockScope = {
+  scopeId: string;
+  generationId: string;
+  runtimeGeneration: string;
+  manifestHash: string;
+  rpcUrl: string;
+};
+export async function refreshStocks(
+  config: StockScope,
+  pool: Pool | ClientBase,
+  signal: AbortSignal,
+  fetcher: Fetcher = fetch,
+): Promise<boolean> {
+  const key = [config.scopeId, config.generationId, config.runtimeGeneration, config.manifestHash];
+  const published = await database(async () =>
+    ok(
+      (await pool.query("SELECT to_regclass('chain_ops.pending_review') IS NOT NULL AS ready")).rows[0]?.ready === true,
+    ),
+  );
+  if (published.kind === "error" || !published.value) {
+    if (published.kind === "error") console.warn(published.error.code);
+    return false;
+  }
+  const work = await database(async () =>
+    ok(
+      (
+        await pool.query(
+          `SELECT o.asset,h.executor,h.block_hash,h.block_number,h.block_timestamp
  FROM chain_ops.verified_head h JOIN chain_ops.asset_observation o
  USING(scope_id,generation_id,runtime_generation,manifest_hash,block_number,block_hash)
  LEFT JOIN chain_ops.stock_check s ON s.scope_id=h.scope_id AND s.generation_id=h.generation_id
@@ -91,48 +131,45 @@ export async function runStocks(config: ReaderConfig, pool: Pool, signal: AbortS
  CASE WHEN s.outcome='rpc_failure' THEN interval '5 seconds' ELSE interval '60 seconds' END)
  AND NOT EXISTS (SELECT 1 FROM chain_ops.pending_review WHERE scope_id=$1 AND generation_id=$2)
  ORDER BY s.checked_at NULLS FIRST,o.asset LIMIT 2`,
-            [...key, [...reviewed.keys()]],
-          )
-        ).rows,
-      ),
-    );
-    const tasks = z.array(task).safeParse(work.kind === "ok" ? work.value : null);
-    if (!tasks.success) console.warn("STOCK_CHECK_UNAVAILABLE");
-    else
-      await Promise.all(
-        tasks.data.map(
-          async ({ asset, executor, block_hash: hash, block_number: number, block_timestamp: timestamp }) => {
-            const address = reviewed.get(asset);
-            if (!address || signal.aborted) return;
-            const rpc = routeRpc(
-              config,
-              { hash, number, timestamp },
-              fetch,
-              { validation: 0, structural: 0, quotes: 0, simulations: 0, writes: 0 },
-              new Map(),
-              12000,
-            );
-            const check = await checkStock(rpc, executor, asset, address);
-            const values = check.outcome === "ready" ? [check.cost, check.proceeds, check.spot] : [null, null, null];
-            const saved = await database(async () => {
-              await pool.query(
-                `INSERT INTO chain_ops.stock_check(scope_id,generation_id,runtime_generation,manifest_hash,executor,asset,pool,block_number,block_hash,outcome,cost,proceeds,spot)
- SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13 FROM chain_ops.verified_head
+          [...key, [...reviewed.keys()]],
+        )
+      ).rows,
+    ),
+  );
+  const tasks = z.array(task).safeParse(work.kind === "ok" ? work.value : null);
+  if (!tasks.success) console.warn("STOCK_CHECK_UNAVAILABLE");
+  else
+    await Promise.all(
+      tasks.data.map(
+        async ({ asset, executor, block_hash: hash, block_number: number, block_timestamp: timestamp }) => {
+          const address = reviewed.get(asset);
+          if (!address || signal.aborted) return;
+          const rpc = routeRpc(
+            config,
+            { hash, number, timestamp },
+            fetcher,
+            { validation: 0, structural: 0, quotes: 0, simulations: 0, writes: 0 },
+            new Map(),
+            12000,
+          );
+          const check = await checkStock(rpc, executor, asset, address);
+          const values = check.outcome === "ready" ? [check.cost, check.proceeds, check.spot] : [null, null, null];
+          const saved = await database(async () => {
+            await pool.query(
+              `INSERT INTO chain_ops.stock_check(scope_id,generation_id,runtime_generation,manifest_hash,executor,asset,pool,block_number,block_hash,outcome,cost,proceeds,spot)
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8::bigint,$9,$10,$11,$12,$13 FROM chain_ops.verified_head
  WHERE scope_id=$1 AND generation_id=$2 AND runtime_generation=$3 AND manifest_hash=$4 AND executor=$5
- AND block_number=$8 AND block_hash=$9 AND NOT invalidated AND expires_at>now()
+ AND block_number=$8::bigint AND block_hash=$9 AND NOT invalidated AND expires_at>now()
  ON CONFLICT(scope_id,generation_id,runtime_generation,manifest_hash,executor,asset)
  DO UPDATE SET pool=excluded.pool,block_number=excluded.block_number,block_hash=excluded.block_hash,checked_at=excluded.checked_at,
  outcome=excluded.outcome,cost=excluded.cost,proceeds=excluded.proceeds,spot=excluded.spot`,
-                [...key, executor, asset, address, number, hash, check.outcome, ...values],
-              );
-              return ok(undefined);
-            });
-            if (saved.kind === "error") console.warn(saved.error.code);
-          },
-        ),
-      );
-    await delay(tasks.success && tasks.data.length ? 75 : 1000, undefined, { signal }).catch((cause: unknown) => {
-      if (!signal.aborted) throw cause;
-    });
-  }
+              [...key, executor, asset, address, number, hash, check.outcome, ...values],
+            );
+            return ok(undefined);
+          });
+          if (saved.kind === "error") console.warn(saved.error.code);
+        },
+      ),
+    );
+  return tasks.success && tasks.data.length > 0;
 }

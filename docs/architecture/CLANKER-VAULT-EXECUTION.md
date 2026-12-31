@@ -41,9 +41,7 @@ evidence. It returns `ready` with a block and hash, `registration_required`,
 `unavailable` or `retry`. A launch miss during backfill yields `INDEXING`.
 A definitive miss yields `NO_LAUNCH`. No check can register a path.
 
-Only [explicit selection](../../frontend/src/fusion/index/routeSelection.ts)
-on a capable 31337 fork can request `POST /api/v1/assets/route-register`
-with the four identity fields. The private reader repeats the buy and
+The [policy 2 worker](CLANKER-INDEX.md#local-registration) uses the restricted launcher. Policy 1 retains the authenticated legacy operation. The private reader repeats the buy and
 reverse sale on the saved path. The launcher independently validates the
 binding, launch and route digest, simulates registration and owns the
 verifier signer. A matching registration needs no write. Draft restoration,

@@ -70,7 +70,9 @@ export function useIndexBasketEligibility(
         setState({ client, scope, results: { ...results } });
       }
     }
-    Promise.all([drain(block),drain(block)]).catch((error:unknown)=>logger.error("basket.admission.defect",{error}));
+    Promise.all([drain(block), drain(block)]).catch((error: unknown) =>
+      logger.error("basket.admission.defect", { error }),
+    );
     return () => controller.abort();
   }, [client, scope]);
   const results: Record<string, BasketEligibility> = {};
