@@ -1,7 +1,7 @@
 /** The HTTP half of the release smoke with a mocked fetch. Nothing here reaches staging. */
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { probeStagingHttp, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/staging-smoke.mjs";
+import { probeStagingHttp, temporaryApiResponse, verifyAfterReplay, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/staging-smoke.mjs";
 
 const ORIGIN = "https://stage.example.com", WALLET = "https://rpc-stage.example.com/";
 const configured = { configured: true, manifest: { chainId: 31337 }, localWalletRpc: "https://rpc-stage.example.com" };
@@ -52,3 +52,25 @@ for (const [stage, url] of [["http-config", `${ORIGIN}/api/config`], ["http-heal
     assert.equal(JSON.stringify(result).includes("private upstream detail"), false);
   });
 }
+
+test("only a stale load or a temporary API gateway failure can delay a browser verdict", () => {
+  assert.equal(temporaryApiResponse("/api/v1/load", 409), true);
+  assert.equal(temporaryApiResponse("/api/rpc", 502), true);
+  for (const code of [401, 403, 404, 409, 500]) assert.equal(temporaryApiResponse("/api/rpc", code), false);
+  assert.equal(temporaryApiResponse("/_next/chunk.js", 503), false);
+});
+
+test("the full release check must succeed within four attempts and never retries a wrong chain", async () => {
+  const pending = { kind: "error", error: { code: "STAGING_API_PENDING", stage: "browser-runtime", status: 502 } } as const;
+  const wrong = { kind: "error", error: { code: "STAGING_CHAIN_MISMATCH", stage: "http-rpc" } } as const;
+  const ready = { kind: "ok", value: undefined } as const;
+  const waits: number[] = [];
+  const wait = async (ms: number) => { waits.push(ms); };
+  assert.deepEqual(await verifyAfterReplay(async () => waits.length ? ready : pending, wait), ready);
+  assert.deepEqual(waits, [10000]);
+  waits.length = 0;
+  assert.deepEqual(await verifyAfterReplay(async () => wrong, wait), wrong);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(await verifyAfterReplay(async () => pending, wait), pending);
+  assert.deepEqual(waits, [10000, 20000, 30000]);
+});

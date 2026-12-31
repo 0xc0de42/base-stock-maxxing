@@ -375,6 +375,11 @@ A running unhealthy node produces `RECOVER_ANVIL_UNHEALTHY`. A healthy node
 with attached clients yields `RECOVER_NOT_NEEDED`. Inspect unrelated service
 failures separately.
 
+The browser check can encounter an index still catching up. A temporary API
+gateway failure, unavailable configuration or stale load snapshot triggers a
+fresh HTTP, desktop and mobile run after 10, 20 and 30 seconds. One complete
+run must pass. The gate rejects wrong-chain replies and persistent failures.
+
 ## Transaction and rollback evidence
 
 Each run/attempt owns `/opt/base-stock/deployment.active` and a unique
