@@ -26,23 +26,28 @@ jobs:
   # other event selects every job. The release gate checks each job against that selection.
   changes:
     name: Select validation jobs
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      deploy: ${{ steps.staging.outputs.deploy }}
       backend: ${{ steps.select.outputs.backend }}
       frontend: ${{ steps.select.outputs.frontend }}
       contracts: ${{ steps.select.outputs.contracts }}
       tooling: ${{ steps.select.outputs.tooling }}
       integration: ${{ steps.select.outputs.integration }}
+      groups: ${{ steps.select.outputs.groups }}
       image: ${{ steps.select.outputs.image }}
+      indexer_images: ${{ steps.select.outputs.indexer_images }}
       infrastructure: ${{ steps.select.outputs.infrastructure }}
-      preview: ${{ steps.select.outputs.preview }}
     steps:
       # A PR checkout is its merge commit; depth 2 includes the base parent the diff is taken against.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -53,22 +58,35 @@ jobs:
         run: npm ci
       - name: Select jobs from the changed files
         id: select
+        env:
+          CI_FILTER_GROUPS: ${{ vars.CI_FILTER_GROUPS }}
         run: node --import ./scripts/register.mjs scripts/ci/changes.mts
+      - name: Compare with the last verified staging rollout
+        id: staging
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_SKIP_DOCS_DEPLOY: ${{ vars.CI_SKIP_DOCS_DEPLOY }}
+        run: node --import ./scripts/register.mjs scripts/ci/staging-selection.mts
+      - name: Record documentation-only staging skip
+        if: steps.staging.outputs.deploy == 'false'
+        run: echo "All changes since the last verified staging release are documentation."
+      - name: Check source layout and documentation links
+        if: steps.select.outputs.tooling == 'false'
+        run: npm run repo:check -- --source-only
+      - name: Check workflow syntax and expressions
+        if: steps.select.outputs.lint_workflows == 'true'
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz
+          echo "233b280d05e100837f4af1433c7b40a5dcb306e3aa68fb4f17f8a7f45a7df7b4  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck="" -pyflakes=""
   infrastructure:
     needs: changes
     if: needs.changes.outputs.infrastructure == 'true'
     uses: ./.github/workflows/terraform.yml
-  preview:
-    name: PR frontend preview
-    needs: changes
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.preview == 'true'
-    uses: ./.github/workflows/build-preview.yml
-    secrets:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
   backend:
     name: BE · Backend
     needs: changes
@@ -140,10 +158,11 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            frontend/package-lock.json
             contracts/package-lock.json
       - name: Install locked dependencies
-        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: |
+          npm ci --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix contracts ci --no-audit --no-fund 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the contracts suites
         id: suites
         env:
@@ -248,6 +267,13 @@ jobs:
         run: npm run validate -- frontend 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
       - name: Install browser dependencies
         run: npx --no-install playwright install --with-deps chromium firefox
+      - name: Check the fixture frontend on desktop and mobile
+        id: fixture-browser
+        env:
+          ENV: PREVIEW
+        run: |
+          node --import ./scripts/register.mjs scripts/ci/preview-build.mts \
+            "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/fusion-ci/fixture" --check-only
       - name: Browser hydration
         id: hydration
         run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"
@@ -300,9 +326,6 @@ jobs:
             contracts/package-lock.json
       - name: Install locked dependencies
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
-      # The repository layout check verifies the start command's bundles; the backend job reports these builds.
-      - name: Build the API, migration and reader bundles
-        run: npm run build:backend && npm run build:migrator && npm run build:reader
       - name: Run the tooling suites
         id: suites
         env:
@@ -334,6 +357,8 @@ jobs:
     needs: [changes, backend, frontend, contracts, tooling]
     if: ${{ !cancelled() && needs.changes.outputs.integration == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
+    outputs:
+      verified: ${{ steps.verify.outcome }}
     timeout-minutes: 30
     defaults:
       run:
@@ -358,48 +383,71 @@ jobs:
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the integration suites
         id: suites
+        if: contains(fromJSON(needs.changes.outputs.groups), 'chain')
         env:
           FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
         run: npm run validate -- integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
+      - name: Prepare PostgreSQL
+        if: contains(fromJSON(needs.changes.outputs.groups), 'database') || contains(fromJSON(needs.changes.outputs.groups), 'reader') || contains(fromJSON(needs.changes.outputs.groups), 'wallet')
+        run: docker pull postgres:16-bookworm
       - name: PostgreSQL role and publication contracts
         id: indexer-database
+        if: contains(fromJSON(needs.changes.outputs.groups), 'database')
         run: |
-          docker pull postgres:16-bookworm
           npm run test:indexer:db 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-database.log"
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        if: contains(fromJSON(needs.changes.outputs.groups), 'database') || contains(fromJSON(needs.changes.outputs.groups), 'reader') || contains(fromJSON(needs.changes.outputs.groups), 'wallet')
         with:
           version: v1.5.1
+      - name: Compile contract fixtures
+        if: contains(fromJSON(needs.changes.outputs.groups), 'database') || contains(fromJSON(needs.changes.outputs.groups), 'reader') || contains(fromJSON(needs.changes.outputs.groups), 'wallet')
+        run: npm run compile 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-compile.log"
       - name: V5 creation, consumer recovery and canonical replacement
         id: indexer-recovery
+        if: contains(fromJSON(needs.changes.outputs.groups), 'database')
         run: |
-          npm run compile 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-compile.log"
           npm run test:indexer:integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-recovery.log"
       - name: Rebuild local history after pruning and restart
         id: indexer-replay
+        if: contains(fromJSON(needs.changes.outputs.groups), 'database')
         run: npm run test:indexer:replay 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-replay.log"
       - name: Independent chain verification and pinned reads
         id: indexer-reader
+        if: contains(fromJSON(needs.changes.outputs.groups), 'reader')
         run: |
           npm run build:reader
           npm run test:indexer:reader 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-reader.log"
       - name: Restricted wallet on an isolated fork
         id: indexer-wallet
+        if: contains(fromJSON(needs.changes.outputs.groups), 'wallet')
         run: npm run test:indexer:wallet 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-wallet.log"
       - name: Verify executor registrations across fork restarts
         id: indexer-registration
+        if: contains(fromJSON(needs.changes.outputs.groups), 'wallet')
         run: npm run test:indexer:registration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-registration.log"
       - name: Bounded Base launches and cached restart
         id: indexer-launches
+        if: contains(fromJSON(needs.changes.outputs.groups), 'reader')
         run: npm run test:indexer:launches 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-launches.log"
       - name: Direct Fusion API and frontend contracts
         id: split-runtime
+        if: contains(fromJSON(needs.changes.outputs.groups), 'runtime')
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
       - name: Fork startup contracts
         id: fork-startup
+        if: contains(fromJSON(needs.changes.outputs.groups), 'runtime')
         run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
       - name: Release failure and recovery contracts
         id: release-recovery
+        if: contains(fromJSON(needs.changes.outputs.groups), 'runtime')
         run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts tests/integration/staging-anvil.test.mts tests/integration/staging-populate.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+      - name: Require evidence for every selected integration check
+        id: verify
+        env:
+          GROUPS_JSON: ${{ needs.changes.outputs.groups }}
+          STEPS: ${{ toJSON(steps) }}
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
+        run: node --import ./scripts/register.mjs scripts/ci/verify-integration.mts
       - name: Record step outcomes for the CI report
         if: always()
         env:
@@ -433,6 +481,7 @@ jobs:
           done
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build the private indexer
+        if: needs.changes.outputs.indexer_images == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -440,8 +489,9 @@ jobs:
           platforms: linux/amd64
           push: false
           cache-from: type=gha,scope=indexer
-          cache-to: type=gha,scope=indexer,mode=max
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'type=gha,scope=indexer,mode=min' || '' }}
       - name: Build the one-shot database installer
+        if: needs.changes.outputs.indexer_images == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -451,6 +501,7 @@ jobs:
           push: false
           cache-from: type=gha,scope=indexer
       - name: Build the private chain reader
+        if: needs.changes.outputs.indexer_images == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -471,7 +522,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'type=gha,mode=min' || '' }}
       - name: Verify the built image is the split backend release
         run: |
           docker load --input "$RUNNER_TEMP/release-image.tar"
@@ -482,7 +533,7 @@ jobs:
           docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -x /app/node_modules/.bin/ponder
           docker run --rm --network none --user 10002:10002 -e HOME=/tmp -w /app/contracts "fusion-release:$GITHUB_SHA" npm run compile
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true'
         with:
           name: release-image-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-image.tar
@@ -491,8 +542,8 @@ jobs:
           if-no-files-found: error
   deployment-access:
     name: Deployment access
-    # Vendor bindings are verified only for a master merge, which is the run that deploys staging.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -644,7 +695,7 @@ jobs:
   gate:
     name: Release checks
     if: always()
-    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, preview]
+    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -659,17 +710,26 @@ jobs:
           AUDIT: ${{ needs.audit.result }}:${{ needs.changes.outputs.contracts }}
           TOOLING: ${{ needs.tooling.result }}:${{ needs.changes.outputs.tooling }}
           INTEGRATION: ${{ needs.integration.result }}:${{ needs.changes.outputs.integration }}
+          VERIFIED: ${{ needs.integration.outputs.verified }}
           IMAGE: ${{ needs.image.result }}:${{ needs.changes.outputs.image }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}:${{ needs.changes.outputs.infrastructure }}
-          # Only same-repository PRs with preview inputs publish a temporary fixture preview.
-          PREVIEW: ${{ needs.preview.result }}:${{ github.event_name == 'pull_request' && needs.changes.outputs.preview == 'true' }}
-          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          MASTER_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          DEPLOY: ${{ needs.changes.outputs.deploy }}
+          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true' }}
           # Base fork acceptance runs only in the weekly run.
           BASE_FORK: ${{ needs.base-fork.result }}:${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report) }}
         run: |
           test "$CHANGES" = success || { echo "::error::Validation job selection did not succeed: $CHANGES"; exit 1; }
+          if [[ "$MASTER_PUSH" == true && "$DEPLOY" != true && "$DEPLOY" != false ]]; then
+            echo "::error::Missing staging decision"
+            exit 1
+          fi
+          if [[ "$INTEGRATION" == *:true && "$VERIFIED" != success ]]; then
+            echo "::error::Missing integration evidence"
+            exit 1
+          fi
           failed=0
-          for name in BACKEND FRONTEND CONTRACTS AUDIT TOOLING INTEGRATION IMAGE INFRASTRUCTURE PREVIEW DEPLOYMENT_ACCESS BASE_FORK; do
+          for name in BACKEND FRONTEND CONTRACTS AUDIT TOOLING INTEGRATION IMAGE INFRASTRUCTURE DEPLOYMENT_ACCESS BASE_FORK; do
             result="${!name%%:*}" selected="${!name#*:}"
             case "$selected" in
               true) expected=success ;;
@@ -684,7 +744,7 @@ jobs:
           exit "$failed"
   report:
     name: CI report
-    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, preview, gate]
+    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, gate]
     # Reports every outcome. Fork PRs receive no write token, so they get no comment.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -750,8 +810,8 @@ jobs:
         run: node --import ./scripts/register.mjs scripts/ci/report.mts
   deploy:
     name: Deploy staging
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    needs: [changes, gate]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.changes.outputs.deploy == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     uses: ./.github/workflows/deploy-lightsail.yml
     secrets: inherit
     permissions:

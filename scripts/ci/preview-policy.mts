@@ -60,7 +60,8 @@ export function previewContext(env: NodeJS.ProcessEnv, event: unknown): Result<P
     || typeof pr.head.sha !== "string" || !/^[a-f0-9]{40}$/.test(pr.head.sha)
     || !env.GITHUB_SHA || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA)
     || !env.GITHUB_RUN_ID || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)
-    || !env.GITHUB_RUN_ATTEMPT || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT))
+    || env.GITHUB_RUN_ATTEMPT !== "1" || event.action !== "labeled"
+    || !isRecord(event.label) || event.label.name !== "preview")
     return err({ code: "PREVIEW_TRUSTED_PR_CONTEXT_REQUIRED" });
   return ok({ sourceSha: env.GITHUB_SHA, headSha: pr.head.sha, pullRequest: event.number,
     runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT });
@@ -71,6 +72,7 @@ export function validateCurrentPullRequest(value: unknown, context: PreviewConte
     || !isRecord(value.head) || value.head.sha !== context.headSha || !isRecord(value.head.repo)
     || value.head.repo.full_name !== PREVIEW_REPOSITORY || !isRecord(value.base)
     || value.base.ref !== "master" || !isRecord(value.base.repo) || value.base.repo.full_name !== PREVIEW_REPOSITORY
+    || !Array.isArray(value.labels) || !value.labels.some((label: unknown) => isRecord(label) && label.name === "preview")
     || value.merge_commit_sha !== context.sourceSha) return err({ code: "PREVIEW_PR_CHANGED_OR_CLOSED" });
   return ok(undefined);
 }

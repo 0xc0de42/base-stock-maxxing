@@ -176,6 +176,12 @@ jobs:
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
             --region ap-northeast-1 --instance fusion-staging-tokyo \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Reject a superseded staging revision before activation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
+          test "$current" = "$GITHUB_SHA" || { echo "::error::Staging revision is no longer master"; exit 1; }
       - name: Replace application containers, activate frontend and verify the release
         id: release
         timeout-minutes: 45
@@ -245,3 +251,6 @@ jobs:
             ${{ runner.temp }}/fusion-handoff/handoff.json
           retention-days: 7
           if-no-files-found: error
+
+      - name: Record verified staging revision
+        run: echo "Verified staging revision $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

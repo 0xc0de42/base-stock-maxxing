@@ -8,8 +8,9 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | Event | Behavior |
 | --- | --- |
 | Feature branch push without an open PR | No Actions CI run. |
-| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)), with a preview only for changes affecting the frontend. Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
-| Push to `master` | Run every validation job and vendor access for the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
+| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)). Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
+| Add the `preview` label to a same-repository PR targeting `master` | Run [PR frontend preview](#frontend-fixture-preview) once for that merge revision. |
+| Push to `master` | Run all validation. Check vendor access and release the validated image when the staging decision calls for deployment and the gate succeeds. Base fork acceptance does not run until staging is stable. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Every validation job and Base fork acceptance, without vendor access; opens a weekly report issue. It cannot deploy staging. |
 | Manual `Restart staging Anvil` dispatch on `master` | Handles the [first cutover](INDEXER-CUTOVER.md), `upstream`, `config`, `version` and `recover` ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
 | Manual `Validate` dispatch on `master` | Every validation job without Base fork acceptance or vendor access; it cannot deploy staging. With `weekly_report`, it runs Base fork acceptance and opens a weekly report issue (for a missed or repeated weekly run). |
@@ -24,9 +25,8 @@ The `Release checks` job compares every job with the run's selection: a
 selected job must succeed and an unselected job must be skipped. It fails when
 job selection fails, or when a selected job fails, is cancelled or is skipped
 (for example after a failed prerequisite). Vendor access is selected only for
-master pushes, Base fork acceptance only for weekly runs, and the fixture
-preview for PRs with frontend inputs. Fork PRs with frontend inputs select the preview
-but cannot run it, so their gate fails, as before.
+master pushes selected for deployment and Base fork acceptance only for weekly runs. Preview publication
+has its own workflow and cannot block this gate.
 Branch protection is not configured by this change. A successful check is
 evidence for its exact tested revision; it is not permission to deploy a
 different commit.
@@ -36,28 +36,65 @@ different commit.
 `Select validation jobs` diffs a PR merge commit against its base parent, so the
 complete PR is classified, not only its latest push. `scripts/ci/change-selection.mts`
 maps paths to jobs; every other event selects every job. Any path no rule names
-(workflows, root package or TypeScript configuration, shared test helpers, the
-script runner) and an empty diff select all validation jobs. Publication is filtered separately. Tooling always runs because
-it checks repository layout and type checks every script and test.
+(unknown workflows, root package or TypeScript configuration, shared test helpers, the
+script runner) and an empty diff select every job. For Markdown-only changes under `docs/` and the listed root guides,
+the selection job runs `npm run repo:check -- --source-only`. It checks
+source paths and documentation links without installing Hardhat or frontend
+dependencies. All other changes keep the complete tooling checks.
 
-| Changed path | Jobs besides tooling and the PR preview |
+| Changed path | Jobs, besides tooling |
 | --- | --- |
 | `backend/`, `packages/indexer/`, `scripts/indexer/`, `tests/unit/indexing/` | Backend, integration, image |
 | `frontend/` | Frontend, integration, image |
 | `contracts/`, `scripts/contracts/` | Contracts, audit, frontend (committed ABIs), integration, image |
 | Other `packages/` | Backend, frontend, integration, image |
-| `scripts/demo/`, `scripts/deploy/`, `deploy/`, `docker/`, `tests/integration/` | Integration, image |
-| `infra/` | Terraform |
-| `docs/`, root Markdown | None |
+| `scripts/demo/`, `scripts/deploy/`, `deploy/`, `docker/` | Integration, image |
+| `tests/integration/` | Integration |
+| Frontend unit tests, browser tests, frontend fixtures and frontend baseline | Frontend |
+| `infra/`, Terraform workflow | Terraform |
+| Integration group definitions, evidence verification and selection scripts | All integration groups |
+| Preview browser and build scripts | Frontend |
+| Other `scripts/ci/`, `tests/ci/`, validation and preview workflows | None |
+| Markdown in `docs/`, README, AGENTS, THIRD_PARTY_NOTICES | Source checks only, tooling skipped |
 
-Tests and other scripts select the job that runs them, plus the image, which
-copies them.
+Workflow changes also run checksum-pinned actionlint in the selection job.
+Every non-PR run includes this check. Deployment workflow changes retain full
+validation. Demo and tooling tests run in tooling. Catalog fixtures keep the
+image check because the indexer image copies the Clanker logs fixture.
+
+PRs read the Docker build cache. Only pushes to `master` export layers to
+GitHub Actions, using `mode=min` and separate scopes for the indexer and
+release image. This keeps PR builds from writing competing cache entries.
+
+## Integration selection
+
+The selection summary lists affected groups and groups actually scheduled.
+By default every previously selected integration job runs all groups. After
+reviewing comparisons, add one group at a time to the GitHub Actions repository
+variable `CI_FILTER_GROUPS`, a JSON array such as `["database","reader"]`.
+Only listed groups may skip unrelated PRs. Clear the variable to restore
+full integration. Unknown or duplicate group names fail selection.
+
+| Group | Checks |
+| --- | --- |
+| `chain` | Index journal on the local chain |
+| `database` | PostgreSQL, recovery and replay |
+| `reader` | Independent reader, launch history and restart |
+| `wallet` | Restricted wallet and executor registration |
+| `runtime` | Split services, fork startup and staging recovery |
+
+The selector unions dependencies across the entire PR. Shared inputs,
+unknown paths, integration selection code and non-PR runs keep all groups.
+One runner installs dependencies for the selected groups. The integration
+job verifies step outcomes and the journal suite record. The release gate
+requires that verification to succeed. The report distinguishes missing
+evidence from a deliberate skip.
 
 ## Validation evidence
 
-The backend, contracts, frontend, tooling and integration jobs run in parallel
-on separate runners, each installing every locked package tree (catalog and
-frontend tests import contract tooling such as `solc`):
+Contracts and audit install only the root and contracts lockfiles. Backend,
+frontend, tooling and integration install all three trees because tests and
+type checks cross package boundaries. Backend owns the bundle builds.
 
 | Job | Checks |
 | --- | --- |
@@ -137,8 +174,10 @@ after failures. A final workflow cleanup selects only their exact Compose
 labels, including on cancellation. The job uploads a bounded evidence
 projection and redacted diagnostics, never the raw archive-bearing logs.
 
-The Docker job checks the private indexer, reader and migrator build
-targets and builds the combined Linux amd64 deployment image. On master,
+The Docker job builds the combined Linux amd64 deployment image.
+It also checks private indexer, reader and migrator targets on full runs,
+package, deployment and Docker changes and edits to the two copied JSON
+inputs. Frontend-only edits skip these private targets. For master releases,
 it uploads the deployment image
 as `release-image-${{ github.run_attempt }}`; the publication job consumes the
 artifact from that same attempt rather than rebuilding source after validation.
@@ -156,9 +195,9 @@ The `CI report` job runs after every other job, whatever their outcome, and
 lists each check under BE (backend, tooling, image, infrastructure), FE
 (frontend) or SC (smart contracts). `scripts/ci/report-model.mts` owns that
 categorization; a check without a recorded result is shown as not run, never
-as passed. The report links the PR fixture preview, when one was published, and
-`fusion-stg.vercel.app`, which serves the latest master staging release rather
-than the PR.
+as passed. The report links to `fusion-stg.vercel.app`, which serves the latest
+master staging release. The preview workflow publishes its own link in its
+run summary.
 
 - PRs: one comment per PR, marked `<!-- fusion-ci-report -->` and updated in
   place on each push. PRs from forks get no comment.
@@ -170,11 +209,37 @@ The job installs dependencies before it receives the token, and holds only
 `issues: write` and `pull-requests: write`. Commit subjects and author names
 are escaped and their `@` mentions disabled.
 
+## Staging release decision
+
+Every master push still validates the full revision. The selection summary
+shows the target, the last verified rollout SHA when known, and the reason
+for deploying or skipping. One decision controls vendor preflight, the
+release image upload, the gate and the reusable staging workflow. Immediately
+before activation the rollout checks that the target is still the tip of
+`master`. A newer push supersedes the old release.
+
+By default the workflow only observes possible skips. Enable
+`CI_SKIP_DOCS_DEPLOY=true` as a repository variable after verifying the
+recorded SHA against staging and confirming that this workflow is the
+only writer. Clear it before any out-of-band release or rollback. The
+workflow reads GitHub job history and cannot observe manual host changes.
+
+A successful rollout records its SHA in the final `Record verified staging revision`
+step. Selection examines the current and up to nine preceding master push
+runs. Only successful, matching, single-attempt rollouts count. It can
+traverse successful runs with an explicit documentation skip. A failed,
+retried or overlapping release, incomplete history, missing marker, or
+unavailable GitHub API keeps deployment enabled.
+
+Skipping requires a verified ancestor and a nonempty, documentation-only
+diff from that ancestor to the target, including both paths of renames.
+CI edits still deploy. Manual and scheduled validation cannot deploy.
+
 ## Vendor access and configuration
 
 The separate `Deployment access` job checks the existing Fusion Vercel project
 through its API and checks historical Base RPC reads. It does not check out the
-application or install its dependencies. It runs only for pushes to `master`,
+application or install its dependencies. It runs only for pushes to `master` selected for deployment,
 so a vendor outage cannot block PR validation; it still blocks the staging release. Its inline workflow is still reviewed code; this
 is not a permission boundary for arbitrary untrusted workflow edits.
 
@@ -236,37 +301,22 @@ The [historical baseline run](https://github.com/investifi/base-stock-maxxing/ac
 checked HTTP, chain 31337 and desktop/mobile behavior without moving the
 alias. It establishes neither the source commit nor the indexed deployment.
 
-## Temporary PR previews
-
-The complete PR diff must touch frontend inputs, a shared frontend package,
-the root dependency manifests or the frontend build script. Documentation,
-tests, server routes and backend-only changes skip publication. A new push
-cancels pending work for that PR. Closing or merging triggers cleanup for
-that PR only. A second check after uploading handles a close during deployment.
-
-To restart an expired preview, open the latest **Validate** run for the current
-open PR in Actions and select **Re-run all jobs**. If its merge revision has
-changed, reopen the PR to request a fresh build. The new ready deployment
-starts another three-hour window.
-
-Each eligible same-repository PR build tags its static deployment with
-`prPreviewPolicy=fixture-3h-v1` and the PR number. The newest ready build
-per project replaces earlier tagged previews, even across different PRs.
-The three hours start at Vercel's ready timestamp. A scheduled job on master
-checks Fusion and Investifi every five minutes. GitHub may delay or skip runs,
-so deletion is best effort. Run **Expire tagged PR previews** manually if needed.
-Monitor failures and keep the schedule enabled while either publisher is active.
-The token must have access to both projects. Never promote a tagged build.
-The job checks deployment details again and refuses production targets, staging
-aliases and custom domains. Existing untagged deployments remain untouched.
-
 ## Frontend fixture preview
 
 `ENV=PREVIEW` selects a separate static entry that mounts the same Fusion view
-as staging over an in-memory sample market. The reusable preview workflow runs for
-eligible same-repository PRs and must pass before that PR's release gate succeeds. It
-does not inherit staging backend or RPC credentials. Ordinary Vercel Git
-previews are not evidence of this frontend-only profile.
+as staging over an in-memory sample market. To request a preview, create the
+`preview` repository label if absent and apply it to a reviewed same-repository
+PR targeting `master`. The label starts a check for frontend or shared UI changes. Only PRs with those inputs build and publish. Later pushes
+do not refresh the preview. The publisher checks that the label is still
+present and the PR revision is current. Workflow retries cannot republish.
+Remove and reapply the label to request a new run without rerunning validation. The verified URL and tested commit
+appear in the `PR frontend preview` run summary. Fork PRs cannot publish.
+The workflow receives no staging backend or RPC credentials.
+
+[Preview cleanup](../../scripts/ci/expire-previews.mts) keeps the newest ready
+tagged preview per PR and removes it on close or after three hours. A scheduled
+workflow checks both configured projects every five minutes. Runner delays can
+extend that interval. Untagged, staging and production deployments are excluded.
 
 The preview (`frontend/src/fusion/preview`) is a standalone app. `seed.ts` creates
 sample stocks, Clanker tokens and vaults, so every launch tab has rows, and one
@@ -279,7 +329,9 @@ the trading client's quotes and transactions, and `provider.ts` answers the few
 remaining chain reads. The sample wallet has no key and cannot sign. These
 stand-ins are not evidence of contract, RPC or real wallet behavior.
 
-The static preview tooling builds on GitHub and checks desktop/mobile behavior
+The frontend validation job runs the desktop and mobile fixture checks without
+credentials on every selected frontend build. It produces no publishable
+manifest. A label request independently builds and verifies its own revision
 before publication. It accepts only static assets and verifies the deployed
 bytes against the build manifest. The published preview keeps the public Google
 Fonts dependency. The browser check answers the Google Fonts stylesheet with an

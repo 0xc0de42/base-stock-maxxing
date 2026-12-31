@@ -209,8 +209,6 @@ async function main(): Promise<Result<void, PreviewError>> {
     if (verified.kind === "error") return verified;
     const latest = await currentPullRequest(context.value);
     if (latest.kind === "error") return latest;
-    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT,
-      `preview_url=${candidate.value.url}\npreview_id=${candidate.value.id}\nsource_sha=${context.value.sourceSha}\n`);
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
       `## Fusion PR preview\n\n[Open the tested frontend preview](${candidate.value.url})\n\n` +
       `PR #${context.value.pullRequest}; tested merge commit \`${context.value.sourceSha}\`; feature head \`${context.value.headSha}\`.\n\n` +

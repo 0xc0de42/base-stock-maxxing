@@ -5,6 +5,7 @@ import path = require("node:path");
 import { execFileSync, spawnSync } from "node:child_process";
 const root = path.resolve(__dirname, "../..");
 const failures = [];
+const sourceOnly = process.argv.includes("--source-only");
 const excluded = new Set([
   "node_modules",
   ".git",
@@ -51,6 +52,7 @@ for (const directory of [".", "frontend", "contracts"]) {
       /(?:^|\s)([^\s]+\.(?:cts|mts|cjs|mjs|ts|js))(?=\s|$)/g,
     )) {
       if (
+        (sourceOnly && match[1].startsWith("node_modules/")) ||
         match[1].includes("*") ||
         match[1].startsWith("--") ||
         match[1].includes("node_modules/.cache/")
