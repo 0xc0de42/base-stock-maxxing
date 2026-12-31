@@ -1,14 +1,15 @@
 /** Deployment transport regressions; executed on GitHub-hosted CI. */
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { err, ok } from "@fusion/catalog-contracts";
-import { accessDetails, certificateExpiry, closeAccess, inspectAccessDetails, ruleAtoms, type Api, type Options } from "../../scripts/deploy/lightsail-access.mts";
+import { accessDetails, certificateExpiry, closeAccess, inspectAccessDetails, instanceName, ruleAtoms, type Api, type Options } from "../../scripts/deploy/lightsail-access.mts";
 
 const now = Date.parse("2030-01-01T00:00:00Z");
 const certificateEnd = Date.parse("2030-01-01T00:10:00Z");
@@ -23,6 +24,45 @@ const fixture = () => {
     hostKeys: [{ algorithm, publicKey: `${algorithm} ${bytes.toString("base64")}`,
       fingerprintSHA256: "SHA256:" + createHash("sha256").update(bytes).digest("base64").replace(/=+$/, "") }] };
 };
+
+test("releases and restarts reach only the instance that one repository variable names", () => {
+  for (const [file, sessions] of [["deploy-lightsail.yml", 2], ["staging-anvil.yml", 1]] as const) {
+    const workflow = readFileSync(`.github/workflows/${file}`, "utf8");
+    // The complete expression: no fallback, and no narrower scope that could override it.
+    assert.deepEqual(workflow.match(/^.*STAGING_LIGHTSAIL_INSTANCE:.*$/gm), ["  STAGING_LIGHTSAIL_INSTANCE: ${{ vars.STAGING_LIGHTSAIL_INSTANCE }}"], file);
+    const selectors = [...workflow.matchAll(/vars\.([A-Z_]+)/g)].map(match => match[1]);
+    assert.deepEqual([...new Set(selectors)], sessions === 2
+      ? ["STAGING_LIGHTSAIL_INSTANCE", "STAGING_INITIAL_INSTALL"] : ["STAGING_LIGHTSAIL_INSTANCE"], file);
+    for (const operation of ["open", "close"]) {
+      const calls = [...workflow.matchAll(new RegExp(`lightsail-access\\.mts ${operation} \\\\\\n\\s+--region ap-northeast-1 --instance (.+) \\\\\\n`, "g"))];
+      assert.deepEqual(calls.map(call => call[1]), Array(sessions).fill('"$STAGING_LIGHTSAIL_INSTANCE"'), `${file} ${operation}`);
+    }
+    assert.equal(workflow.split("lightsail-access.mts").length - 1, sessions * 2, file);
+    assert.doesNotMatch(workflow, /fusion-staging-tokyo/, file);
+
+    // An unset variable stops the workflow before it requests AWS credentials.
+    const guard = /- name: Require an explicitly selected serving instance\n\s+run: \|\n\s+(.+)\n/.exec(workflow);
+    assert.ok(guard?.[1] && guard.index < workflow.indexOf("configure-aws-credentials"), file);
+    const run = (value: string) => spawnSync("bash", ["-e", "-c", guard[1] ?? ""], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", STAGING_LIGHTSAIL_INSTANCE: value } });
+    assert.equal(run("fusion-staging-tokyo-c1").status, 0);
+    assert.equal(run("").status, 1);
+    assert.match(run("").stdout, /^::error::Set the repository variable STAGING_LIGHTSAIL_INSTANCE /);
+  }
+});
+
+test("the instance name follows Terraform's rule, and an unset one is refused before any cloud call", () => {
+  for (const name of ["fusion-staging-tokyo", "fusion-staging-tokyo-c1", "fusion.staging_2"]) assert.equal(instanceName(name), true, name);
+  for (const name of [undefined, "", "ab", "-fusion", "fusion-", "fusion staging", "fusion\nstaging", "$(id)", "a".repeat(256)]) assert.equal(instanceName(name), false, name);
+  const rule = /var\.target_instance_name == null \|\| can\(regex\("([^"]+)"/.exec(readFileSync("infra/aws/lightsail/variables.tf", "utf8"))?.[1];
+  assert.ok(rule && readFileSync("scripts/deploy/lightsail-access.mts", "utf8").includes(`/${rule}/`));
+  for (const operation of ["open", "close"]) {
+    const result = spawnSync(process.execPath, ["--import", "./scripts/register.mjs", "scripts/deploy/lightsail-access.mts", operation, "--region", "ap-northeast-1",
+      "--instance", "", "--state-dir", path.join(os.tmpdir(), "fusion-access-unused")], { encoding: "utf8", timeout: 30_000,
+      env: { PATH: "/nonexistent", RUNNER_TEMP: os.tmpdir(), GITHUB_RUN_ID: "1", GITHUB_RUN_ATTEMPT: "1" } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /INVALID_ACCESS_ARGUMENTS/);
+  }
+});
 
 test("only API-pinned host keys and matching, unexpired instance credentials are accepted", () => {
   const valid = accessDetails(fixture(), "fusion-staging-tokyo", certificateOutput, now);

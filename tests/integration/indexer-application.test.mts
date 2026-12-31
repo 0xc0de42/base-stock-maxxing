@@ -13,6 +13,7 @@ import { decodeRuntime, publicRuntime } from "../../packages/fusion-read/src/pub
 import { requireOk, until } from "../../scripts/indexer/local.mjs";
 import { startPostgres } from "../../scripts/indexer/postgres.mjs";
 import { createChainTables } from "../helpers/indexer-tables.mjs";
+import { credentialText, stageRelease } from "../helpers/service-credential.mjs";
 
 const hex = (value: number, length = 32) => "0x" + value.toString(16).padStart(length * 2, "0");
 const contracts = { factory: hex(1, 20), executor: hex(2, 20), implementation: hex(3, 20) };
@@ -61,7 +62,7 @@ async function directory(t: TestContext) {
   return root;
 }
 
-test("application settings reject cross-role inputs and reload only a complete stage allowlist", async (t) => {
+test("application settings reject cross-role inputs and need the release's credential on staging", async (t) => {
   const valid = { ...common, ...dev };
   requireOk(await loadApplicationSettings(valid));
   for (const patch of [
@@ -71,7 +72,7 @@ test("application settings reject cross-role inputs and reload only a complete s
     { WALLET_RPC_URL: "secret" },
     { PGHOST: "localhost" },
     { RPC_URL: "secret" },
-    { STAGE_DEPLOYMENT_IDS_FILE: "/tmp/secret" },
+    { SERVICE_CREDENTIAL_FILE: "/tmp/secret" },
     { FUSION_RUNTIME: JSON.stringify({ ...runtime, generation: "a".repeat(64) }) },
     { DATABASE_URL: common.DATABASE_URL.replace("fusion", "chain_reader") },
     { FUSION_INSTANCE_ID: hex(0) },
@@ -80,26 +81,21 @@ test("application settings reject cross-role inputs and reload only a complete s
     assert.equal(parsed.kind, "error");
     assert.doesNotMatch(JSON.stringify(parsed), /secret/);
   }
-  const path = join(await directory(t), "deployments");
+  const path = join(await directory(t), "credential");
   const stage = {
     ...common,
     APP_ENV: "stage",
-    PUBLIC_APP_ORIGIN: "https://preview.example.com",
-    BACKEND_AUTH_MODE: "oidc",
-    VERCEL_OWNER_ID: "team_example",
-    VERCEL_PROJECT_ID: "prj_example",
-    STAGE_DEPLOYMENT_IDS_FILE: path,
+    PUBLIC_APP_ORIGIN: "https://stage.example.com",
+    BACKEND_AUTH_MODE: "release",
+    SERVICE_CREDENTIAL_FILE: path,
+    FUSION_RELEASE: stageRelease,
   };
-  assert.equal((await loadApplicationSettings(stage)).kind, "error");
-  await writeFile(path, "dpl_first\n");
-  const settings = requireOk(await loadApplicationSettings(stage));
-  assert.equal(settings.http.APP_ENV, "stage");
-  await writeFile(path, "dpl_bad,untrusted\n");
-  assert.equal((await settings.reloadPreview()).kind, "error");
-  assert.deepEqual(settings.http.STAGE_DEPLOYMENT_IDS, ["dpl_first"]);
-  await writeFile(path, "dpl_first,dpl_next\n");
-  requireOk(await settings.reloadPreview());
-  assert.deepEqual(settings.http.STAGE_DEPLOYMENT_IDS, ["dpl_first", "dpl_next"]);
+  const refused = { kind: "error", error: { code: "INVALID_SETTING", field: "SERVICE_CREDENTIAL_FILE" } };
+  assert.deepEqual(await loadApplicationSettings(stage), refused);
+  await writeFile(path, credentialText({ token: "a".repeat(64), expires: 1 }));
+  assert.deepEqual(await loadApplicationSettings(stage), refused);
+  await writeFile(path, credentialText({ token: "a".repeat(64) }));
+  assert.equal(requireOk(await loadApplicationSettings(stage)).http.APP_ENV, "stage");
 });
 
 test("bundled direct API reconciles a quiet deployment without RPC and closes on conflicting evidence", async (t) => {

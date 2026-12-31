@@ -25,6 +25,9 @@ const alias = "fusion-staging";
 const object = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const certificatePattern = /^(?:ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521))-cert-v01@openssh\.com [A-Za-z0-9+/=]+(?: .*)?\s*$/;
 const minimumAccessLifetime = 30_000;
+/** The names Terraform accepts for a host (infra/aws/lightsail/variables.tf). */
+export const instanceName = (value: string | undefined): value is string =>
+  value !== undefined && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,253}[a-zA-Z0-9]$/.test(value);
 
 /** AWS CLI emits its signed response only into this process, never into job logs. */
 export function awsApi(region: string): Api {
@@ -351,7 +354,7 @@ async function main(): Promise<void> {
   const root = process.env.RUNNER_TEMP;
   const requested = values["state-dir"];
   const owner = `${process.env.GITHUB_RUN_ID}/${process.env.GITHUB_RUN_ATTEMPT}`;
-  if (!root || !requested || !values.instance || !/^[\w-]+$/.test(values.instance) ||
+  if (!root || !requested || !instanceName(values.instance) ||
     !values.region || !/^[a-z]{2}-[a-z]+-[0-9]+$/.test(values.region) || !/^\d+\/\d+$/.test(owner) ||
     !path.resolve(requested).startsWith(path.resolve(root) + path.sep) || /[\r\n]/.test(requested)) {
     console.error("INVALID_ACCESS_ARGUMENTS"); process.exitCode = 1; return;

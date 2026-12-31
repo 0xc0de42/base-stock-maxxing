@@ -13,6 +13,7 @@ import {
 import { prefixCollision, releaseNaming } from "./naming";
 import type { StepControl, StepFailure } from "./step";
 import { holdRunLock } from "../run-lock";
+import { holdWalletGate, type WalletGateHold } from "../wallet-gate.cts";
 
 /** Host effects of one batch. Bootstrap supplies the real adapters. */
 export interface BatchDependencies {
@@ -90,6 +91,7 @@ async function batchManifest(deps: BatchDependencies, run: BatchRun): Promise<Ma
  * collection. Each phase is journaled before the next starts; a rerun for the same SHA resumes.
  * An interrupted originals or curated step is retried from its own journal within the run.
  * SIGTERM stops the running child, waits for it and ends the batch with BATCH_INTERRUPTED.
+ * On staging, visitors share the fork: their submissions stay paused from before the first write until the last phase ends.
  */
 export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   const { provider, root, sha } = deps;
@@ -108,12 +110,24 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   const held = await holdRunLock(paths.lock);
   if (held.kind === "error") return unlocked(held.error === "ACTIVE" ? "BATCH_ALREADY_ACTIVE" : "BATCH_LOCK_UNPROVEN");
   const lock = held.value;
+  let gate: Option<WalletGateHold> = none();
+  /** Ends the batch at the next safe point: a stop signal, a lost lock or a lost wallet gate. */
+  let stop = lock.signal;
+  const stopCode = () => lock.signal.aborted ? "BATCH_INTERRUPTED" : "BATCH_WALLET_GATE_LOST";
+  const pauseSubmissions = async (rpc: string) => {
+    const paused = await holdWalletGate(rpc, lock.signal);
+    if (paused.kind === "error")
+      throw new BatchFailure(paused.error === "STOPPED" ? "BATCH_INTERRUPTED" : "BATCH_WALLET_GATE_UNAVAILABLE");
+    gate = some(paused.value);
+    stop = AbortSignal.any([lock.signal, paused.value.signal]);
+  };
+  const resumeSubmissions = () => { if (gate.kind === "some") gate.value.release(); };
   // Child runners report their own details on stderr.
   const child = async (code: string, { file, args }: Command): Promise<"completed" | "interrupted"> => {
-    const result = await deps.run(file, args, { signal: lock.signal, keeper: lock.keeper });
+    const result = await deps.run(file, args, { signal: stop, keeper: lock.keeper });
     if (result.kind === "ok") return "completed";
     switch (result.error) {
-      case "stopped": throw new BatchFailure("BATCH_INTERRUPTED");
+      case "stopped": throw new BatchFailure(stopCode());
       case "interrupted": return "interrupted";
       case "failed": throw new BatchFailure(code);
     }
@@ -124,8 +138,8 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
     for (let attempt = 1; await child(code, command()) === "interrupted"; attempt++) {
       if (attempt === STEP_ATTEMPTS) throw new BatchFailure(code);
       console.warn(code + ": attempt " + attempt + " of " + STEP_ATTEMPTS + " was interrupted. Continuing from the journal.");
-      try { await sleep(deps.retryDelayMs * attempt, undefined, { signal: lock.signal }); }
-      catch { throw new BatchFailure("BATCH_INTERRUPTED"); }
+      try { await sleep(deps.retryDelayMs * attempt, undefined, { signal: stop }); }
+      catch { throw new BatchFailure(stopCode()); }
       if (!await guarded(code, () => sameFork(provider, journal))) throw new BatchFailure("BATCH_FORK_CHANGED");
       if (await guarded(code, () => anvilInstance(provider)) !== instance) throw new BatchFailure(code);
     }
@@ -141,10 +155,13 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
     let step = resumeBatch(readJournal(paths.journal), request);
     if (step.kind === "error") return fail(step.error);
     const resumed = step.value.kind !== "reserve";
+    if (step.value.kind !== "reserve") phase = step.value.journal.phase;
+    // A completed batch writes nothing, so it leaves visitors alone.
+    if (endpoint.value.kind === "staging" && step.value.kind !== "done") await pauseSubmissions(endpoint.value.rpc);
     for (;;) {
       const current = step.value;
       if (current.kind !== "reserve") phase = current.journal.phase;
-      if (lock.signal.aborted && current.kind !== "done") return fail("BATCH_INTERRUPTED");
+      if (stop.aborted && current.kind !== "done") return fail(stopCode());
       if (current.kind === "reserve") {
         mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
         const journal = reserveBatch(request, await head(provider), deps.now());
@@ -188,8 +205,11 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   } };
   try {
     const run = await advance();
+    // The manifest only reads.
+    resumeSubmissions();
     return { ...run, manifest: await batchManifest(deps, run) };
   } finally {
+    resumeSubmissions();
     await lock.release();
   }
 }

@@ -41,7 +41,7 @@ const bundle = await build({
       const wallet = useWallet();
       return <FusionView runtime={{
         backend, indexClient: { manifest: { chainId: 8453, contracts: { factory } } },
-        wallet: { ...wallet, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork, address: wallet.account },
+        wallet: { ...wallet, localWalletRpc: window.testDeploymentRpc, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork, address: wallet.account },
         i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {})
           .reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) },
         quickBuy: { busy: false, confirmations: 0, supports: () => true, buy() { throw Error("Unexpected Quick Buy"); } },
@@ -148,6 +148,20 @@ try {
   assert.equal(await page.evaluate(() => window.walletMethods.includes("eth_requestAccounts")), false);
   await page.locator('[data-fusion-tab]').filter({ hasText: "Wallet" }).click();
   await expect.poll(() => page.evaluate(() => window.walletMethods.filter(method => method === "eth_requestAccounts").length)).toBe(1);
+  // Only a test deployment says that its tokens are worthless, without widening the page on a phone.
+  const notice = page.getByRole("note").filter({ hasText: "Tokens here have no real value" });
+  await expect(notice).toHaveCount(0);
+  await page.addInitScript(() => { window.testDeploymentRpc = "https://rpc.example.test"; });
+  for (const [name, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("http://fixture.test/");
+    await page.addStyleTag({ content: css.css });
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await expect(notice).toBeVisible();
+    assert.ok((await notice.boundingBox())!.width <= width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, name);
+    await page.screenshot({ path: `test-results/discover-rpc/test-funds-${name}.png` });
+  }
   assert.deepEqual(errors, []);
   console.log("PASS Discover shows four public rows during a delayed RPC and HTTP 503, recovers on retry and requests accounts only on click.");
 } finally {

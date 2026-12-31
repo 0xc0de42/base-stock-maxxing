@@ -2,6 +2,7 @@ import { err, none, ok, type Result } from "@fusion/catalog-contracts";
 import { RUNTIME_UPSTREAM_MAX_BYTES, RUNTIME_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
 import { decodeRuntime, type PublicRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
+import { readServiceToken } from "../../../../packages/fusion-read/src/serviceCredential";
 import {
   createHttpClient,
   type HttpClient,
@@ -27,16 +28,14 @@ async function serviceRequest(
     if (config.APP_ENV === undefined) return ok({ ...request, url: new URL(request.url, config.CATALOG_BACKEND_URL) });
     const url = new URL(request.url, config.BACKEND_URL);
     if (url.origin !== config.BACKEND_URL || !url.pathname.startsWith("/api/v1/")) return refused();
-    const token =
-      config.BACKEND_AUTH_MODE === "token"
-        ? config.BACKEND_SERVICE_TOKEN
-        : await (await import("@vercel/oidc")).getVercelOidcToken();
+    const token = config.APP_ENV === "stage" ? await readServiceToken(config) : ok(config.BACKEND_SERVICE_TOKEN);
+    if (token.kind === "error") return refused();
     const headers = new Headers(request.headers);
     headers.delete("cookie");
-    headers.set("authorization", "Bearer " + token);
+    headers.set("authorization", "Bearer " + token.value);
     return ok({ ...request, url, headers, redirect: "error", credentials: "omit", cache: "no-store" });
   } catch (cause) {
-    // Without a token the request can't be sent, which callers treat like a service they can't reach.
+    // A request that can't be prepared is treated like a service that can't be reached.
     return err({ code: "NETWORK", during: "request", cause });
   }
 }

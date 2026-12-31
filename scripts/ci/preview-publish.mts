@@ -6,9 +6,8 @@ import { fileDigest, preparePreviewOutput, readPreviewArtifact } from "./preview
 import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewUploadDiagnostic, validateCurrentPullRequest,
   type PreviewContext, type PreviewError, type PreviewFile, type PreviewManifest } from "./preview-policy.mjs";
 import { deploymentReference, validatePreviewDomains } from "./vercel-deployment-policy.mjs";
-import { existingAutomationBypass, FUSION_TEAM_ID, isRecord, readBindings, validateCandidate, validateProject,
+import { automationHeaders, existingAutomationBypass, FUSION_TEAM_ID, isRecord, readBindings, validateCandidate, validateProject,
   VercelReader, type Candidate, type VercelBindings } from "./vercel-api.mjs";
-import { automationHeaders } from "./vercel-staging-http.mjs";
 
 // GRAD7 is the stable token in the fusion-preview-1 sample data. Do not import application code into this publisher.
 const PREVIEW_ENTRY_ROUTES = ["/", "/launch", "/portfolio/0x000000000000000000000000000000007007a55e"] as const;
@@ -198,7 +197,7 @@ async function main(): Promise<Result<void, PreviewError>> {
     if (uploaded.kind === "error") return uploaded;
     const rawCandidate = await reader.deployment(uploaded.value);
     if (rawCandidate.kind === "error") return rawCandidate;
-    const candidate = validateCandidate(rawCandidate.value, bindings.value, context.value.sourceSha, "PREVIEW");
+    const candidate = validateCandidate(rawCandidate.value, bindings.value, context.value.sourceSha);
     if (candidate.kind === "error") return candidate;
     const after = await reader.stagingAlias();
     if (after.kind === "error") return after;

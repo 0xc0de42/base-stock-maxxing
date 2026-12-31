@@ -63,6 +63,8 @@ declare global {
     changeAccount(account: string): void;
     changeWallet(event: string, value: unknown): number;
     walletMethods: string[];
+    /** The wallet RPC address of a test deployment (discover-rpc.browser.mts). */
+    testDeploymentRpc?: string;
     requests: WalletRequest[];
     quickBuyRequests: string[];
     indexWallet(request: WalletRequest): Promise<unknown>;

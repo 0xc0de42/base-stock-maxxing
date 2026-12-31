@@ -92,8 +92,8 @@ test("exit logs never carry the archive URL or key, in any encoding, and keep th
 
 test("re-attachment needs a serving Anvil and the current release's fixed-ingress dependents", () => {
   assert.equal(code(reattachTopology(serving(), ACCEPTED)), "ok");
-  const { anvil, backend, reader, ponder, postgres, ingress } = fixture().before.containers;
-  const other = [anvil, backend, postgres, ingress];
+  const { anvil, backend, frontend, reader, ponder, postgres, ingress } = fixture().before.containers;
+  const other = [anvil, backend, frontend, postgres, ingress];
   assert.equal(code(reattachTopology([...other, reader], ACCEPTED)), "AMBIGUOUS_STAGING_CONTAINERS");
   assert.equal(code(reattachTopology([...other, reader, { ...ponder, networkMode: "host" }], ACCEPTED)), "SHARED_ANVIL_NAMESPACE_REQUIRED");
   assert.equal(code(reattachTopology([...other, reader, { ...ponder, configFiles: deployComposeFiles(CURRENT + "-older") }], ACCEPTED)), "RECOVER_CONFIGURATION_MISMATCH");

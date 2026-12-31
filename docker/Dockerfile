@@ -26,9 +26,13 @@ COPY scripts ./scripts
 ENV NODE_OPTIONS="--import=/app/scripts/register.mjs"
 COPY tests ./tests
 RUN npm run build:backend && npm run build:reader && npm run build:migrator && npm run build:indexer
+# The host's boot coordinator. Releases copy it and this image's Node out of the verified image.
+RUN node_modules/.bin/esbuild scripts/deploy/host-runtime-main.mts --bundle --platform=node --target=node22 --format=esm --outfile=backend/dist/host-runtime.mjs
 # Ponder refreshes generated declarations and its build cache at start.
 RUN mkdir -p packages/indexer/.ponder packages/indexer/generated \
     && chown -R 10003:10003 packages/indexer/.ponder packages/indexer/generated packages/indexer/ponder-env.d.ts
+# The one page origin that may recover a staging approval. Next.js writes it into the browser bundle; empty means none.
+ARG NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN=
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \

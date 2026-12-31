@@ -79,3 +79,31 @@ variable "tags" {
   type        = map(string)
   default     = null
 }
+
+variable "target_instance_name" {
+  description = "Create the compute-optimized replacement host under this name; null keeps only the source."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.target_instance_name == null || can(regex("^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,253}[a-zA-Z0-9]$", var.target_instance_name))
+    error_message = "Name the target with 3-255 letters, digits, dots, dashes or underscores."
+  }
+  validation {
+    condition     = var.target_instance_name != coalesce(var.instance_name, "fusion-${var.environment}")
+    error_message = "The target needs a different name than the source host."
+  }
+}
+
+variable "static_ip_host" {
+  description = "Which host holds the static IP and public web ingress. Select target only after its local checks pass."
+  type        = string
+  default     = "source"
+  validation {
+    condition     = contains(["source", "target"], var.static_ip_host)
+    error_message = "The static IP belongs to either source or target."
+  }
+  validation {
+    condition     = var.static_ip_host != "target" || var.target_instance_name != null
+    error_message = "Create the target host before moving the static IP to it."
+  }
+}

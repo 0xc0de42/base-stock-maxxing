@@ -6,27 +6,31 @@ import { loadFusionHttpSettings } from "../../backend/src/config/fusion.js";
 import { parseConsumerSettings } from "../../backend/src/indexing/settings.js";
 import { splitFrontend, walletReadOrigin } from "../../packages/fusion-read/src/splitConfig.js";
 import { anvilSettings } from "../../scripts/demo/anvil-settings.cts";
+import { stageRelease } from "../helpers/service-credential.mts";
 
 for (const mode of ["dev", "stage"]) {
   const role = (name: string) => parseEnv(readFileSync("deploy/env/" + mode + "/" + name + ".env.example", "utf8"));
   const web = role("frontend");
-  const { DATABASE_URL, PONDER_SQL_URL, STAGE_DEPLOYMENT_IDS_FILE, ...backend } = role("backend");
+  const { DATABASE_URL, PONDER_SQL_URL, ...backend } = role("backend");
   const { CHAIN_SCOPE_ID, INDEX_GENERATION_ID } = role("compose");
   const anvil = role("anvil");
   if (mode === "dev") {
     backend.BACKEND_SERVICE_TOKEN = web.BACKEND_SERVICE_TOKEN = "test".repeat(10);
   } else {
-    backend.VERCEL_OWNER_ID = "team_test";
-    backend.STAGE_DEPLOYMENT_IDS = "dpl_a,dpl_b";
+    // The release's Compose override adds this; without it neither service starts.
+    assert.equal(splitFrontend(web).kind, "error");
+    assert.equal(loadFusionHttpSettings(backend).kind, "error");
+    backend.FUSION_RELEASE = web.FUSION_RELEASE = stageRelease;
   }
   anvil.BASE_FORK_UPSTREAM_RPC_URL = "https://archive.invalid";
 
   test(mode + " role templates agree on origin and private RPC", () => {
     const frontend = splitFrontend(web);
     assert.equal(frontend.kind, "ok");
-    assert.equal(walletReadOrigin(frontend.value), mode === "dev" ? "http://anvil:8546" : web.WALLET_RPC_URL);
+    assert.equal(walletReadOrigin(frontend.value), "http://anvil:8546");
     assert.equal(loadFusionHttpSettings(backend).kind, "ok");
-    assert.equal(STAGE_DEPLOYMENT_IDS_FILE, mode === "stage" ? "/run/fusion/stage/preview/deployments" : undefined);
+    for (const settings of [web, backend])
+      assert.equal(settings.SERVICE_CREDENTIAL_FILE, mode === "stage" ? "/run/fusion/stage/service/credential" : undefined);
     assert.equal(
       parseConsumerSettings({
         DATABASE_URL: DATABASE_URL?.replace(":@", ":test-only@"),
@@ -61,7 +65,9 @@ for (const mode of ["dev", "stage"]) {
       { BACKEND_URL: "http://localhost:3001" },
       { WALLET_RPC_URL: "http://127.0.0.1:8545" },
       { PUBLIC_APP_ORIGIN: "https://x.example/path" },
-      { BACKEND_AUTH_MODE: mode === "dev" ? "oidc" : "token" },
+      { BACKEND_URL: "https://api-stage.example.com" },
+      { BACKEND_AUTH_MODE: mode === "dev" ? "release" : "token" },
+      ...(mode === "stage" ? [{ FUSION_RELEASE: "latest" }, { SERVICE_CREDENTIAL_FILE: "credential" }] : []),
     ]) {
       assert.equal(splitFrontend({ ...web, ...patch }).kind, "error");
     }

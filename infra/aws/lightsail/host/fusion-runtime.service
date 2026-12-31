@@ -1,0 +1,25 @@
+[Unit]
+Description=Fusion staging runtime coordinator
+Documentation=https://github.com/investifi/base-stock-maxxing/blob/master/docs/architecture/AWS-LIGHTSAIL.md
+Wants=network-online.target
+Requires=docker.service
+After=docker.service network-online.target local-fs.target systemd-tmpfiles-setup.service
+RequiresMountsFor=/opt/base-stock /var/lib/docker
+# A provisioned host without a release stays offline until an operator initializes it.
+ConditionPathExists=/opt/base-stock/current
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Node and the coordinator come from the installed release, so they match its verified image.
+ExecStart=/opt/base-stock/current/host/node /opt/base-stock/current/host/runtime.mjs boot
+ExecStop=/opt/base-stock/current/host/node /opt/base-stock/current/host/runtime.mjs shutdown
+# A failed boot keeps traffic blocked and waits for the operator.
+Restart=no
+TimeoutStartSec=45min
+TimeoutStopSec=15min
+UMask=0077
+Environment=ENV=STAGING APP_ENV=stage
+
+[Install]
+WantedBy=multi-user.target

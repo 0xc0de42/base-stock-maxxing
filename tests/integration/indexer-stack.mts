@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { prepareBaseAnvil } from "../../scripts/demo/base-anvil.cts";
+import { credentialText, stageRelease } from "../helpers/service-credential.mts";
 
 // Use only a locally built release image, a random Compose project and fresh
 // credentials. Render from copies of checked-in templates so Compose cannot
@@ -94,8 +95,6 @@ function createInputs() {
     READER_PASSWORD: roles.chain_reader,
     MIGRATOR_PASSWORD: roles.migrator,
     BACKEND_SERVICE_TOKEN: secret(),
-    VERCEL_OWNER_ID: "team_Test",
-    VERCEL_PROJECT_ID: "prj_Test",
     PONDER_BASE_RPC_URL: "http://127.0.0.1:19565",
     SPLIT_IMAGE: image,
     BASE_ANVIL_PATH: resolve(".demo-local/base-foundry/anvil"),
@@ -172,8 +171,11 @@ function createInputs() {
   if (stage) {
     save("compose.ingress.yaml", read("deploy/compose.ingress.yaml"));
     save("Caddyfile", read("deploy/Caddyfile").replace("admin off", "admin off\n\tlocal_certs"));
-    for (const dir of ["preview", "approval", "deployment"]) mkdirSync(join(workspace, dir));
-    save("preview/deployments", "dpl_Test\n");
+    for (const dir of ["service", "approval", "deployment"]) mkdirSync(join(workspace, dir));
+    save("service/credential", credentialText({ token: secret() }));
+    // Disposable. The host's own file belongs to root and the shared group instead.
+    chmodSync(join(workspace, "service"), 0o755);
+    chmodSync(join(workspace, "service/credential"), 0o644);
     execFileSync(
       "openssl",
       [
@@ -232,7 +234,8 @@ function createInputs() {
       command: ["node", fixture, "seed"],
       volumes: [mount],
     },
-    backend: { healthcheck: { interval: "4s" } },
+    backend: { healthcheck: { interval: "4s" }, ...(stage && { environment: { FUSION_RELEASE: stageRelease } }) },
+    ...(stage && { frontend: { healthcheck: { interval: "4s" }, environment: { FUSION_RELEASE: stageRelease } } }),
     ponder: { healthcheck: { interval: "3s" } },
     postgres: { healthcheck: { interval: "2s" } },
   };
@@ -301,7 +304,8 @@ try {
   up("ponder", "reader");
   job("publish");
   up("backend");
-  up(stage ? "caddy" : "frontend");
+  up("frontend");
+  if (stage) up("caddy");
   console.log(
     exec(
       "backend",
@@ -325,7 +329,7 @@ try {
     // Recreate the node namespace with its pruned state file. The base source
     // also shuts down, so recovery has to match the independently saved pin.
     console.log("Restarting the isolated staging profile");
-    compose(["stop", "caddy", "backend"]);
+    compose(["stop", "caddy", "frontend", "backend"]);
     compose(["stop", "reader", "ponder"]);
     compose(["stop", "anvil"]);
     restart = true;
@@ -340,6 +344,7 @@ try {
     assert.equal(second.generation, first.generation);
     assert.deepEqual(second.coverage, first.coverage);
     console.log(exec("anvil", wallet));
+    up("frontend");
     up("caddy");
     await checkIngress();
   }

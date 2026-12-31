@@ -1,8 +1,8 @@
 # Fusion Lightsail infrastructure
 
-Terraform owns one Lightsail host, its static IPv4 address, and public firewall.
-It does not install Docker, deploy containers, restore chain state, configure
-TLS/DNS, or remove GCP resources. See the [architecture and source notes](../../../docs/architecture/AWS-LIGHTSAIL.md).
+Terraform owns the adopted Lightsail host, its static IPv4 address and public
+firewall, and an [optional replacement host](#replacement-host). It does not deploy
+containers, restore chain state, configure TLS/DNS, or remove GCP resources. See the [architecture and source notes](../../../docs/architecture/AWS-LIGHTSAIL.md).
 
 ## Validate without AWS credentials
 
@@ -49,6 +49,37 @@ instead of creating a duplicate. No existing instance is assumed by this root.
 `prevent_destroy` blocks Terraform instance replacement and static-IP deletion
 while these resource definitions remain present. It is not a backup and does not
 prevent deletion through AWS or removal of the resource configuration.
+
+## Replacement host
+
+Two variables control the compute-optimized Tokyo host. Their defaults plan no
+change to the adopted source, its static IP or the attachment.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `target_instance_name` | `null` | Creates a second `c_large_1_0` instance with this name, deletion protection and a firewall that admits only restricted SSH. |
+| `static_ip_host` | `"source"` | `"target"` moves the existing static IP to the new host and opens its ports 80 and 443. The source stays until it is retired separately. |
+
+Confirm `c_large_1_0` with `aws lightsail get-bundles --region ap-northeast-1` before
+planning. The `target` output carries the instance ARN for the deploy policy. The
+`backend` output follows the static IP.
+
+The target's launch data unpacks the files in [`host/`](host/) and runs `setup.sh`,
+which writes `/var/log/fusion-host-setup.log`. The script contains no secrets. It
+installs Docker Engine and Compose with log rotation, reserves the numeric container
+accounts, creates `/opt/base-stock` and enables `fusion-runtime.service` without
+starting it. It also starts `fusion-credential.timer`, which stays idle until a release
+exists and then renews the
+[service credential](../../../docs/architecture/LIGHTSAIL-DEPLOYMENT.md#service-credential) daily.
+`/opt/base-stock/host-setup.json` appears only after every check passed. Install staging
+with the [fresh installation](../../../docs/architecture/LIGHTSAIL-DEPLOYMENT.md#fresh-installation).
+
+Terraform ignores later launch data changes. To apply an edited setup to a running
+host, copy the `host/` directory there and run `sudo bash setup.sh`. Repeating it keeps
+credentials, volumes, containers and the active release. It refuses to run during a
+deployment and never replaces an existing Docker configuration. On a host that has
+Docker without the committed `daemon.json`, install that file and restart Docker in a
+maintenance window first.
 
 ## Staging adoption
 

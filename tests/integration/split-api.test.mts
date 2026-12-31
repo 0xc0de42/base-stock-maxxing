@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
 import { build } from "esbuild";
-import { generateKeyPair, SignJWT, type JWTVerifyGetKey } from "jose";
 import { loadFusionHttpSettings } from "../../backend/src/config/fusion.js";
 import { startFusion, type FusionHandlers } from "../../backend/src/http/fusion.js";
 import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
 import { checkBackendHealth, readRuntime } from "../../scripts/demo/wallet-transport.cts";
 import { recordedLog } from "../helpers/log.mts";
+import { credentialText, stageRelease } from "../helpers/service-credential.mts";
 
 const dev = {
   APP_ENV: "dev",
@@ -23,10 +23,9 @@ const dev = {
 const stage = {
   APP_ENV: "stage",
   PUBLIC_APP_ORIGIN: "https://stage.example.com",
-  BACKEND_AUTH_MODE: "oidc",
-  VERCEL_OWNER_ID: "team_test",
-  VERCEL_PROJECT_ID: "prj_test",
-  STAGE_DEPLOYMENT_IDS: "dpl_a,dpl_b",
+  BACKEND_AUTH_MODE: "release",
+  SERVICE_CREDENTIAL_FILE: "/run/fusion/stage/service/credential",
+  FUSION_RELEASE: stageRelease,
 };
 const http = {
   CATALOG_HOST: "127.0.0.1",
@@ -80,7 +79,6 @@ async function fixture(
   options: {
     root?: string;
     auth?: typeof dev | typeof stage;
-    keys?: JWTVerifyGetKey;
     handlers?: Partial<FusionHandlers>;
   } = {},
 ) {
@@ -98,7 +96,7 @@ async function fixture(
     check: async () => ({ status: "retry", reason: "INDEXING" }),
     ...options.handlers,
   };
-  const result = await startFusion(config, handlers, logger, { socketRoot: root, keys: options.keys });
+  const result = await startFusion(config, handlers, logger, { socketRoot: root });
   assert.equal(result.kind, "ok");
   const api = result.value;
   t.after(api.stop);
@@ -121,9 +119,9 @@ test("direct API settings require a single service identity and exclude node and
     for (const patch of [
       { APP_ENV: "prod" },
       { PUBLIC_APP_ORIGIN: "http://insecure.invalid" },
-      { BACKEND_AUTH_MODE: auth === stage ? "token" : "oidc" },
+      { BACKEND_AUTH_MODE: auth === stage ? "token" : "release" },
       { BACKEND_SERVICE_TOKEN: auth === stage ? dev.BACKEND_SERVICE_TOKEN : "" },
-      { STAGE_DEPLOYMENT_IDS: auth === stage ? "dpl_a," : "dpl_a" },
+      { FUSION_RELEASE: auth === stage ? "latest" : stageRelease },
       ...[
         "STAGE_APPROVAL_REMOVAL",
         "RPC_URL",
@@ -306,32 +304,13 @@ test("a demo registration needs the same explicit capability and origin as dev",
   assert.equal(registrations, 1);
 });
 
-test("Preview authentication binds the allowlisted release and staging-only approval evidence", async (t) => {
-  const { privateKey, publicKey } = await generateKeyPair("RS256");
-  const now = Math.floor(Date.now() / 1000);
-  const token = async (patch: Record<string, unknown> = {}) => ({
-    authorization:
-      "Bearer " +
-      (await new SignJWT({
-        iat: now,
-        exp: now + 300,
-        sub: "preview",
-        owner_id: stage.VERCEL_OWNER_ID,
-        project_id: stage.VERCEL_PROJECT_ID,
-        environment: "preview",
-        deployment_id: "dpl_b",
-        iss: "https://oidc.vercel.com/gil7788s-projects",
-        aud: "https://vercel.com/gil7788s-projects",
-        ...patch,
-      })
-        .setProtectedHeader({ alg: "RS256" })
-        .sign(privateKey)),
-  });
-  const auth = await token();
+test("staging authentication binds the active release and staging-only approval evidence", async (t) => {
+  const file = join(await directory(t), "credential");
+  const token = "a".repeat(64);
+  const auth = { authorization: "Bearer " + token };
   let checks = 0;
   const f = await fixture(t, {
-    auth: stage,
-    keys: async () => publicKey,
+    auth: { ...stage, SERVICE_CREDENTIAL_FILE: file },
     handlers: {
       approval: async (transaction, current) => {
         checks++;
@@ -359,28 +338,24 @@ test("Preview authentication binds the allowlisted release and staging-only appr
       },
     },
   });
-  assert.equal((await f.get(removal, headers)).status, 401);
+  assert.equal((await f.get(removal, auth)).status, 401, "no credential was issued yet");
   for (const patch of [
-    { owner_id: "team_other" },
-    { project_id: "prj_other" },
-    { deployment_id: "dpl_other" },
+    { token: "b".repeat(64) },
     { environment: "production" },
-    { iss: "other" },
-    { aud: "other" },
-    { sub: "" },
-    { exp: now - 1 },
-    { iat: now + 300 },
-    { iat: undefined },
-    { exp: undefined },
-    { nbf: now + 300 },
-  ])
-    assert.equal((await f.get(removal, await token(patch))).status, 401);
+    { release: `${"b".repeat(40)}-7-1` },
+    { expires: Math.floor(Date.now() / 1000) - 1 },
+  ]) {
+    await writeFile(file, credentialText({ token, ...patch }));
+    assert.equal((await f.get(removal, auth)).status, 401);
+  }
+  await writeFile(file, credentialText({ token }));
+  assert.equal((await f.get(removal, headers)).status, 401);
   assert.equal((await f.get(removal + "?hash=x", auth)).status, 404);
   assert.equal((await f.get("/api/v1/runtime", auth)).status, 200);
   assert.equal(checks, 0);
   for (const status of [404, 409, 503, 200]) assert.equal((await f.get(removal, auth)).status, status);
   assert.equal(checks, 4);
-  assert.doesNotMatch(JSON.stringify(f.lines), /Bearer|eyJ|team_other|prj_other|dpl_other/);
+  assert.doesNotMatch(JSON.stringify(f.lines), /Bearer|[a-f0-9]{64}/);
 });
 
 function probe(socketPath: string, path: string, method = "GET", authorized = false): Promise<number | undefined> {

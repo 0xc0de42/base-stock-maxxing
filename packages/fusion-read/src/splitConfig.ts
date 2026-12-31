@@ -19,7 +19,13 @@ const frontend = z
       BACKEND_URL: z.literal("http://backend:3001"),
       WALLET_RPC_URL: z.literal("http://127.0.0.1:8546"),
     }),
-    stageSettings.extend({ BACKEND_URL: stageOrigin, WALLET_RPC_URL: stageOrigin }),
+    // The API has no public route in either Compose deployment.
+    stageSettings.extend({
+      APP_HOST: z.literal("web"),
+      PORT: z.literal("3000"),
+      BACKEND_URL: z.literal("http://backend:3001"),
+      WALLET_RPC_URL: stageOrigin,
+    }),
   ])
   .refine(
     (config) => new Set([config.PUBLIC_APP_ORIGIN, config.BACKEND_URL, config.WALLET_RPC_URL]).size === 3,
@@ -41,9 +47,9 @@ const client = frontend.and(
 export type SplitFrontend = z.infer<typeof client>;
 export type SplitConfigError = { code: "INVALID_SETTING"; field: string };
 
-/** Inside Compose, the browser's loopback port is the fork service's restricted listener. */
+/** Inside Compose, the browser's wallet RPC is the fork service's restricted listener. */
 export function walletReadOrigin(config: SplitFrontend): string {
-  return config.APP_ENV === "dev" ? "http://anvil:8546" : config.WALLET_RPC_URL;
+  return config.APP_ENV === "demo" ? config.WALLET_RPC_URL : "http://anvil:8546";
 }
 
 /** Refuses the settings that belong to the backend, Anvil or the archive, then applies the role's schema. */

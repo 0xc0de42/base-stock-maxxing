@@ -44,7 +44,7 @@ node --import ./scripts/register.mjs tests/integration/indexer-stack.mts stage
 
 If the daemon has exhausted its default network pools, append the prefix of an unused private /24, such as `10.249.205.`, to one invocation. The fixture reserves four /28 networks within it.
 
-Each invocation creates a unique project with generated credentials, no published ports and fresh volumes. A [synthetic upstream and V5 deployment](../../tests/helpers/indexer-stack-fork.mts) replace the archive and funded demo bootstrap. The test checks the wallet chain, API authentication, Base coverage and verifier readiness. The dev and demo profiles also check the Next.js configuration. Staging exercises Caddy over local TLS and restarts the pruned fork in a new index generation. The deployment and verified head must match. Teardown removes only that project's volumes. The [populated recovery drill](INDEXER-CUTOVER.md) still requires the matched operator checkpoint and history.
+Each invocation creates a unique project with generated credentials, no published ports and fresh volumes. A [synthetic upstream and V5 deployment](../../tests/helpers/indexer-stack-fork.mts) replace the archive and funded demo bootstrap. The test checks the wallet chain, API authentication, Base coverage and verifier readiness. The dev and demo profiles also check the Next.js configuration. Staging exercises Caddy over local TLS, reaches the private API through the application and restarts the pruned fork in a new index generation. The deployment and verified head must match. Teardown removes only that project's volumes. The [populated recovery drill](INDEXER-CUTOVER.md) still requires the matched operator checkpoint and history.
 
 ## Check recovery evidence
 
@@ -103,7 +103,7 @@ Health exposes local execution, scheduling and Base coverage separately. The `ro
 | --- | --- | --- |
 | Standalone `demo` profile | A service token authenticates loopback API requests. Wallet ingress is loopback only. | Verify the pin, local instance and deployment before exposing the wallet. This profile disables registration. |
 | Root demo preset and split dev | Both use the `dev` profile. The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Policy 2 uses the [bounded registration queue](CLANKER-INDEX.md#local-registration). |
-| Staging | The API host requires a Preview OIDC identity and a separate wallet host serves the restricted listener. | Reload the deployment allowlist on SIGHUP after atomically replacing its file. Only staging accepts operator approval-removal evidence. Keep the fork lifecycle manual. |
+| Staging | The API has no public host. The frontend server calls it with the [release's service credential](LIGHTSAIL-DEPLOYMENT.md#service-credential). A separate wallet host serves the restricted listener. | Fusion refuses an expired credential or one from another release. Only staging accepts operator approval-removal evidence. Keep the fork lifecycle manual. |
 | Live Base | Disabled for these profiles. | Reject live execution, including a Base manifest mixed with local fork evidence. |
 
 ## Process boundaries
@@ -118,11 +118,11 @@ Give each child its own explicit environment. Both the consumer and reader accep
 | Migration tool | Short-lived `migrator` login for app schemas and publication. No service inherits it. |
 | Fork launcher | No database access. Keep provider secrets, verifier signer and staging evidence here. Keep the internal queue on 8545 and raw Anvil on 18567 private. Only trusted chain clients may reach the queue. |
 
-The integrated frontend calls Fusion directly on the private network or via staging HTTPS on the API host. Fusion on 3001 authenticates the dev token or staging Preview identity. Route only the wallet host to the launcher's 8546 listener. Accept allowlisted reads and single signed 31337 submissions. Check origin, pin, instance, generation and deployment before queueing and again before sending. Keep wallet access closed on failed runtime checks while the private queue, reader and indexer start independently.
+The integrated frontend calls Fusion directly on the private network. Fusion on 3001 authenticates the dev token or the staging release's credential. Route only the wallet host to the launcher's 8546 listener. Accept allowlisted reads and single signed 31337 submissions. Check origin, pin, instance, generation and deployment before queueing and again before sending. Keep wallet access closed on failed runtime checks while the private queue, reader and indexer start independently.
 
 ## Direct HTTP boundary
 
-The isolated [Fusion entry](../../backend/src/http/fusion.ts) accepts validated [HTTP settings](../../backend/src/config/fusion.ts) and injected indexed handlers. The direct listener authenticates before accepting uploads, uses the local token in demo and dev and requires an allowlisted Preview in staging. It has no service RPC route. Identity publication and explicit registration require the configured public app origin. Registration requires a fresh capability for the active indexed deployment in dev or staging. Only staging can request approval evidence. Neither operation is available without its handler.
+The isolated [Fusion entry](../../backend/src/http/fusion.ts) accepts validated [HTTP settings](../../backend/src/config/fusion.ts) and injected indexed handlers. The direct listener authenticates before accepting uploads, uses the local token in demo and dev and requires the active release's credential in staging. It has no service RPC route. Identity publication and explicit registration require the configured public app origin. Registration requires a fresh capability for the active indexed deployment in dev or staging. Only staging can request approval evidence. Neither operation is available without its handler.
 
 Run `npm run test:split` to exercise the [direct HTTP fixture](../../tests/integration/split-api.test.mts) with loopback TCP, temporary Unix mounts and local test keys. The fixture checks the bundled imports and exercises status reads with the launcher clients. It uses injected data and operations, without a live fork, external identity provider or Compose mounts.
 

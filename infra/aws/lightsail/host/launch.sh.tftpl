@@ -1,0 +1,11 @@
+#!/bin/sh
+# First boot only and free of secrets. Lightsail runs launch data through sh, so this
+# part stays POSIX: it unpacks the reviewed host files and hands over to bash.
+set -eu
+umask 022
+host_files=/usr/local/lib/fusion-host
+mkdir -p "$host_files"
+%{ for name, content in files ~}
+printf '%s' '${content}' | base64 -d > "$host_files/${name}"
+%{ endfor ~}
+bash "$host_files/setup.sh" >> /var/log/fusion-host-setup.log 2>&1

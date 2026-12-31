@@ -5,3 +5,7 @@ availability_zone = "eu-central-1a"
 environment       = "stage"
 ssh_key_pair_name = "REPLACE_WITH_EXISTING_LIGHTSAIL_KEY"
 ssh_cidrs         = ["192.0.2.1/32"]
+
+# Tokyo replacement host. Leave both out to keep only the source.
+# target_instance_name = "REPLACE_WITH_NEW_HOST_NAME"
+# static_ip_host       = "target" # only after the target's local checks pass

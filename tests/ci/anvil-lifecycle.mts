@@ -1,8 +1,8 @@
 /**
  * Static guard for the staging Anvil lifecycle: Anvil starts, stops and is recreated only by the manual
- * restart path. This scans deploy tooling text for commands that would stop, start, restart, recreate,
- * remove or `up` the anvil service or container (directly, by addressing every service, or as a Compose
- * dependency), or stop the Docker daemon or the host under it.
+ * restart path and the host's boot and shutdown coordinator. This scans deploy tooling text for commands
+ * that would stop, start, restart, recreate, remove or `up` the anvil service or container (directly, by
+ * addressing every service, or as a Compose dependency), or stop the Docker daemon or the host under it.
  *
  * It is a lexical check, not a shell parser. A target held in a variable (`docker stop ${q(step.id)}`)
  * cannot be resolved here; the integration tests assert the generated release and populate commands.
@@ -15,6 +15,10 @@ export const MANUAL_RESTART_PATHS = [
   ".github/workflows/staging-anvil.yml",
   "scripts/deploy/staging-anvil.mts",
   "scripts/deploy/staging-anvil-policy.mts",
+  "scripts/deploy/staging-runtime.mts",
+  "scripts/deploy/host-runtime.mts",
+  // Starts the first Anvil on an empty host. It refuses a host that already has one, and no workflow runs it.
+  "scripts/deploy/staging-initialize.mts",
 ] as const;
 
 export type SourceKind = "typescript" | "shell";

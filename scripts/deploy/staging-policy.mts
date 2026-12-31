@@ -1,21 +1,23 @@
 import { indexIdentifier } from "../../packages/catalog-contracts/src/index-connections.js";
 import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { decodeRuntime, type PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
+import { releaseIdSchema } from "../../packages/fusion-read/src/serviceCredential.js";
 
 export const HOST_ROOT = "/opt/base-stock";
 export const COMPOSE_PROJECT = "fusion-lightsail";
-export const APP_ORIGIN = "https://fusion-stg.vercel.app";
+export const APP_ORIGIN = "https://fusion.jitterlabs.xyz";
 export const IMAGE_REPOSITORY = "ghcr.io/investifi/base-stock-maxxing";
-export const VERCEL_TEAM = "team_zlrJWICwg8sZmHkIMwlk5hKt";
-export const VERCEL_PROJECT = "prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp";
 /** Must equal the caddy image in deploy/compose.ingress.yaml; tests/ci/ingress.test.mts enforces it. */
 export const INGRESS_IMAGE = "caddy@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7";
 /** The only public listeners: Caddy publishes HTTPS and its certificate challenge port. */
 export const INGRESS_PORTS = [{ port: "443/tcp", hostIp: "", hostPort: "443" }, { port: "80/tcp", hostIp: "", hostPort: "80" }] as const;
 export const POSTGRES_IMAGE = "postgres:16-bookworm";
 export const DEPLOYMENT_SOCKET = "/run/fusion/stage/deployment/api.sock";
-export const PREVIEW_FILE = "/run/fusion/stage/preview/deployments";
-export const APPLICATIONS = ["reader", "ponder", "backend"] as const;
+/** Read by the frontend and Fusion on every request (packages/fusion-read/src/serviceCredential.ts). */
+export const SERVICE_DIRECTORY = "/run/fusion/stage/service";
+export const SERVICE_CREDENTIAL = SERVICE_DIRECTORY + "/credential";
+/** In start order: the private workers, the API, then the application that depends on it. */
+export const APPLICATIONS = ["reader", "ponder", "backend", "frontend"] as const;
 export const VOLUME_KEYS = ["chain", "cache", "postgres_data", "identity", "binding", "runtime", "operations", "caddy_data"] as const;
 export const volume = (key: typeof VOLUME_KEYS[number]) => COMPOSE_PROJECT + "_" + key;
 export const VOLUMES = VOLUME_KEYS.map(volume);
@@ -25,7 +27,6 @@ export const record = (value: unknown): value is JsonObject => typeof value === 
 export const revision = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export const containerId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 export const imageId = (value: unknown): value is string => typeof value === "string" && /^sha256:[a-f0-9]{64}$/.test(value);
-export const deploymentId = (value: unknown): value is string => typeof value === "string" && /^dpl_[A-Za-z0-9]+$/.test(value);
 export const imageDigest = (value: unknown): value is string => typeof value === "string" && new RegExp("^" + IMAGE_REPOSITORY.replaceAll(".", "\\.") + "@sha256:[a-f0-9]{64}$").test(value);
 export const transactionId = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]*-[1-9][0-9]*$/.test(value);
 const hash = (value: unknown): value is string => typeof value === "string" && /^0x[a-fA-F0-9]{64}$/.test(value);
@@ -44,14 +45,13 @@ export function publicOrigin(value: unknown): Result<string, DeployError> {
   } catch { return err({ code: "INVALID_STAGING_ORIGIN" }); }
 }
 
-export type StagingOrigins = { backend: string; wallet: string };
+export type StagingOrigins = { app: typeof APP_ORIGIN; wallet: string };
 
 /** The fixed public origins come from release configuration, never from whatever the host happens to hold. */
-export function configuredOrigins(backend: unknown, wallet: unknown): Result<StagingOrigins, DeployError> {
-  const api = publicOrigin(backend), rpc = publicOrigin(wallet);
-  if (api.kind === "error" || rpc.kind === "error" || new Set([APP_ORIGIN, api.value, rpc.value]).size !== 3)
-    return err({ code: "STAGING_ORIGINS_NOT_CONFIGURED" });
-  return ok({ backend: api.value, wallet: rpc.value });
+export function configuredOrigins(app: unknown, wallet: unknown): Result<StagingOrigins, DeployError> {
+  const rpc = publicOrigin(wallet);
+  if (app !== APP_ORIGIN || rpc.kind === "error" || rpc.value === APP_ORIGIN) return err({ code: "STAGING_ORIGINS_NOT_CONFIGURED" });
+  return ok({ app: APP_ORIGIN, wallet: rpc.value });
 }
 
 export type PortBinding = { port: string; hostIp: string; hostPort: string };
@@ -139,16 +139,20 @@ export function configPath(value: string): boolean {
   return /^\/opt\/base-stock\/(?:releases\/[a-zA-Z0-9][a-zA-Z0-9._-]*|current)\/(?:deploy\/(?:compose(?:\.stage|\.ingress)?\.yaml|release\.override\.json)|(?:previous|candidate)\.compose\.json)$/.test(value);
 }
 export function releasePath(value: unknown): value is string {
-  return typeof value === "string" && /^\/opt\/base-stock\/releases\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value);
+  const root = HOST_ROOT + "/releases/";
+  return typeof value === "string" && value.startsWith(root) && releaseIdSchema.safeParse(value.slice(root.length)).success;
 }
+/** The release a directory holds. Its services and the service credential must name the same one. */
+export const releaseId = (directory: string) => directory.slice(directory.lastIndexOf("/") + 1);
 
 export interface Snapshot {
   current: string;
-  containers: { anvil: Container; backend: Container; ponder: Container; reader: Container; postgres: Container; ingress: Container };
+  containers: { anvil: Container; backend: Container; frontend: Container; ponder: Container; reader: Container; postgres: Container; ingress: Container };
   indexGeneration: string;
   binarySha256: string;
-  origins: { app: typeof APP_ORIGIN; backend: string; wallet: string };
-  authorizedDeployments: string[];
+  origins: StagingOrigins;
+  /** The release for which the current service credential was issued. */
+  credentialRelease: string;
   runtime: PublicRuntime;
   head: { number: string; hash: string };
 }
@@ -174,26 +178,27 @@ export function verifyTopology(containers: Container[], mode: "serving" | "anvil
   const services = ["anvil", ...APPLICATIONS, "postgres", "caddy"];
   const one = (service: string) => containers.filter(container => container.service === service);
   if (services.some(service => one(service).length !== 1)) return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
-  const [anvil] = one("anvil"), [backend] = one("backend"), [ponder] = one("ponder"), [reader] = one("reader"),
+  const [anvil] = one("anvil"), [backend] = one("backend"), [frontend] = one("frontend"), [ponder] = one("ponder"), [reader] = one("reader"),
     [postgres] = one("postgres"), [ingress] = one("caddy");
-  const topology = { anvil, backend, reader, ponder, postgres, ingress };
+  const topology = { anvil, backend, frontend, reader, ponder, postgres, ingress };
   if (new Set(Object.values(topology).map(item => item.id)).size !== services.length)
     return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
   if (containers.some(container => !services.includes(container.service) && container.running)) return err({ code: "UNREVIEWED_STAGING_CONTAINER" });
   if (mode === "anvil-stopped" && anvil.running) return err({ code: "ANVIL_NOT_STOPPED" });
   if ((mode !== "anvil-stopped" && (!anvil.running || anvil.health !== "healthy")) ||
-    (mode === "serving" && (!backend.running || backend.health !== "healthy" || !reader.running ||
-      !ponder.running || ponder.health !== "healthy" || !ingress.running)) ||
-    (mode === "reattach" && (!ingress.running || !backend.running))) return err({ code: "STAGING_CONTAINERS_UNHEALTHY" });
+    (mode === "serving" && (!backend.running || backend.health !== "healthy" || !frontend.running || frontend.health !== "healthy" ||
+      !reader.running || !ponder.running || ponder.health !== "healthy" || !ingress.running)) ||
+    (mode === "reattach" && (!ingress.running || !backend.running || !frontend.running))) return err({ code: "STAGING_CONTAINERS_UNHEALTHY" });
   if (ingress.imageRef !== INGRESS_IMAGE) return err({ code: "UNREVIEWED_STAGING_INGRESS" });
   if (JSON.stringify(ingress.ports) !== JSON.stringify(INGRESS_PORTS) || containers.some(container => container !== ingress && container.ports.length !== 0))
     return err({ code: "UNEXPECTED_PUBLIC_CONTAINER_PORT" });
   if (!databaseReady(postgres)) return err({ code: "STAGING_DATABASE_UNAVAILABLE" });
-  if (!networks(anvil, "wallet", "database", "sql") || !networks(backend, "api", "database", "sql") || !networks(ingress, "api", "wallet"))
+  if (!networks(anvil, "wallet", "database", "sql") || !networks(backend, "api", "database", "sql") ||
+    !networks(frontend, "api", "wallet") || !networks(ingress, "api", "wallet"))
     return err({ code: "STAGING_NETWORK_MISMATCH" });
   if ([reader, ponder].some(container => container.networkMode !== "container:" + anvil.id || container.networks.length !== 0))
     return err({ code: "SHARED_ANVIL_NAMESPACE_REQUIRED" });
-  for (const container of [backend, anvil, reader, ponder]) {
+  for (const container of [backend, frontend, anvil, reader, ponder]) {
     if (container.environment.length !== 2 || !container.environment.includes("ENV=STAGING") || !container.environment.includes("APP_ENV=stage"))
       return err({ code: "STAGING_SELECTORS_REQUIRED" });
   }
@@ -202,7 +207,7 @@ export function verifyTopology(containers: Container[], mode: "serving" | "anvil
     !bind(anvil, "/run/fusion/stage/approval", false) ||
     !has(backend, "runtime", "/run/fusion/stage/runtime", true) || !has(backend, "operations", "/run/fusion/stage/operations", false) ||
     !has(backend, "identity", "/var/lib/fusion/metadata", true) || !bind(backend, "/run/fusion/stage/deployment", true) ||
-    !bind(backend, "/run/fusion/stage/preview", false) ||
+    [backend, frontend].some(container => !bind(container, SERVICE_DIRECTORY, false)) || frontend.mounts.length !== 1 ||
     [backend, reader, ponder].some(container => !has(container, "binding", "/run/fusion/index", false)) ||
     [reader, ponder].some(container => container.mounts.length !== 1) ||
     backend.mounts.filter(mount => mount.type !== "tmpfs" || mount.destination !== "/run/fusion/stage/health").length !== 6 ||
@@ -242,23 +247,15 @@ export function envLines(text: string, allowed: readonly string[]): Result<Recor
   return ok(result);
 }
 
-/** Host env files must agree with the configured origins: the frontend's, and the hostnames Caddy serves. */
+/** Host env files must agree with the configured origins, the hostnames Caddy serves and the private service boundary. */
 export function stageBindings(frontend: Record<string, string>, api: Record<string, string>, ingress: Record<string, string>,
-  expected: StagingOrigins): Result<Pick<Snapshot, "origins" | "authorizedDeployments">, DeployError> {
-  const backend = publicOrigin(frontend.BACKEND_URL), wallet = publicOrigin(frontend.WALLET_RPC_URL);
-  if (backend.kind === "error") return backend;
-  if (wallet.kind === "error") return wallet;
-  if (backend.value !== expected.backend || wallet.value !== expected.wallet ||
-    "https://" + ingress.STAGING_API_HOST !== expected.backend || "https://" + ingress.STAGING_RPC_HOST !== expected.wallet)
-    return err({ code: "STAGING_INGRESS_BINDINGS_MISMATCH" });
-  if (frontend.PUBLIC_APP_ORIGIN !== APP_ORIGIN || api.PUBLIC_APP_ORIGIN !== APP_ORIGIN ||
-    api.VERCEL_OWNER_ID !== VERCEL_TEAM || api.VERCEL_PROJECT_ID !== VERCEL_PROJECT || api.APP_ENV !== "stage" ||
-    api.BACKEND_AUTH_MODE !== "oidc" || api.STAGE_DEPLOYMENT_IDS_FILE !== PREVIEW_FILE ||
-    new Set([APP_ORIGIN, backend.value, wallet.value]).size !== 3) return err({ code: "STAGING_BINDINGS_MISMATCH" });
-  const ids = api.deployments?.split(",") ?? [];
-  if (!ids.length || ids.length > 10 || ids.some(id => !deploymentId(id)) || new Set(ids).size !== ids.length)
-    return err({ code: "INVALID_STAGE_DEPLOYMENT_ALLOWLIST" });
-  return ok({ origins: { app: APP_ORIGIN, backend: backend.value, wallet: wallet.value }, authorizedDeployments: ids });
+  expected: StagingOrigins): Result<StagingOrigins, DeployError> {
+  if (frontend.WALLET_RPC_URL !== expected.wallet || "https://" + ingress.STAGING_APP_HOST !== expected.app ||
+    "https://" + ingress.STAGING_RPC_HOST !== expected.wallet) return err({ code: "STAGING_INGRESS_BINDINGS_MISMATCH" });
+  if (frontend.BACKEND_URL !== "http://backend:3001" || [frontend, api].some(role => role.PUBLIC_APP_ORIGIN !== expected.app ||
+    role.APP_ENV !== "stage" || role.BACKEND_AUTH_MODE !== "release" || role.SERVICE_CREDENTIAL_FILE !== SERVICE_CREDENTIAL))
+    return err({ code: "STAGING_BINDINGS_MISMATCH" });
+  return ok(expected);
 }
 
 /** Validate artifact boundaries again before any host write. Unknown fields are discarded. */
@@ -269,11 +266,10 @@ export function parseHandoff(input: unknown): Result<Handoff, DeployError> {
   if (!releasePath(before.current) || !record(before.containers) ||
     typeof before.binarySha256 !== "string" || !/^[a-f0-9]{64}$/.test(before.binarySha256) || !record(before.origins) ||
     typeof before.indexGeneration !== "string" || !indexIdentifier.safeParse(before.indexGeneration).success ||
-    !strings(before.authorizedDeployments) || !before.authorizedDeployments.length || before.authorizedDeployments.length > 10 ||
-    new Set(before.authorizedDeployments).size !== before.authorizedDeployments.length || before.authorizedDeployments.some(id => !deploymentId(id)) ||
+    before.credentialRelease !== releaseId(before.current) ||
     !record(before.head) || !hex(before.head.number) || !hash(before.head.hash)) return err({ code: "INVALID_STAGING_HANDOFF" });
   const decoded: Container[] = [];
-  for (const item of [before.containers.anvil, before.containers.backend, before.containers.reader, before.containers.ponder, before.containers.postgres, before.containers.ingress]) {
+  for (const item of [before.containers.anvil, before.containers.backend, before.containers.frontend, before.containers.reader, before.containers.ponder, before.containers.postgres, before.containers.ingress]) {
     if (!record(item) || !Array.isArray(item.mounts) || !Array.isArray(item.ports) || !strings(item.configFiles) || !strings(item.environment))
       return err({ code: "INVALID_STAGING_HANDOFF" });
     const parsed = parseContainer({ ...item, project: COMPOSE_PROJECT, configFiles: item.configFiles.join(","),
@@ -284,14 +280,12 @@ export function parseHandoff(input: unknown): Result<Handoff, DeployError> {
   }
   const topology = verifyTopology(decoded);
   const runtime = decodeRuntime(before.runtime);
-  const backend = publicOrigin(before.origins.backend), wallet = publicOrigin(before.origins.wallet);
+  const origins = configuredOrigins(before.origins.app, before.origins.wallet);
   if (topology.kind === "error") return topology;
-  if (runtime.kind === "error" || backend.kind === "error" || wallet.kind === "error" || before.origins.app !== APP_ORIGIN ||
-    new Set([APP_ORIGIN, backend.kind === "ok" ? backend.value : "", wallet.kind === "ok" ? wallet.value : ""]).size !== 3)
-    return err({ code: "INVALID_STAGING_HANDOFF" });
+  if (runtime.kind === "error" || origins.kind === "error") return err({ code: "INVALID_STAGING_HANDOFF" });
   return ok({ version: 1, sourceSha: input.sourceSha, image: input.image, transaction: input.transaction, project: COMPOSE_PROJECT,
     before: { current: before.current, indexGeneration: before.indexGeneration, containers: topology.value, binarySha256: before.binarySha256,
-      origins: { app: APP_ORIGIN, backend: backend.value, wallet: wallet.value }, authorizedDeployments: before.authorizedDeployments,
+      origins: origins.value, credentialRelease: before.credentialRelease,
       runtime: runtime.value, head: { number: before.head.number, hash: before.head.hash.toLowerCase() } } });
 }
 
@@ -308,19 +302,16 @@ export function preservedRuntime(before: Snapshot, after: Snapshot, checkpointHa
   return ok(undefined);
 }
 
-export function candidateAllowlist(before: Snapshot, candidate: string, previous: string): Result<string[], DeployError> {
-  if (!deploymentId(candidate) || !deploymentId(previous) || candidate === previous || !before.authorizedDeployments.includes(previous))
-    return err({ code: "FRONTEND_ALLOWLIST_HANDOVER_MISMATCH" });
-  return ok([previous, candidate]);
+/** One image for every application. Only the two ends of the private API also learn which release they are. */
+export function applicationOverrides(image: string, release: string): JsonObject {
+  return Object.fromEntries(APPLICATIONS.map(service => [service, { image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage",
+    ...(service === "backend" || service === "frontend" ? { FUSION_RELEASE: release } : {}) } }]));
 }
 
 /** Docker merge override pins Anvil independently from the release being installed. */
-export function composeOverride(before: Snapshot, image: string): JsonObject {
+export function composeOverride(before: Snapshot, image: string, release: string): JsonObject {
   return {
-    services: {
-      anvil: { image: before.containers.anvil.imageId, pull_policy: "never" },
-      ...Object.fromEntries(APPLICATIONS.map(service => [service, { image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } }])),
-    },
+    services: { anvil: { image: before.containers.anvil.imageId, pull_policy: "never" }, ...applicationOverrides(image, release) },
     volumes: externalVolumes(),
   };
 }
@@ -330,24 +321,19 @@ export function externalVolumes(): JsonObject {
   return Object.fromEntries(VOLUME_KEYS.map(key => [key, { external: true, name: volume(key) }]));
 }
 
-export type ReleaseStep = "prepare" | "apply" | "activate" | "finalize" | "verify" | "commit" | "frontend-rollback" | "host-rollback";
+export type ReleaseStep = "prepare" | "apply" | "verify" | "smoke" | "commit" | "host-rollback";
 export type StepAdapter = (step: ReleaseStep) => Promise<Result<void, DeployError>>;
 /** Shared decision contract, also used by failure/recovery integration tests. */
 export async function coordinateRelease(step: StepAdapter): Promise<Result<void, DeployError>> {
   let failure: DeployError | undefined;
-  for (const operation of ["prepare", "apply", "activate", "finalize", "verify", "commit"] as const) {
+  for (const operation of ["prepare", "apply", "verify", "smoke", "commit"] as const) {
     try {
       const result = await step(operation);
       if (result.kind === "error") { failure = result.error; break; }
     } catch { failure = { code: "RELEASE_OPERATION_EXCEPTION", operation }; break; }
   }
   if (!failure) return ok(undefined);
-  let recovery: DeployError | undefined;
-  for (const operation of ["frontend-rollback", "host-rollback"] as const) {
-    try {
-      const result = await step(operation);
-      if (result.kind === "error") recovery ??= result.error;
-    } catch { recovery ??= { code: "RELEASE_RECOVERY_EXCEPTION", operation }; }
-  }
-  return err(recovery ? { code: "RELEASE_ROLLBACK_FAILED", operation: recovery.code } : failure);
+  let recovery: Result<void, DeployError>;
+  try { recovery = await step("host-rollback"); } catch { recovery = err({ code: "RELEASE_RECOVERY_EXCEPTION" }); }
+  return err(recovery.kind === "error" ? { code: "RELEASE_ROLLBACK_FAILED", operation: recovery.error.code } : failure);
 }

@@ -22,15 +22,13 @@ to the same reviewed staging URL. Verify public and internal routing separately.
 A rehearsal can resolve that hostname privately to the isolated host with
 trusted test TLS. Preserve normal certificate and origin checks.
 
-Build the Node 22 Next.js image in GitHub Actions. Verify the image digest and
-source SHA alongside the backend and indexer. Include the seventh service in
+The release image contains the Node 22 Next.js build beside the backend and indexer.
+Next.js is the seventh service in the
 [release topology checks](../../scripts/deploy/staging-policy.mts), startup,
-shutdown and restart verification. Replace the Vercel project preflight in
-[Validate](../../.github/workflows/validate.yml) and the candidate dependency in
-[Deploy staging](../../.github/workflows/deploy-lightsail.yml) with AWS release
-and frontend readiness checks. Update smoke probes and release reports. A
-regular master release must succeed with Vercel unavailable and leave the
-running fork intact. Preview publication stays independent.
+shutdown and restart verification. A [master release](../architecture/LIGHTSAIL-DEPLOYMENT.md#coordinated-release-sequence)
+needs no Vercel access and leaves the running fork intact. Preview publication
+stays independent. This is implemented and tested against a simulated host. The live
+switch has not happened.
 
 ## Demo population and resets
 
@@ -41,11 +39,14 @@ running fork intact. Preview publication stays independent.
 | Retry of the same deployment | Resume the matching journal or verify the completed batch without duplicate writes |
 | Preview, skipped deployment, failed activation or reboot | Leave population untouched |
 
-Remove the [unchanged-demo skip](../../scripts/deploy/staging-release.mts)
-for new deployments. Preserve the bounded-history guard. If unsafe to proceed,
-report blocked population separately from deployment success. Under the
-release lease, drain competing writes, run the validated release's batch
-against the existing Anvil instance and verify receipts and indexed visibility.
+The [batch step](../architecture/LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release) runs for
+every deployed SHA. Its bounded-history guard reports blocked population separately
+from deployment success. Under the
+release lease, it [pauses visitors' wallet submissions](../architecture/FORK-RUNTIME.md#pausing-public-submissions)
+and runs the validated release's batch against the existing Anvil instance.
+Visitors can browse and get quotes throughout. A transaction sent during a batch is
+refused with a message to try again, so don't merge to `master` during a presentation.
+At cutover, verify receipts and indexed visibility.
 Test two consecutive deployments with identical seed inputs but different SHAs.
 Verify that the fork identity and prior holdings survive. Only an explicit
 operator action can reset the fork.
@@ -58,20 +59,20 @@ and API container ports unpublished. Inventory consumers of the existing
 public API hostname before retiring its Caddy route. Move authenticated
 probes to the private network or exercise them through the frontend.
 
-Use a dedicated staging service credential mounted read-only
-into the two services. Bind authorization to the active release, rotate on
-deployment and revoke superseded access. Reject missing, expired, stale and
-wrong-environment credentials. Agree on issuance and renewal across reboots
-before enabling unattended startup. Keep credentials out of Terraform,
-launch data, browser variables, artifacts and logs.
+A dedicated [service credential](../architecture/LIGHTSAIL-DEPLOYMENT.md#service-credential)
+is mounted read-only into the two services. It is bound to the active release,
+replaced on every deployment, restart and boot, and renewed daily. Fusion rejects
+missing, expired, stale and wrong-environment credentials. Keep credentials out of
+Terraform, launch data, browser variables, artifacts and logs.
 
-Update the [stage schema](../../packages/fusion-read/src/serviceSettings.ts),
+Change the [stage schema](../../packages/fusion-read/src/serviceSettings.ts),
 [private backend URL validation](../../packages/fusion-read/src/splitConfig.ts),
 [service client](../../frontend/src/fusion/catalog/service.ts) and
-[API verifier](../../backend/src/http/auth.ts) together. Preserve the current
-checks until the replacement passes negative tests. The demo is public. Visitors can browse without a password, invitation or
-wallet. Display a test-funds notice and require wallet confirmation and final
-simulation for transactions. Keep method and origin restrictions, bound public
+[API verifier](../../backend/src/http/auth.ts) together.
+
+The demo is public. Visitors can browse without a password, invitation or
+wallet. The application shows a test-funds notice and requires wallet confirmation
+and final simulation for transactions. Keep method and origin restrictions, bound public
 RPC and upload traffic, and keep funding and administrative operations private.
 Visitors use the [public prefunded demo accounts](../DEMO.md#accounts-and-public-test-keys).
 Their keys are shared. Use test funds only and a separate development wallet.

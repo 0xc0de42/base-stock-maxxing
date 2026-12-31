@@ -106,7 +106,7 @@ async function verifyOnce(host: Host, request: RestartRequest, found: Reattachme
   const { anvil } = now;
   const unchanged = anvilUnchanged(before.anvil, anvil);
   if (unchanged.kind === "error") return unchanged;
-  for (const service of ["postgres", "backend", "ingress"] as const) {
+  for (const service of ["postgres", "backend", "frontend", "ingress"] as const) {
     if (now[service].id !== before[service].id || now[service].startedAt !== before[service].startedAt ||
       now[service].restarts !== before[service].restarts) return err({ code: "PRESERVED_CONTAINER_CHANGED" });
   }
@@ -121,7 +121,7 @@ async function verifyOnce(host: Host, request: RestartRequest, found: Reattachme
   if (config.kind === "error") return config;
   const runtime = await proof(host, anvil.id);
   if (runtime.kind === "error") return runtime;
-  return await publicIngress(request.origins, runtime.value.head);
+  return await publicIngress(host, request.origins, runtime.value.head);
 }
 
 async function verify(host: Host, request: RestartRequest, found: Reattachment): Promise<Result<void, DeployError>> {

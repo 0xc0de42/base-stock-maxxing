@@ -1,5 +1,8 @@
 # Indexed staging cutover
 
+This runbook moves an **existing** fork to the indexed stack. An empty host uses
+the [fresh installation](LIGHTSAIL-DEPLOYMENT.md#fresh-installation) instead.
+
 Use the manual **Restart staging Anvil** workflow with reason `cutover` for
 the first switch. It accepts a master dispatch only. A normal release requires
 the healthy indexed topology and refuses a legacy or partially switched host.
@@ -8,7 +11,7 @@ concurrency group and the host lease at `/opt/base-stock/deployment.active`.
 
 The first switch requires a maintenance window. Rehearse with an isolated copy
 of a populated, pruned checkpoint first. Keep public mutations blocked outside
-the stack until the authenticated Preview checks and the recovery drill pass.
+the stack until the application checks and the recovery drill pass.
 The workflow starts Caddy to test HTTPS, so stopping Caddy alone cannot enforce
 that window. Rehearsal evidence must include old vaults, holdings, exits,
 journal reconciliation, matching PostgreSQL recovery and a failed promotion.
@@ -105,7 +108,7 @@ fields and sends the archive URL only through SSH stdin.
    `db-bootstrap.env` empty after first installation and retain any installer
    credentials separately. Set `CHAIN_SCOPE_ID`, `INDEX_GENERATION_ID` and
    `DATABASE_SCHEMA=ponder_<indexGeneration>` in `compose.env`. Match the
-   inactive import scope. Use the API and wallet hostnames in the workflow.
+   inactive import scope. Use the application and wallet hostnames in the workflow.
 6. Use Compose project `fusion-lightsail` with the staged base, stage and
    ingress files. Provision the existing external volumes with that project
    prefix and the keys `chain`, `cache`, `binding`, `identity`, `runtime`,
@@ -123,15 +126,14 @@ fields and sends the archive URL only through SSH stdin.
    with the other containers removed and their backups intact. Confirm space
    for the chain, cache, identity and operations archives and a database dump
    plus 20% and 1 GiB.
-8. Create the following host directories under `/run/fusion/stage`. Use
-   mode 0750 on each directory and allow the intended accounts to traverse
-   the parent directories. Restore these volatile paths before recovery
-   after a reboot.
+8. Run the [host setup](../../infra/aws/lightsail/README.md#replacement-host). It
+   creates the following directories under `/run/fusion/stage` with mode 0750,
+   now and at every boot.
 
 | Directory | Directory owner | Contents |
 | --- | --- | --- |
 | `deployment` | 10001:11003 | Fusion creates `api.sock` with mode 0660. The host deployment probe drops to UID and GID 11003. |
-| `preview` | root:11006 | `deployments` owned by root:11006 with mode 0640. Use the authorized Preview ID, or a comma-separated list of distinct IDs with no spaces and one optional final newline. |
+| `service` | root:11006 | The workflow issues `credential` here with owner root:11006 and mode 0640. Do not write it by hand. |
 | `approval` | root:11007 | If an operator supplies removal evidence, atomically rename the validated `removal` file into place with owner root:11007 and mode 0640. |
 
 ## Checkpoint contract
@@ -187,20 +189,19 @@ the separately sealed legacy archive.
 
 The launcher starts alone. The workflow compares pin, factory code, canonical
 checkpoint and all account balances. It provisions a new binding, starts the
-reader and Ponder, publishes verified SQL views and starts Fusion. The host
+reader and Ponder, publishes verified SQL views and starts Fusion and Next.js. The host
 probe checks runtime and health on the deployment socket. The separate fork
 probe compares chain ID and checkpoint through private loopback and the
-restricted wallet. Only then does Caddy start. HTTPS must reject unauthenticated
-API health with 401, and the public wallet must serve the expected chain and
+restricted wallet. Only then does Caddy start. Fusion must reject a request
+without the credential with 401, the public application must report its
+configuration, and the public wallet must serve the expected chain and
 checkpoint. The workflow commits the release pointers after those checks.
 
-Keep the maintenance window in effect. Confirm the approved Preview can load
-authenticated product data, verify HTTP and SQL generation agreement, check
+Keep the maintenance window in effect. Confirm the application loads
+product data, verify HTTP and SQL generation agreement, check
 the private verifier and removal evidence separately, and reconcile preserved
-vaults, holdings, observations and exits. Use the coordinated staging release
-for Preview promotion and final alias smoke checks. It authorizes both previous
-and candidate IDs during handover and atomically narrows the file to the
-candidate with a verified SIGHUP reload. Restore ordinary traffic only after
+vaults, holdings, observations and exits. The next coordinated release adds the
+desktop and mobile smoke check. Restore ordinary traffic only after
 all checks pass.
 
 ## Abort or recover

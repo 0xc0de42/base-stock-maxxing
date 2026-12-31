@@ -66,9 +66,9 @@ for (const profile of ["dev", "stage"] as const) {
       assert.equal(caddy.image, INGRESS_IMAGE);
       assert.match(caddy.image, /^caddy@sha256:[a-f0-9]{64}$/);
       assert.equal(caddy.network_mode, undefined);
-      assert.deepEqual(caddy.networks, { wallet: { aliases: ["ingress"] }, api: { aliases: ["jwks"] } });
+      assert.deepEqual(caddy.networks, { wallet: { aliases: ["ingress"] }, api: null });
       assert.deepEqual(caddy.environment, {
-        FUSION_API_HOST: stage.STAGING_API_HOST,
+        FUSION_APP_HOST: stage.STAGING_APP_HOST,
         FUSION_RPC_HOST: stage.STAGING_RPC_HOST,
       });
       assert.deepEqual(
@@ -83,6 +83,16 @@ for (const profile of ["dev", "stage"] as const) {
       );
       assert.deepEqual(caddy.volumes.map((v) => v.target).sort(), ["/data", "/etc/caddy/Caddyfile"]);
       assert.equal(caddy.volumes.find((v) => v.target === "/etc/caddy/Caddyfile")?.read_only, true);
+      // The application's server listens on the private API network. It reaches the chain only as a wallet client.
+      assert.deepEqual(frontend.networks, { api: { aliases: ["web"] }, wallet: null });
+      assert.equal(frontend.environment.APP_HOST, "web");
+      assert.equal(frontend.environment.BACKEND_URL, "http://backend:3001");
+      assert.equal(frontend.environment.BACKEND_AUTH_MODE, "release");
+      assert.equal(frontend.user, "10006:10006");
+      assert.deepEqual(frontend.volumes, [
+        { source: "/run/fusion/stage/service", target: "/run/fusion/stage/service", read_only: true },
+      ]);
+      assert.doesNotMatch(Object.keys(frontend.environment).join(" "), /DATABASE|PONDER|ANVIL|MNEMONIC|TOKEN/);
     } else {
       assert.deepEqual(frontend.ports, [{ target: 3000, published: "34177", protocol: "tcp", host_ip: "127.0.0.1" }]);
       assert.deepEqual(anvil.ports, [{ target: 8546, published: "8546", protocol: "tcp", host_ip: "127.0.0.1" }]);
@@ -166,17 +176,19 @@ for (const profile of ["dev", "stage"] as const) {
       assert.deepEqual(service.volumes, [{ source: "binding", target: "/run/fusion/index", read_only: true }]);
     if (profile === "stage") {
       assert.deepEqual(participants(root + "/deployment"), ["backend:rw"]);
-      assert.deepEqual(participants(root + "/preview"), ["backend:ro"]);
+      assert.deepEqual(participants(root + "/service"), ["backend:ro", "frontend:ro"]);
       assert.deepEqual(participants(root + "/approval"), ["anvil:ro"]);
       assert.ok(backend.group_add.includes("11006") && anvil.group_add.includes("11007"));
-      assert.equal(backend.environment.STAGE_DEPLOYMENT_IDS_FILE, root + "/preview/deployments");
+      assert.deepEqual(services.frontend.group_add, ["11006"]);
+      for (const { environment } of [backend, services.frontend])
+        assert.equal(environment.SERVICE_CREDENTIAL_FILE, root + "/service/credential");
     } else {
       assert.ok(backend.tmpfs.includes(root + "/deployment:uid=10001,gid=11003,mode=0750"));
     }
   });
 }
 
-for (const missing of ["STAGING_API_HOST", "STAGING_RPC_HOST"] as const) {
+for (const missing of ["STAGING_APP_HOST","STAGING_RPC_HOST"] as const) {
   test("the ingress overlay refuses to render without " + missing, () => {
     const { [missing]: _omitted, ...rest } = stageCompose;
     const { status, stderr } = renderStageCompose(rest, { anvilUpstream: archive });
@@ -185,18 +197,24 @@ for (const missing of ["STAGING_API_HOST", "STAGING_RPC_HOST"] as const) {
   });
 }
 
-test("the pinned Caddy image accepts direct ingress and a private, fixed signing-key route", () => {
+test("the pinned Caddy image accepts exactly the application and wallet routes", () => {
   const caddyfile = readFileSync("deploy/Caddyfile", "utf8");
   assert.match(caddyfile, /^\s*admin off$/m);
   assert.match(caddyfile, /^\s*protocols h1 h2$/m);
-  assert.match(caddyfile, /\{\$FUSION_API_HOST\} \{\s+bind ingress\s+reverse_proxy backend:3001\s*\}/);
-  assert.match(caddyfile, /\{\$FUSION_RPC_HOST\} \{\s+bind ingress\s+reverse_proxy anvil:8546\s*\}/);
-  assert.match(caddyfile, /http:\/\/caddy:9081 \{\s+bind jwks\s+@keys \{\s+method GET\s+path \/\.well-known\/jwks/);
   assert.match(
     caddyfile,
-    /reverse_proxy https:\/\/oidc\.vercel\.com \{\s+method GET\s+header_up -\*\s+header_up Host oidc\.vercel\.com/,
+    /\{\$FUSION_APP_HOST\} \{\s+bind ingress\s+request_body \{\s+max_size 6MB\s+\}\s+# [^\n]*\s+reverse_proxy web:3000 \{[^}]*header_up -Authorization\s+\}\s+\}/,
   );
-  assert.doesNotMatch(caddyfile, /8545|18567|42069|jitterlabs|example\.com/);
+  assert.match(
+    caddyfile,
+    /\{\$FUSION_RPC_HOST\} \{\s+bind ingress\s+request_body \{\s+max_size 256KiB\s+\}\s+reverse_proxy anvil:8546\s+\}/,
+  );
+  // Fusion, the operator RPC, Ponder and PostgreSQL have no route.
+  assert.deepEqual(
+    [...caddyfile.matchAll(/reverse_proxy (\S+)/g)].map((match) => match[1]),
+    ["web:3000", "anvil:8546"],
+  );
+  assert.doesNotMatch(caddyfile, /8545|18567|42069|jitterlabs|example\.com|vercel/);
   const result = spawnSync(
     "docker",
     [
@@ -206,10 +224,8 @@ test("the pinned Caddy image accepts direct ingress and a private, fixed signing
       "none",
       "--add-host",
       "ingress:127.0.0.1",
-      "--add-host",
-      "jwks:127.0.0.2",
       "-e",
-      "FUSION_API_HOST=" + stage.STAGING_API_HOST,
+      "FUSION_APP_HOST=" + stage.STAGING_APP_HOST,
       "-e",
       "FUSION_RPC_HOST=" + stage.STAGING_RPC_HOST,
       "-v",
@@ -230,11 +246,12 @@ test("the pinned Caddy image accepts direct ingress and a private, fixed signing
 
 test("example ingress hostnames agree with the frontend's public origins", () => {
   for (const [host, origin] of [
-    [stage.STAGING_API_HOST, frontend.BACKEND_URL],
+    [stage.STAGING_APP_HOST, frontend.PUBLIC_APP_ORIGIN],
     [stage.STAGING_RPC_HOST, frontend.WALLET_RPC_URL],
   ]) {
     assert.equal(publicOrigin("https://" + host).kind, "ok");
     assert.equal("https://" + host, origin);
   }
-  assert.notEqual(stage.STAGING_API_HOST, stage.STAGING_RPC_HOST);
+  assert.notEqual(stage.STAGING_APP_HOST, stage.STAGING_RPC_HOST);
+  assert.equal(frontend.BACKEND_URL, "http://backend:3001");
 });

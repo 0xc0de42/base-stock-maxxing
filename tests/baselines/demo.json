@@ -29,7 +29,14 @@
     },
     {
       "file": "app-config.test",
-      "name": "a redirect to the Vercel login is reported as deployment protection, without the redirect URL",
+      "name": "a non-JSON answer keeps its status",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-config.test",
+      "name": "a redirect is reported with its status and without the redirect URL",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -37,13 +44,6 @@
     {
       "file": "app-config.test",
       "name": "network failures name their innermost cause code",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "app-config.test",
-      "name": "other redirects and non-JSON answers keep their status",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -520,6 +520,20 @@
     {
       "file": "release-batch.test",
       "name": "a second batch is refused while one runs, and an unproven lock has its own code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a staging batch pauses public submissions from before its first write until its last phase ends",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a staging batch that cannot pause submissions, or loses the pause, writes nothing more",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -2,17 +2,17 @@
 
 This runbook covers the indexed staging release in
 [deploy-lightsail.yml](../../.github/workflows/deploy-lightsail.yml).
-**The first switch is manual.** Follow [Indexed staging cutover](INDEXER-CUTOVER.md)
-before relying on ordinary releases. Their preflight refuses an incomplete or
-legacy deployment. A populated, pruned restore and rollback on an isolated copy
-remain outstanding. The repository describes the candidate and makes no claim
-that the running host has switched.
+**The first installation is manual.** Use a [fresh installation](#fresh-installation)
+on an empty host or the [indexed cutover](INDEXER-CUTOVER.md) for an existing
+fork. Ordinary releases refuse any host that does not already run the complete
+topology below, so merging this policy blocks releases to a host that has not
+switched. No live host has run it yet.
 
 ## Coordinated release sequence
 
 A validated master push in `investifi/base-stock-maxxing` calls the reusable
-workflow. GitHub-hosted Ubuntu 24.04 runners build the image, prepare the
-frontend and run the browser checks. The
+workflow. GitHub-hosted Ubuntu 24.04 runners build the image and run the browser
+checks. No step uses Vercel. The
 [coordinator](../../scripts/deploy/staging-release.mts) serializes handover with
 manual maintenance using the non-cancelling `fusion-staging-release` group.
 
@@ -20,32 +20,108 @@ manual maintenance using the non-cancelling `fusion-staging-release` group.
    the OCI commit label and publish to GHCR. Select the immutable
    `ghcr.io/investifi/base-stock-maxxing@sha256:...` digest.
 2. Open a short SSH session for read-only preflight. Verify the
-   [six-service topology](../../scripts/deploy/staging-policy.mts), image and
-   binary identities, mounts, host bindings, Preview authorization, runtime
+   [seven-service topology](../../scripts/deploy/staging-policy.mts), image and
+   binary identities, mounts, host bindings, service credential, runtime
    and index generations, pin, canonical checkpoint and both HTTPS origins.
-   Close SSH before building the frontend.
-3. Upload a Vercel Preview candidate with the verified origins, matching
-   commit and staging metadata. Keep the current alias in place.
-4. Recheck preflight and acquire the host lease. Save the previous rendered
+   Close SSH afterwards.
+3. Recheck preflight and acquire the host lease. Save the previous rendered
    Compose configuration and image IDs privately. Pull the candidate by digest
    with the job's short-lived registry credential, verify the image revision
-   and remove the credential.
-5. Stop `backend`, `reader` and `ponder` with a 90-second grace period. Authorize
-   the previous and candidate Preview IDs. Run `migrate`, recreate the reader
-   and Ponder from the candidate, run `publish` and recreate Fusion. Check
-   application images, Preview IDs, preserved services, coverage and ingress.
-   This single-host replacement briefly interrupts service. Only migrations
-   and view changes compatible with the existing generation **and** previous
-   application may use this path.
-6. Check candidate HTTP, config and read-only RPC, move
-   `fusion-stg.vercel.app` to the candidate and check the exact alias on
-   desktop and mobile. Staging uses Vercel's Preview target throughout.
-7. Atomically replace `/run/fusion/stage/preview/deployments` with the
-   candidate ID alone. Signal Fusion with SIGHUP, require a fresh
-   `fusion.preview.reloaded` event and repeat host and alias checks. Only
-   then advance the release pointers and record the commit.
-8. A separate workflow step appends a [demo batch](#demo-batch-per-release)
-   when needed. Its failure leaves the committed application in service.
+   and remove the credential. Copy the boot coordinator out of the image.
+4. Stop `frontend`, `backend`, `reader` and `ponder` with a 90-second grace
+   period. Run `migrate`, recreate the reader and Ponder from the candidate and
+   run `publish`. Issue a new [service credential](#service-credential), then
+   recreate Fusion and Next.js. This single-host replacement briefly interrupts
+   service. Only migrations and view changes compatible with the existing
+   generation **and** previous application may use this path.
+5. Verify application images, the credential's release, preserved services,
+   coverage and both origins. Then run the
+   [smoke check](../../scripts/ci/staging-smoke.mts) from the runner: HTTP,
+   configuration, health, read-only RPC and the page on desktop and mobile.
+6. Advance the release pointers, record the commit and hand shutdown to the
+   [boot unit](#boot-unit-warnings). Any failure before the commit restores the previous containers.
+7. A separate workflow step appends this commit's [demo batch](#demo-batch-per-release).
+   Its failure leaves the committed application in service.
+
+## Fresh installation
+
+[`staging-initialize.mts`](../../scripts/deploy/staging-initialize.mts) installs
+staging on an empty host. An operator runs it. No workflow, release or boot does.
+It has been tested against a simulated host only.
+
+For the first master build, leave `STAGING_LIGHTSAIL_INSTANCE` unset and set
+the repository variable `STAGING_INITIAL_INSTALL=true`. Validate publishes the image
+and records its digest in the manual installation summary without opening SSH.
+Freeze other merges during installation. After acceptance set `STAGING_LIGHTSAIL_INSTANCE`
+to the serving host and delete `STAGING_INITIAL_INSTALL`. A selected host always
+takes the normal release path. Missing both settings fails before AWS access.
+
+Prepare the host first:
+
+- [Host setup](../../infra/aws/lightsail/README.md#replacement-host) completed,
+  so `/opt/base-stock/host-setup.json` exists.
+- The [reviewed Anvil binary](../../scripts/demo/base-anvil.cts) at
+  `/opt/base-stock/bin/anvil`, executable. The installer checks its digest.
+- An SSH configuration with a verified host key for the alias `fusion-staging`.
+- A clean checkout of the master commit whose image passed `Validate`.
+
+Supply the secrets through the environment, never as arguments:
+
+| Variable | Value |
+| --- | --- |
+| `FUSION_SSH_CONFIG` | Absolute path of the SSH configuration |
+| `RELEASE_IMAGE` | `ghcr.io/investifi/base-stock-maxxing@sha256:…` built from that commit |
+| `STAGING_APP_ORIGIN`, `STAGING_WALLET_RPC_ORIGIN` | The origins in [deploy-lightsail.yml](../../.github/workflows/deploy-lightsail.yml) |
+| `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Anvil's archive URL |
+| `STAGING_PONDER_BASE_RPC_URL` | A different read-only archive URL for Ponder |
+| `GHCR_TOKEN`, `GITHUB_ACTOR` | Registry login that can read the image |
+
+```sh
+node --import ./scripts/register.mjs scripts/deploy/staging-initialize.mts install <full-sha>
+node --import ./scripts/register.mjs scripts/deploy/staging-initialize.mts populate <full-sha>
+```
+
+`install` runs these steps under the deployment lease:
+
+1. Refuse the host unless it has no lease, release, project container, volume,
+   role setting or shutdown record. The command that takes the lease checks again.
+2. Upload the deploy files and pull the images.
+3. Write the role settings with five new database passwords over SSH stdin, then
+   create the volumes.
+4. Install the database roles, delete `db-bootstrap.env` and run the migrations.
+5. Record the [staging pin](MANUAL-STAGING.md#deployment-history), start Anvil,
+   deploy the contracts and fund the accounts.
+6. Index, publish, issue the credential and start Fusion and Next.js.
+7. Check the pin, funding, coverage, private API and application configuration
+   from inside the host. Only then start Caddy.
+8. Write `installation.json` in the release directory with the commit, image IDs,
+   pin, seed inputs and contracts, then commit the release. Compare this file
+   between two installations. Equal inputs have the same `seed.identity`.
+
+It does not use public DNS, so it also works before the address moves. Until then
+Caddy cannot obtain certificates. If it is still waiting after the
+[traffic switch](AWS-LIGHTSAIL.md#traffic-switch), restart its container.
+
+`populate` appends the commit's demo batch once both public origins reach this
+host. Run it again after a failure. The journal resumes the same batch. After a lost
+connection, `stop-populate <full-sha>` stops the job and releases its lease.
+
+### Unfinished installation
+
+A failure before step 3 is withdrawn and `install` can run again. A later failure
+stops Caddy, marks the release `failed` and keeps the lease. Nothing is deleted or
+retried, and `install` keeps refusing the host.
+
+1. Read the release directory's `phase` and, for a contract failure,
+   `bootstrap.log`. Check that no project job is still running.
+2. If the host holds nothing worth keeping, remove this installation by hand: its
+   containers, every `fusion-lightsail_*` volume, the files in
+   `/opt/base-stock/env/stage` and finally `/opt/base-stock/deployment.active`.
+   Confirm the host name first. The same commands destroy a serving fork.
+3. Start `install` again.
+
+If `install` lost its connection while committing, `current` may already point to
+the new release with phase `committed` and no lease. That installation is complete.
 
 ## Persistent runtime and configuration
 
@@ -67,19 +143,12 @@ initialization, reset the fork, delete volumes or build images on the host.
 ### Demo batch per release
 
 After the release is committed, the next workflow step runs
-`staging-release.mts populate`. It first decides whether a batch is needed. It
-finds the newest completed batch journal whose end block is still on this fork,
-and lists the files that changed between that commit and this one.
-[`batch-selection.mts`](../../scripts/deploy/batch-selection.mts) counts
-`contracts/`, `scripts/contracts/`, `scripts/demo/` and the few data files that
-decide what a batch mints, including the stock pools and demo artwork. Backend, UI
-and shared code alone don't count. The comparison starts from the last completed
-batch rather than the previous release, so a skipped or failed batch never hides
-a change that still needs one. If no completed batch is found, or the commits
-can't be compared, the batch runs. The step logs `running` or `skipped` with the
-reason, and a skipped batch passes.
+`staging-release.mts populate`. Every deployed commit appends one batch to the
+running fork, whatever it changed. The step first checks that Anvil runs with a
+history limit, because a batch would run an unbounded node out of memory. If not, it
+logs `blocked`, fails with `DEMO_BATCH_BLOCKED` and leaves the release deployed.
 
-When a batch is needed, the step takes the host lease again, rechecks the preserved Anvil, PostgreSQL and Caddy
+The step then takes the host lease again, rechecks the preserved Anvil, PostgreSQL and Caddy
 containers, and runs `bootstrap.cjs --batch <sha>` from the candidate image in
 Anvil's network namespace (`--profile jobs run --rm --no-deps`, at most 45
 minutes). The job verifies the existing deployment, tops up the public demo
@@ -87,11 +156,18 @@ wallets to their initial USDC and gas allocation, then appends 96 originals
 and 17 active curated portfolios named `D<sha4><serial>` / `… · r<sha7>`. Curated serials
 remain `96 + recipe ID`, with gaps for retired recipes. Keep a mismatched
 signed journal paused for recovery with its original revision. The job reads
-configuration, artwork and simulations through the stable frontend alias and
-requires that alias to advertise the configured wallet origin. Its journal is
+configuration, artwork and simulations through the public application origin and
+requires it to advertise the configured wallet origin. Its journal is
 `/demo/batches/<sha>/batch.json` on the chain volume, so a rerun for the same
 commit resumes and never mints a second batch. A commit whose first four hex
 digits match an earlier batch is refused (`BATCH_SYMBOL_COLLISION`).
+
+Before its first write, the job [pauses public wallet submissions](FORK-RUNTIME.md#pausing-public-submissions)
+and waits for those already sent. Reads continue. Submissions reopen when the last
+phase ends, or when the job stops for any reason. An Anvil started by a release without
+this gate can't pause them: the batch then writes nothing and fails with
+`BATCH_WALLET_GATE_UNAVAILABLE`. Run **Restart staging Anvil** with reason `version`,
+then rerun the batch step.
 
 Each run that reached its journal then writes `/demo/batches/<sha>/manifest.json`
 (versioned, 0600): start/end time, block range and, per token, symbol, name,
@@ -114,8 +190,8 @@ The step that failed tells an operator what broke:
 
 | Failed step | Staging | Log |
 | --- | --- | --- |
-| Replace application containers, activate frontend and verify the release | The rollback or the recovery step restores the previous release. No batch runs. | `release.log` |
-| Append the demo batch to the deployed release | This commit is deployed and verified. The error `Demo batch failed` names the commit and a stable code. | `batch.log` |
+| Replace application containers and verify the release | The rollback or the recovery step restores the previous release. No batch runs. | `release.log` |
+| Append the demo batch to the deployed release | This commit is deployed and verified. The error `Demo batch failed` or `Demo batch blocked` names the commit and a stable code. | `batch.log` |
 
 Both logs are in the `staging-release-<attempt>` artifact. There is one
 exception: if the connection drops while the host commits, the release step can
@@ -130,25 +206,40 @@ rejects unexpected containers, ports, network assignments or mounts.
 
 | Origin | Destination | Access |
 | --- | --- | --- |
-| `https://api-stg.jitterlabs.xyz` | `backend:3001` | Fusion authenticates Vercel Preview OIDC and the exact deployment ID. |
-| `https://rpc-stg.jitterlabs.xyz` | `anvil:8546` | The launcher permits bounded reads and individual signed 31337 submissions. Browser CORS is limited to `https://explorer.ethui.dev`. |
+| `https://fusion.jitterlabs.xyz` | `web:3000` | The public Next.js application. Caddy drops any `Authorization` header from visitors. |
+| `https://rpc-stg.jitterlabs.xyz` | `anvil:8546` | The launcher permits bounded reads and individual signed 31337 submissions, which pause while a demo batch writes. Browser CORS is limited to `https://explorer.ethui.dev`. |
 
-The private Caddy listener on `jwks` accepts only `GET /.well-known/jwks`
-on port 9081 to fetch the issuer's public keys. It strips request headers.
-Fusion has no wallet or node network access. Ponder and the reader share
+Fusion has no public hostname. Next.js calls it at `http://backend:3001` on the
+private API network. Fusion has no wallet or node network access. Ponder and the reader share
 Anvil's network namespace for the private queue on 8545. Keep that queue,
 raw Anvil on 18567, Ponder SQL and PostgreSQL off public interfaces.
 Use the [separate private sockets](INDEXER-RUNTIME.md#private-unix-sockets)
 for status and operations. Host probes use the deployment socket for
 runtime and health, then check the chain separately inside the fork
-namespace. Public API health must return 401 without authentication.
-The restricted wallet must report the same chain and checkpoint.
+namespace. From the frontend's container, API health must return 401 without
+the credential. The restricted wallet must report the same chain and checkpoint.
 
-The workflows supply `STAGING_BACKEND_ORIGIN` and `STAGING_WALLET_RPC_ORIGIN`.
+The workflows supply `STAGING_APP_ORIGIN` and `STAGING_WALLET_RPC_ORIGIN`.
 Match the [stage role templates](../../deploy/env/stage/) to the
 [host bindings](MANUAL-STAGING.md#reachability). Releases upload the base,
 stage and ingress Compose files and Caddyfile. Ingress changes take effect
 through operator maintenance.
+
+### Service credential
+
+`/run/fusion/stage/service/credential` authorizes Next.js to call Fusion. The host
+generates a new random token for every release, restart and boot, and mounts the
+directory read-only into those two containers. The file names the environment, the
+release and an expiry in seven days. Both services know their own release and read
+the file on every request, so Fusion refuses a missing, expired, stale or
+wrong-environment credential with 401.
+
+[`fusion-credential.timer`](../../infra/aws/lightsail/host/fusion-credential.timer)
+extends the expiry daily, only for the release that `current` points to. A rollback
+issues a new token for the restored release. The token never leaves the host and
+never appears in an argument, log or artifact. If the application cannot load while
+Fusion is healthy, check `systemctl status fusion-credential.service` and Fusion's
+`fusion.credential.reject` events.
 
 ### Bounded Base history
 
@@ -189,7 +280,7 @@ For `upstream`, `config` and `version`, begin with healthy indexed services.
 2. Acquire the lease, stage reviewed files in
    `/opt/base-stock/releases/<sha>-anvil-<run>-<attempt>`, pin the local
    image IDs and verify the Caddy image and configuration.
-3. Stop Caddy (30 seconds), then Fusion, Ponder and the reader (90 seconds).
+3. Stop Caddy (30 seconds), then Next.js, Fusion, Ponder and the reader (90 seconds).
    Confirm the quiet fork still contains the preflight checkpoint.
    Allow Anvil 120 seconds to flush state. Require exit code 0 or 143
    without an OOM kill.
@@ -206,9 +297,9 @@ For `upstream`, `config` and `version`, begin with healthy indexed services.
    alone. Compare the canonical checkpoint, pin, factory code and all
    20 test account balances with the quiet evidence.
 6. Provision the new binding, start the reader and Ponder, publish verified
-   views and start Fusion. Verify runtime, index generation and checkpoint
-   before opening Caddy. Recheck PostgreSQL identity, topology, Preview
-   IDs and HTTPS on both origins. Verification allows up to ten minutes
+   views, issue a new credential and start Fusion and Next.js. Verify runtime,
+   index generation and checkpoint before opening Caddy. Recheck PostgreSQL
+   identity, topology, the credential and HTTPS on both origins. Verification allows up to ten minutes
    for certificate issuance. On success advance `previous` and `current`
    and release the lease.
 
@@ -224,14 +315,36 @@ owner or a writer is active.
 
 ### No automatic Anvil restart
 
-The [stage overlay](../../deploy/compose.stage.yaml) sets `restart: "no"` on
-Anvil. The other five long-running services use `unless-stopped`. A host
-reboot, crash or OOM kill can therefore leave the fork unavailable until
-an operator recovers it. Restore the [volatile host directories](INDEXER-CUTOVER.md#prepare-the-offline-handoff)
-and their permissions after a reboot. A normal release refuses an unhealthy
-stack. The [restart guard](../../tests/ci/anvil-restart-guard.test.mts)
+The [stage overlay](../../deploy/compose.stage.yaml) sets `restart: "no"` on every
+long-running service. After a reboot the [boot coordinator](AWS-LIGHTSAIL.md#clean-shutdown-and-reboot)
+resumes only a verified clean shutdown. A crash or OOM kill leaves the affected
+service down until an operator recovers it. That includes Next.js, the API, reader, Ponder,
+PostgreSQL and Caddy, which Docker used to restart. Run the
+[host setup](../../infra/aws/lightsail/README.md#replacement-host) before deploying
+this policy, otherwise a reboot leaves the whole stack down. A normal release refuses
+an unhealthy stack. The [restart guard](../../tests/ci/anvil-restart-guard.test.mts)
 checks the policy and lifecycle commands. Deployment tests also inspect
 rendered commands where shell variables determine the target.
+
+### Boot unit warnings
+
+After every committed release, restart, recovery and installation the coordinator
+starts `fusion-runtime.service` and checks that it is enabled and active. If not, the
+workflow shows the warning `Boot unit needs an operator` with the state and the
+commands to run. The installer prints the same text. The deployment stays committed
+and nothing is rolled back.
+
+| State | Meaning | Fix |
+| --- | --- | --- |
+| `missing` | The unit is not installed. | Run the [host setup](../../infra/aws/lightsail/README.md#replacement-host), then start the unit. |
+| `disabled` | Not enabled for the next boot. It is left as the operator set it. | `sudo systemctl enable --now fusion-runtime.service` |
+| `masked` | Blocked by an operator. | Unmask it, run the host setup, then start the unit. |
+| `inactive` | Enabled, but its start failed or was skipped. | Read `sudo journalctl -u fusion-runtime.service`, fix the cause, then start the unit. |
+| `unknown` | The connection or the check failed. | `systemctl status fusion-runtime.service` |
+
+Do not reboot or stop the host until the unit is enabled and active. Without it nothing
+stops the fork in order or starts it again. On a host without the setup the
+[service credential](#service-credential) is not renewed either and expires after seven days.
 
 ### Reason `recover`
 
@@ -264,18 +377,17 @@ failures separately.
 Each run/attempt owns `/opt/base-stock/deployment.active` and a unique
 `/opt/base-stock/releases/<full-sha>-<run>-<attempt>` directory. Mutating phases
 also take `deployment.lock`. The durable phase file distinguishes preparation,
-application replacement, Preview authorization, commit and rollback. An active
+application replacement, commit and rollback. An active
 lease from another run is never overwritten.
 
-Ordinary failures restore the previous frontend alias, then recreate the actual
-previous reader, Ponder and Fusion images from the private rendered Compose
-snapshot and restore the exact previous allowlist. This path reruns compatible
+Ordinary failures recreate the actual previous reader, Ponder, Fusion and Next.js
+images from the private rendered Compose snapshot and issue a credential for the
+previous release. This path reruns compatible
 migrations and publication. It cannot undo an incompatible database migration,
 a generation switch or a fork write. Rollback checks ownership, the current
 release pointer and preserved container identities before mutation, and verifies
 old image IDs and runtime readiness before marking completion. Keeping a
-symlink alone is not considered rollback. A frontend alias changed by a third
-party is not overwritten silently; recovery reports that conflict.
+symlink alone is not considered rollback.
 
 An `always()` recovery step rechecks the durable phase after a failed, cancelled
 or interrupted coordinator. A committed transaction is not automatically rolled
@@ -285,23 +397,22 @@ loss can still require the operator recovery described below.
 
 The uploaded handoff contains only explicitly parsed public/runtime metadata:
 commit, image digest, container IDs, selected selectors, mount names, HTTPS
-origins, authorized deployment IDs, public contract manifest, generation and
+origins, the credential's release name, public contract manifest, generation and
 checkpoint. Raw Docker inspect output, complete env files, registry login data,
 SSH credentials and rendered Compose documents are never uploaded. The latter
 remain mode-`0600` files inside the private host release directory. Child output
 and caught exceptions are captured privately and reduced to stable error codes.
 
 The meaningful release regressions run on GitHub: state/identity boundary cases,
-failure injection at every coordinator phase, alias-before-container rollback
-ordering, actual host-command generation, and shell syntax checks without live
-vendor access. Record Vercel, SSH and registry
+failure injection at every coordinator phase, actual host-command generation,
+and shell syntax checks without live vendor access. Record SSH and registry
 evidence from an actual indexed release separately.
 
 ## AWS identity
 
 - Account: `982030430321`
 - Region: `ap-northeast-1`
-- Instance: `fusion-staging-tokyo`
+- Instance: the repository variable [`STAGING_LIGHTSAIL_INSTANCE`](#serving-instance)
 - Role: `arn:aws:iam::982030430321:role/fusion-staging-github-deploy`
 - Inline policy: `FusionStagingLightsailDeploy`
 - OpenID Connect provider: `token.actions.githubusercontent.com`
@@ -333,6 +444,30 @@ its `Project=Fusion` and `Environment=staging` tags and the Tokyo region require
 support resource-level scoping for that read; the policy limits it to Tokyo.
 No persistent AWS access key or SSH private-key secret is required.
 
+### Serving instance
+
+The repository variable `STAGING_LIGHTSAIL_INSTANCE` names the one Lightsail instance
+that both the release and the restart workflow connect to. It has no default. While it
+is unset, both workflows stop before requesting AWS credentials and never fall back to
+an earlier host. Set it before merging this policy. The current host is
+`fusion-staging-tokyo`. Use a repository variable because the AWS jobs have no GitHub
+environment.
+
+To switch hosts as part of the [traffic switch](AWS-LIGHTSAIL.md#traffic-switch):
+
+1. Let running release and restart workflows finish and start no new ones. If the
+   variable does change between preflight and rollout, the rollout refuses the other
+   host's containers.
+2. Point the role's inline policy at the new instance ARN, the `target` output in
+   Terraform. Without it opening access fails with `AWS_API_FAILED`.
+3. Set the variable to the new instance name:
+   `gh variable set STAGING_LIGHTSAIL_INSTANCE --body <instance-name>`.
+4. Continue with the next master release. Its preflight checks the new host before
+   anything changes.
+
+Switching back means repeating steps 1 to 3 with the earlier name and ARN. No workflow
+file changes in either direction.
+
 ## SSH transport contract
 
 `scripts/deploy/lightsail-access.mts open` performs these operations:
@@ -356,8 +491,7 @@ No persistent AWS access key or SSH private-key secret is required.
    is used. Subsequent SSH/SCP commands reuse the local control socket.
 
 The first transport session follows validation and image publication and only
-captures the preflight handoff. The second session follows frontend candidate
-creation and carries the coordinated rollout. Each session closes its own
+captures the preflight handoff. The second session carries the coordinated rollout. Each session closes its own
 temporary ingress. The transport does not reset the fork, change its generation
 or restart Caddy.
 

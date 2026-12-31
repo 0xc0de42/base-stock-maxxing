@@ -102,7 +102,7 @@ type checks cross package boundaries. Backend owns the bundle builds.
 | SC · Smart contracts | Verify committed artifacts, compile and export ABIs, Hardhat tests, bytecode size |
 | SC · Audit | Slither baseline check and Foundry fuzz and invariant tests |
 | FE · Frontend | Frontend type check, format check and lint, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails), Discover RPC and explicit route selection |
-| Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
+| Tooling | Tooling type check, demo/tooling unit tests, repository layout, host setup, deployment and Vercel preview safety regressions from `tests/ci` |
 | Integration | Local chain journal, PostgreSQL isolation, Ponder recovery and replay, balances, reader, wallet, registration, launch and catalog fixtures, direct API, fork startup and deployment recovery |
 
 The audit runs beside the contracts job every time contracts are selected.
@@ -195,7 +195,7 @@ The `CI report` job runs after every other job, whatever their outcome, and
 lists each check under BE (backend, tooling, image, infrastructure), FE
 (frontend) or SC (smart contracts). `scripts/ci/report-model.mts` owns that
 categorization; a check without a recorded result is shown as not run, never
-as passed. The report links to `fusion-stg.vercel.app`, which serves the latest
+as passed. The report links to `fusion.jitterlabs.xyz`, which serves the latest
 master staging release. The preview workflow publishes its own link in its
 run summary.
 
@@ -213,7 +213,7 @@ are escaped and their `@` mentions disabled.
 
 Every master push still validates the full revision. The selection summary
 shows the target, the last verified rollout SHA when known, and the reason
-for deploying or skipping. One decision controls vendor preflight, the
+for deploying or skipping. One decision controls the archive check, the
 release image upload, the gate and the reusable staging workflow. Immediately
 before activation the rollout checks that the target is still the tip of
 `master`. A newer push supersedes the old release.
@@ -237,23 +237,23 @@ CI edits still deploy. Manual and scheduled validation cannot deploy.
 
 ## Vendor access and configuration
 
-The separate `Deployment access` job checks the existing Fusion Vercel project
-through its API and checks historical Base RPC reads. It does not check out the
+The separate `Deployment access` job checks historical Base RPC reads. It does not check out the
 application or install its dependencies. It runs only for pushes to `master` selected for deployment,
-so a vendor outage cannot block PR validation; it still blocks the staging release. Its inline workflow is still reviewed code; this
-is not a permission boundary for arbitrary untrusted workflow edits.
+so an archive outage cannot block PR validation; it still blocks the staging release. Its inline workflow is still reviewed code; this
+is not a permission boundary for arbitrary untrusted workflow edits. A staging release
+does not use Vercel. Only the fixture preview does.
 
 | Binding | GitHub location | Purpose |
 | --- | --- | --- |
-| `VERCEL_TOKEN` | Repository secret | Access the existing Fusion Vercel project. |
+| `VERCEL_TOKEN` | Repository secret | Publish and expire previews in the existing Fusion Vercel project. |
 | `VERCEL_ORG_ID` | Repository variable | Owning Vercel team. |
 | `VERCEL_PROJECT_ID` | Repository variable | `prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`. |
+| `STAGING_LIGHTSAIL_INSTANCE` | Repository variable | Lightsail instance that releases and manual restarts connect to. Required, without a default ([serving instance](LIGHTSAIL-DEPLOYMENT.md#serving-instance)). |
 | `BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Full HTTPS Base archive RPC URL. |
 | `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Staging Alchemy archive URL. Only the manual Anvil restart workflow reads it, to render the host's `anvil.env` ([manual restart](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). |
 
 Only setting names and safe project metadata are logged. The Vercel API payload
 can contain protection credentials and must never be dumped or uploaded.
-Archive failures do not prevent the independent Vercel access check from running.
 
 The AWS deployment identity is described in
 [Lightsail deployment access](LIGHTSAIL-DEPLOYMENT.md). It uses GitHub OIDC with
@@ -273,27 +273,25 @@ requires the same repository ID and name. It accepts the previous owner label
 transfer checks leave Vercel settings unchanged. Images come from
 `ghcr.io/investifi/base-stock-maxxing` by digest.
 
-**The indexed deployment requires a manual first cutover.** A validated
+**The indexed deployment requires a manual first installation.** A validated
 master push can publish an image, but the ordinary release refuses a legacy
-or partially switched host at preflight. Complete the [offline handoff and
+or partially switched host at preflight. Complete a [fresh
+installation](LIGHTSAIL-DEPLOYMENT.md#fresh-installation) or the [offline handoff and
 operator checks](INDEXER-CUTOVER.md) before resuming coordinated releases.
 The populated, pruned restore and rollback rehearsal remains outstanding.
 Neither validation nor a workflow definition establishes that staging has
 switched.
 
-Both `ENV=PREVIEW` and `ENV=STAGING` target Vercel Preview with distinct
-Fusion metadata. For staging, verify the commit, project, target and previous
-alias before moving `fusion-stg.vercel.app`. Test the authenticated candidate
-and check the stable origin on desktop and mobile. Fusion temporarily allows
-both deployment IDs, then reloads the candidate-only file on SIGHUP.
-An invalid reload retains the last valid list.
+`ENV=STAGING` runs the Next.js build inside the release image on the staging host.
+The image is built with the staging application's origin, and `Validate` checks it.
+Only `ENV=PREVIEW` targets Vercel. Preview publication still confirms that the old
+`fusion-stg.vercel.app` alias exists and stays unchanged, so keep that alias.
 
 [Ordinary releases](LIGHTSAIL-DEPLOYMENT.md#coordinated-release-sequence)
-replace only the reader, Ponder and Fusion with one matched image. Compatible
+replace only the reader, Ponder, Fusion and Next.js with one matched image. Compatible
 migrations and publication run as dedicated jobs. The existing fork, index
 generation, PostgreSQL, Caddy and all external volumes remain in place.
-Failed handover restores the previous alias, authorization and application
-containers. A [post-commit batch](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)
+Failed handover restores the previous application containers with a new credential. A [post-commit batch](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)
 failure makes the job fail while the release stays committed. Keep Anvil and
 ingress changes in the manual workflow.
 

@@ -32,6 +32,8 @@ The Terraform root defines:
 
 - One Ubuntu Lightsail instance using the 2 vCPU / 4 GB bundle, with an explicit
   account, region, availability zone, environment, and existing SSH key pair.
+- An optional [replacement host](../../infra/aws/lightsail/README.md#replacement-host)
+  in Tokyo. The defaults create nothing and leave the static IP on the source.
 - A persistent public IPv4 address.
 - A public firewall allowing HTTP/HTTPS and SSH from explicitly supplied /32s.
   Only Caddy publishes the application ports. Keep the API, wallet listener,
@@ -41,8 +43,9 @@ The Terraform root defines:
 
 HTTP/HTTPS firewall rules do not provide TLS or a reverse proxy. Host setup,
 authenticated ingress, application secrets, image delivery, backups, and restore
-validation remain separate deployment responsibilities. The base Terraform root
-contains no secrets, application bootstrap, or provisioning commands.
+validation remain separate deployment responsibilities. The Terraform root contains
+no secrets or application bootstrap. Its only provisioning is the replacement
+host's launch script.
 
 The instance's root disk will contain runtime data unless deployment configures
 separate storage. Keep PostgreSQL 16 on a persistent volume and monitor disk,
@@ -102,14 +105,13 @@ compared against the first. The [demo acceptance checks](../maintenance/CUSTOMER
 must demonstrate reproducibility before the address moves.
 
 The existing [indexed cutover](INDEXER-CUTOVER.md) expects previous state.
-A new host needs a separate explicit initialization path under the deployment
-lease. Validate empty volumes, initialize PostgreSQL roles and migrations,
-start the pinned fork privately, bootstrap contracts and funding, then provision
-the binding and index generation. Start reader and Ponder, publish verified views,
-then start the API and Next.js. Populate only after the staging frontend can
-serve configuration and simulations through the approved origin. A partial
-installation requires explicit reconciliation. Never infer a new installation
-from missing state.
+A new host uses the separate, operator-run
+[fresh installation](LIGHTSAIL-DEPLOYMENT.md#fresh-installation) under the deployment
+lease. It checks for an empty host, initializes PostgreSQL, starts the pinned fork
+privately, bootstraps contracts and funding, indexes them and then starts the API,
+Next.js and Caddy. Populating is a second explicit command that waits for both public
+origins. A partial installation requires explicit reconciliation. A new installation
+is never inferred from missing state.
 
 ### Traffic switch
 
@@ -117,8 +119,9 @@ Rehearse the new stack in isolation. Suspend releases, restarts and seed
 writers on both hosts during handoff. Keep public writes blocked. Move only
 the existing static IP attachment after local checks pass. Coordinate the
 Terraform outputs, tagged instance ARN in the [deploy policy](../../infra/aws/lightsail/github-deploy/policy.json),
-verified SSH host key and target in both [release](../../.github/workflows/deploy-lightsail.yml)
-and [restart](../../.github/workflows/staging-anvil.yml) workflows. Keep master
+verified SSH host key and the repository variable
+[`STAGING_LIGHTSAIL_INSTANCE`](LIGHTSAIL-DEPLOYMENT.md#serving-instance), which selects the
+host for both the release and the restart workflow. Keep master
 trust and avoid firewall changes while temporary SSH access is leased.
 
 Verify frontend and wallet DNS, Caddy TLS and application readiness. Complete
@@ -126,12 +129,21 @@ the controlled population and wallet checks before admitting customers. Leave
 traffic blocked on failure. Retire the old host separately after acceptance.
 [Stopped instances](https://aws.amazon.com/lightsail/faq/) still incur charges.
 
-## Proposed host provisioning and startup
+## Host provisioning and startup
 
-The [manual restart policy](LIGHTSAIL-DEPLOYMENT.md#no-automatic-anvil-restart)
-still applies today. The [stage overlay](../../deploy/compose.stage.yaml) disables
-Anvil restarts while the other five services use `unless-stopped`. Docker can
-therefore attempt to restart clients before their fork exists.
+The repository implements this lifecycle and tests it against a simulated host. No
+live host has run it. The [stage overlay](../../deploy/compose.stage.yaml) disables
+Docker autostart for every service, so nothing starts before its fork exists. The
+trade-off is that a crashed service stays down until an operator acts, as described in
+the [restart policy](LIGHTSAIL-DEPLOYMENT.md#no-automatic-anvil-restart).
+
+[`fusion-runtime.service`](../../infra/aws/lightsail/host/fusion-runtime.service) runs the
+[coordinator](../../scripts/deploy/host-runtime.mts) from
+`/opt/base-stock/current/host`. Every release and manual restart copies the coordinator
+and its Node binary out of the verified image, then starts the unit. Beside a serving
+runtime the unit only verifies it and takes over the next shutdown. A unit that is
+missing, disabled or fails to start produces an
+[operator warning](LIGHTSAIL-DEPLOYMENT.md#boot-unit-warnings), not a rollback.
 
 ### First boot and release ownership
 
@@ -139,8 +151,8 @@ therefore attempt to restart clients before their fork exists.
 | --- | --- |
 | Terraform | Supply a reviewed, secret-free launch script through Lightsail user data when creating the target. Preserve deletion protection and static IP ownership. |
 | Cloud-init | Install Docker Engine and Compose, configure log rotation, create the host accounts and persistent directories, and install the boot unit and volatile directory rules. Record the installed configuration version only after verification. |
-| Deployment operator | Supply fresh role credentials, the verified Anvil binary and authorized release metadata through a private handoff. Initiate the first installation explicitly. |
-| systemd | Run one startup and shutdown coordinator after mounted storage, networking and Docker are available. Report readiness or a specific failure to the journal without printing secrets. |
+| Deployment operator | Supply the archive URLs, the verified Anvil binary and authorized release metadata. Start the [first installation](LIGHTSAIL-DEPLOYMENT.md#fresh-installation), which generates the database credentials. |
+| systemd | Run one startup and shutdown coordinator after mounted storage, networking and Docker are available. Extend the [service credential](LIGHTSAIL-DEPLOYMENT.md#service-credential) daily. Report readiness or a specific failure to the journal without printing secrets. |
 | Docker Compose | Own the containers, networks and volumes. The coordinator selects services from the installed release. Regular releases keep the existing manual Anvil restart boundary. |
 
 The [instance resource](../../infra/aws/lightsail/instance.tf) ignores changes to
@@ -166,14 +178,20 @@ Bind it to the release, image and binary digests, volume identities, fork pin,
 generation, canonical head, factory code and funding evidence. An interrupted
 shutdown leaves no valid record.
 
+The record is `/opt/base-stock/state/clean-shutdown.json`. It also binds each
+container's last start time, the PostgreSQL cluster identifier and digests of the
+settings and flushed chain files. Starting any container afterwards makes it stale. An
+unhealthy stack is still stopped in order, without a record. An existing deployment
+lease is left alone, and Docker then stops the containers itself.
+
 **Reboot.** The following gates run in order.
 
 1. Resolve `/opt/base-stock/current` and verify the installed images, binary,
    settings, existing volumes and shutdown record. Consume the record atomically
    before starting the runtime so an interrupted boot cannot reuse it.
 2. Recreate the [volatile directories](INDEXER-CUTOVER.md#prepare-the-offline-handoff)
-   under `/run/fusion/stage` with their documented owners and modes. Restore the
-   reviewed service identity from protected configuration. Never replay
+   under `/run/fusion/stage` with their documented owners and modes. The service
+   credential is volatile. Step 5 issues a new one. Never replay
    approval evidence or restore a stale socket.
 3. Start PostgreSQL and verify the expected database. Caddy may start early only
    with a maintenance configuration that returns 503 for public application and
@@ -192,5 +210,8 @@ shutdown leaves no valid record.
 
 A missing or stale record, crash, OOM, failed check or timeout leaves traffic
 blocked and requires [operator recovery](LIGHTSAIL-DEPLOYMENT.md#reason-recover).
+A refused boot starts only the private database, which that recovery needs. A boot
+that fails after consuming the record stops everything else it started. An interrupted
+boot or shutdown keeps its `host-boot-…` or `host-shutdown-…` lease for review.
 Boot never fetches a newer release, runs schema migrations, deploys contracts,
 reseeds the demo or resets the fork.

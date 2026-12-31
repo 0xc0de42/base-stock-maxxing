@@ -11,7 +11,6 @@ import {
   type RouteRequest,
   type RouteStatus,
 } from "@fusion/catalog-contracts";
-import type { JWTVerifyGetKey } from "jose";
 import type { StageRemoval } from "../../../../packages/catalog-contracts/src/fork-operations";
 import { MAX_IDENTITY_BYTES } from "../../../../packages/fusion-read/src/identityDocument";
 import type { PublicRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
@@ -185,13 +184,8 @@ async function productPost(
 }
 
 /** Only match raw, origin-form targets. Never forward URL authority, credentials or browser headers. */
-export function productRoutes(
-  config: FusionHttpSettings,
-  handlers: FusionHandlers,
-  logger: Logger,
-  keys?: JWTVerifyGetKey,
-) {
-  const authorized = serviceAuth(config, logger, keys);
+export function productRoutes(config: FusionHttpSettings, handlers: FusionHandlers, logger: Logger) {
+  const authorized = serviceAuth(config, logger);
   const identity = identityHandler(config.FUSION_IDENTITY_DIRECTORY, config.PUBLIC_APP_ORIGIN, logger);
   return async (request: IncomingMessage, response: ServerResponse, signal: AbortSignal): Promise<Reply> => {
     const { headers, method, url: target = "" } = request;

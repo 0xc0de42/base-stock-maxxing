@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { fixture } from "./staging-fixture.mjs";
+import { RELEASE, fixture } from "./staging-fixture.mjs";
 import { ANVIL_STOP_GRACE_SECONDS, RESTART_PHASES, START_ORDER, anvilState, backupFits, chainContinues,
   chainPreserved, chainReady, fundedAccounts, planRestart, recoveryFor, restartContext, restartDirectory, restartOverride,
   restartTopology, resumeOrder, runtimePreserved, stopOutcome, stoppedTopology, type AnvilState, type PlanInput, type RestartTopology } from "../../scripts/deploy/staging-anvil-policy.mjs";
@@ -60,16 +60,19 @@ test("only a master workflow dispatch with a reviewed reason may restart Anvil",
 });
 
 test("a legacy, incomplete or unhealthy runtime is refused before any mutation", () => {
-  const { anvil, backend, reader, ponder, ingress, postgres } = fixture().before.containers;
+  const { anvil, backend, frontend, reader, ponder, ingress, postgres } = fixture().before.containers;
   const extra = { ...reader, id: "8".repeat(64), service: "sidecar", imageRef: "busybox" };
   const cases: Array<[Container[], string]> = [
     [[...serving(), extra], "UNREVIEWED_STAGING_CONTAINER"],
     [[...serving(), backend], "AMBIGUOUS_STAGING_CONTAINERS"],
     [[anvil, backend, ingress], "AMBIGUOUS_STAGING_CONTAINERS"],
-    [[{ ...anvil, health: "starting" }, backend, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
-    [[anvil, { ...backend, running: false }, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
-    [[anvil, backend, { ...reader, networkMode: "host" }, ponder, ingress, postgres], "SHARED_ANVIL_NAMESPACE_REQUIRED"],
-    [[{ ...anvil, mounts: [] }, backend, reader, ponder, ingress, postgres], "PERSISTENT_VOLUME_MAPPING_CHANGED"],
+    // A host without its own application is the earlier topology.
+    [[anvil, backend, reader, ponder, ingress, postgres], "AMBIGUOUS_STAGING_CONTAINERS"],
+    [[{ ...anvil, health: "starting" }, backend, frontend, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
+    [[anvil, { ...backend, running: false }, frontend, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
+    [[anvil, backend, { ...frontend, health: "unhealthy" }, reader, ponder, ingress, postgres], "STAGING_CONTAINERS_UNHEALTHY"],
+    [[anvil, backend, frontend, { ...reader, networkMode: "host" }, ponder, ingress, postgres], "SHARED_ANVIL_NAMESPACE_REQUIRED"],
+    [[{ ...anvil, mounts: [] }, backend, frontend, reader, ponder, ingress, postgres], "PERSISTENT_VOLUME_MAPPING_CHANGED"],
   ];
   for (const [containers, expected] of cases) assert.equal(code(restartTopology(containers)), expected);
 });
@@ -124,15 +127,15 @@ test("each reason must explain the restart; an Anvil version change needs reason
   if (recovered.kind === "ok") {
     assert.equal(recovered.value.origin, "anvil-stopped");
     assert.equal(recovered.value.images.anvil, serving()[0]?.imageId);
-    assert.deepEqual(recovered.value.quiesce.map(step => step.service), ["caddy", "backend", "ponder", "reader"]);
+    assert.deepEqual(recovered.value.quiesce.map(step => step.service), ["caddy", "frontend", "backend", "ponder", "reader"]);
     assert.equal(recovered.value.remove.includes(recovered.value.anvil.id), false);
   }
 });
 
 test("a stopped Anvil is accepted only by the stopped-topology check, with the same shape rules", () => {
-  const { anvil, backend, reader, ponder, ingress, postgres } = fixture().before.containers;
+  const { anvil, backend, frontend, reader, ponder, ingress, postgres } = fixture().before.containers;
   const down = { ...anvil, running: false, health: "unhealthy" };
-  const dependents = [backend, reader, ponder, ingress, postgres];
+  const dependents = [backend, frontend, reader, ponder, ingress, postgres];
   assert.equal(code(restartTopology([down, ...dependents])), "STAGING_CONTAINERS_UNHEALTHY");
   assert.equal(code(stoppedTopology([anvil, ...dependents])), "ANVIL_NOT_STOPPED");
   backend.running = false;
@@ -145,24 +148,24 @@ test("the plan closes ingress first, then the applications, gives Anvil its 2 mi
   const plan = planRestart(input());
   assert.equal(plan.kind, "ok");
   if (plan.kind !== "ok") return;
-  assert.deepEqual(plan.value.quiesce.map(step => step.service), ["caddy", "backend", "ponder", "reader"]);
+  assert.deepEqual(plan.value.quiesce.map(step => step.service), ["caddy", "frontend", "backend", "ponder", "reader"]);
   assert.equal(plan.value.anvil.graceSeconds, ANVIL_STOP_GRACE_SECONDS);
   assert.match(readFileSync("deploy/compose.yaml", "utf8"), new RegExp(`stop_grace_period: ${ANVIL_STOP_GRACE_SECONDS / 60}m`));
   // All dependent containers are removed before Anvil is recreated.
   assert.deepEqual(new Set(plan.value.remove), new Set(plan.value.quiesce.map(step => step.id)));
   assert.equal(plan.value.remove.includes(plan.value.anvil.id), false);
-  assert.deepEqual(resumeOrder(plan.value).map(step => step.service), ["reader", "ponder", "backend", "caddy"]);
-  assert.deepEqual(START_ORDER, ["anvil", "reader", "ponder", "backend", "caddy"]);
+  assert.deepEqual(resumeOrder(plan.value).map(step => step.service), ["reader", "ponder", "backend", "frontend", "caddy"]);
+  assert.deepEqual(START_ORDER, ["anvil", "reader", "ponder", "backend", "frontend", "caddy"]);
 });
 
 test("the restart override pins local images and binds the existing volumes, never a Caddy image", () => {
-  const override = restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: "sha256:" + "b".repeat(64) });
+  const override = restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: "sha256:" + "b".repeat(64) }, RELEASE);
+  const worker = { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } };
+  const service = { ...worker, environment: { ...worker.environment, FUSION_RELEASE: RELEASE } };
   assert.deepEqual(override, {
     services: {
       anvil: { image: "sha256:" + "a".repeat(64), pull_policy: "never" },
-      backend: { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
-      reader: { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
-      ponder: { image: "sha256:" + "b".repeat(64), pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
+      backend: service, frontend: service, reader: worker, ponder: worker,
       caddy: { pull_policy: "never" },
     },
     volumes: externalVolumes(),
@@ -265,7 +268,7 @@ test("the restart workflow is a manual master dispatch serialized with releases"
   const group = (text: string) => /\nconcurrency:\n {2}group: (\S+)\n {2}cancel-in-progress: false\n/.exec(text)?.[1];
   assert.equal(group(workflow), "fusion-staging-release");
   assert.equal(group(workflow), group(release));
-  const origins = (text: string) => [...text.matchAll(/^ {2}(STAGING_(?:BACKEND|WALLET_RPC)_ORIGIN): (\S+)$/gm)].map(match => match.slice(1));
+  const origins = (text: string) => [...text.matchAll(/^ {2}(STAGING_(?:APP|WALLET_RPC)_ORIGIN): (\S+)$/gm)].map(match => match.slice(1));
   assert.deepEqual(origins(workflow), origins(release));
   assert.equal(origins(workflow).length, 2);
   // Same OIDC subject as releases: no GitHub environment, exact role and region.

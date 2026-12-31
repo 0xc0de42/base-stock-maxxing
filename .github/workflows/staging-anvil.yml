@@ -23,9 +23,12 @@ permissions:
 env:
   ENV: STAGING
   APP_ENV: stage
+  # The serving host, selected only by this repository variable and shared with deploy-lightsail.yml.
+  # Without it nothing connects: there is no default (docs/architecture/LIGHTSAIL-DEPLOYMENT.md#serving-instance).
+  STAGING_LIGHTSAIL_INSTANCE: ${{ vars.STAGING_LIGHTSAIL_INSTANCE }}
   # Must equal deploy-lightsail.yml (tests/ci/staging-anvil.test.mts enforces it). The host's
   # frontend.env and compose.env must already name these origins before a restart.
-  STAGING_BACKEND_ORIGIN: https://api-stg.jitterlabs.xyz
+  STAGING_APP_ORIGIN: https://fusion.jitterlabs.xyz
   STAGING_WALLET_RPC_ORIGIN: https://rpc-stg.jitterlabs.xyz
 
 # Shared with deploy-lightsail.yml: a release and a restart never overlap.
@@ -51,6 +54,9 @@ jobs:
           test "$GITHUB_REF" = refs/heads/master || { echo "::error::Anvil restarts run only from master."; exit 1; }
           test "$GITHUB_REPOSITORY" = investifi/base-stock-maxxing
           case "$RESTART_REASON" in upstream|config|version|recover|cutover) ;; *) echo "::error::Invalid restart reason."; exit 1;; esac
+      - name: Require an explicitly selected serving instance
+        run: |
+          test -n "$STAGING_LIGHTSAIL_INSTANCE" || { echo "::error::Set the repository variable STAGING_LIGHTSAIL_INSTANCE to the serving Lightsail instance."; exit 1; }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -73,7 +79,7 @@ jobs:
         id: access
         run: |
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
-            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --region ap-northeast-1 --instance "$STAGING_LIGHTSAIL_INSTANCE" \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Back up, reconfigure, restart and verify Anvil
         id: restart
@@ -94,7 +100,7 @@ jobs:
         timeout-minutes: 3
         run: |
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
-            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --region ap-northeast-1 --instance "$STAGING_LIGHTSAIL_INSTANCE" \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Preserve the sanitized restart evidence
         if: always() && (steps.restart.outcome == 'success' || steps.restart.outcome == 'failure' || steps.restart.outcome == 'cancelled')
