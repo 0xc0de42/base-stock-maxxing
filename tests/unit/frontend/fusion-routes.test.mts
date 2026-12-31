@@ -6,7 +6,7 @@ import { createIdentityRead } from "../../../frontend/src/fusion/index/server/id
 import { createIdentityUpload } from "../../../frontend/src/fusion/index/server/identityUpload.ts";
 import { createApprovalRemoval } from "../../../frontend/src/fusion/live/server/approvalRemoval.ts";
 import { publicRuntime } from "../../../packages/fusion-read/src/publicRuntime.ts";
-import { settingsFrom, splitEnvironment, stageEnvironment } from "../../helpers/frontend-settings.mts";
+import { settingsFrom, splitEnvironment, stageCredential, stageEnvironment } from "../../helpers/frontend-settings.mts";
 
 const address = (byte: string) => "0x" + byte.repeat(20);
 const hash = "a".repeat(64);
@@ -53,15 +53,6 @@ function fusion(t: TestContext) {
     return state.reply();
   });
   return state;
-}
-/** Gives the stage deployment the token that Vercel adds to a request there. */
-function vercelToken(t: TestContext): string {
-  const claims = Buffer.from(JSON.stringify({ exp: 4_102_444_800 })).toString("base64url");
-  const token = `header.${claims}.signature`;
-  const context = Symbol.for("@vercel/request-context");
-  Reflect.set(globalThis, context, { get: () => ({ headers: { "x-vercel-oidc-token": token } }) });
-  t.after(() => Reflect.deleteProperty(globalThis, context));
-  return token;
 }
 /** Fusion's time limit has passed. The runtime, which an upload reads first, still arrives in time. */
 function expire(t: TestContext, before: number) {
@@ -181,8 +172,8 @@ test("identity upload: every failure of Fusion keeps its own status and code, an
   await failed(503, "IDENTITY_UNAVAILABLE", "timed out");
 });
 
-test("approval proof: Fusion is asked once for at most 14 seconds, with the token from Vercel", async (t) => {
-  const token = vercelToken(t);
+test("approval proof: Fusion is asked once for at most 14 seconds, with the release's credential", async (t) => {
+  const token = stageCredential(t);
   const timeout = t.mock.method(AbortSignal, "timeout");
   const service = fusion(t);
   service.reply = () => Response.json(proof);
@@ -197,7 +188,7 @@ test("approval proof: Fusion is asked once for at most 14 seconds, with the toke
 });
 
 test("approval proof: nothing but the proof of this approval releases it", async (t) => {
-  vercelToken(t);
+  stageCredential(t);
   const service = fusion(t);
   const refused = async (status: number, message: string) => {
     const response = await removal();
@@ -227,7 +218,7 @@ test("approval proof: nothing but the proof of this approval releases it", async
 });
 
 test("a reply over the route's size limit is refused, and the largest one is read to the last byte", async (t) => {
-  vercelToken(t);
+  stageCredential(t);
   const service = fusion(t);
   for (const [call, body, limit] of [[read, identity, 8_000_000], [upload, stored, 16_384], [removal, proof, 16_384]] as const) {
     service.reply = () => new Response(JSON.stringify(body).padEnd(limit));
@@ -247,11 +238,17 @@ test("identity read: a document that breaks off is 503 instead of half a documen
   assert.equal(await response.text(), "");
 });
 
-test("approval proof: without a token from Vercel nothing is sent",async (t) => {
+test("without a credential for the active release nothing is sent", async (t) => {
   const service = fusion(t);
-  // Vercel's library would otherwise look for a developer's own project near this folder.
-  t.mock.method(process, "cwd", () => "/");
-  assert.equal((await removal()).status, 503);
+  const register = createVaultRoute("route-register", settingsFrom(stageEnvironment));
+  const send = () => register(assetPost(selection, { origin: stageOrigin }));
+  assert.equal((await removal()).status, 409);
+  assert.deepEqual(await (await send()).json(), { status: "retry", reason: "RPC_FAILURE" });
+  // A credential left by an earlier release is as good as none.
+  stageCredential(t);
+  const stale = createApprovalRemoval(settingsFrom({ ...stageEnvironment, FUSION_RELEASE: `${"f".repeat(40)}-9-1` }));
+  assert.equal((await stale(new Request(stageOrigin + "/api/local-approval-repair?hash=" + txHash,
+    { headers: { "sec-fetch-site": "same-origin" } }))).status, 409);
   assert.deepEqual(service.sent, []);
 });
 
@@ -284,7 +281,7 @@ test("automatic checks reject the legacy shape and send a marker a legacy write 
 
 test("only same-origin registrations with strict identities are forwarded to authenticated Fusion", async t => {
   const service = fusion(t);
-  const stageToken = vercelToken(t);
+  const stageToken = stageCredential(t);
   const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", APP_HOST: "127.0.0.1", BACKEND_URL: "http://127.0.0.1:3001" };
   service.reply = () => Response.json({ status: "retry", reason: "INDEXING" });
   for (const env of [splitEnvironment, demo, stageEnvironment]) {

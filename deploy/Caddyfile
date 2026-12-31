@@ -2,34 +2,32 @@
 	admin off
 	servers {
 		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
 	}
 }
 
-{$FUSION_API_HOST} {
+# The only public application route. Fusion itself has no hostname: the frontend's
+# server calls it on the private network with the release's service credential.
+{$FUSION_APP_HOST} {
 	bind ingress
-	reverse_proxy backend:3001
+	request_body {
+		max_size 6MB
+	}
+	# `web` is the frontend's address on the API network, the only one it listens on.
+	reverse_proxy web:3000 {
+		# The service credential is added behind this proxy, never accepted from a visitor.
+		header_up -Authorization
+	}
 }
 
 {$FUSION_RPC_HOST} {
 	bind ingress
+	request_body {
+		max_size 256KiB
+	}
 	reverse_proxy anvil:8546
-}
-
-# Fusion can only fetch the public Preview verification keys. The private
-# interface has no HTTPS listener, wallet routes or general outbound access.
-http://caddy:9081 {
-	bind jwks
-	@keys {
-		method GET
-		path /.well-known/jwks
-	}
-	handle @keys {
-		rewrite * /gil7788s-projects/.well-known/jwks?
-		reverse_proxy https://oidc.vercel.com {
-			method GET
-			header_up -*
-			header_up Host oidc.vercel.com
-		}
-	}
-	respond 404
 }

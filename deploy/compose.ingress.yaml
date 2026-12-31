@@ -2,18 +2,17 @@ services:
   caddy:
     # Caddy 2.11.9, multi-arch index digest. Update deliberately, never by tag.
     image: caddy@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
-    restart: unless-stopped
+    restart: "no"
     stop_grace_period: 30s
     networks:
       api:
-        aliases: [jwks]
       wallet:
         aliases: [ingress]
     ports:
       - "80:80"
       - "443:443"
     environment:
-      FUSION_API_HOST: ${STAGING_API_HOST:?set the public backend API hostname}
+      FUSION_APP_HOST: ${STAGING_APP_HOST:?set the public application hostname}
       FUSION_RPC_HOST: ${STAGING_RPC_HOST:?set the public wallet RPC hostname}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

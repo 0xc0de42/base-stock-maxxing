@@ -7,11 +7,11 @@ import { z } from "zod";
 import { composeOverride } from "../../scripts/deploy/staging-policy.mjs";
 import { restartOverride } from "../../scripts/deploy/staging-anvil-policy.mjs";
 import { MANUAL_RESTART_PATHS, anvilLifecycleViolations, deployToolingFiles, type LifecycleReason, type SourceKind } from "./anvil-lifecycle.mjs";
-import { fixture } from "./staging-fixture.mjs";
+import { RELEASE, fixture } from "./staging-fixture.mjs";
 import { renderStageCompose } from "./stage-compose.mjs";
 
-/** Anvil stays stopped after a crash or reboot; the services in its namespace keep restarting on their own. */
-const EXPECTED_RESTART = { anvil: "no", backend: "unless-stopped", reader: "unless-stopped", ponder: "unless-stopped", postgres: "unless-stopped", caddy: "unless-stopped" } as const;
+/** Nothing starts by itself: the boot coordinator orders every service behind its checks. */
+const EXPECTED_RESTART = { anvil: "no", backend: "no", frontend: "no", reader: "no", ponder: "no", postgres: "no", caddy: "no" } as const;
 const renderedServices = z.object({ services: z.record(z.string(), z.object({ restart: z.string().optional() }).passthrough()) });
 
 function restartPolicyProblems(config: unknown): string[] {
@@ -32,24 +32,25 @@ function renderedPolicy(override?: Parameters<typeof renderStageCompose>[1]["ove
   return restartPolicyProblems(JSON.parse(stdout));
 }
 
-test("the rendered staging stack never restarts Anvil automatically, while its dependents keep unless-stopped", () => {
+test("Docker never starts a service of the rendered staging stack on its own", () => {
   assert.deepEqual(renderedPolicy(), []);
   // What releases and the manual restart actually deploy: the same files plus their release.override.json.
   const image = "sha256:" + "b".repeat(64);
-  assert.deepEqual(renderedPolicy(composeOverride(fixture().before, image)), []);
-  assert.deepEqual(renderedPolicy(restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: image })), []);
+  assert.deepEqual(renderedPolicy(composeOverride(fixture().before, image, RELEASE)), []);
+  assert.deepEqual(renderedPolicy(restartOverride({ anvil: "sha256:" + "a".repeat(64), backend: image }, RELEASE)), []);
 });
 
 test("the restart policy check rejects any other policy, including an override that brings back unless-stopped", () => {
-  const services = (anvil: Record<string, string>) => ({ services: { anvil, backend: { restart: "unless-stopped" },
-    reader: { restart: "unless-stopped" }, ponder: { restart: "unless-stopped" }, postgres: { restart: "unless-stopped" }, caddy: { restart: "unless-stopped" } } });
+  const services = (anvil: Record<string, string>) => ({ services: { anvil, backend: { restart: "no" }, frontend: { restart: "no" },
+    reader: { restart: "no" }, ponder: { restart: "no" }, postgres: { restart: "no" }, caddy: { restart: "no" } } });
   for (const policy of ["unless-stopped", "always", "on-failure", "on-failure:3"])
     assert.deepEqual(restartPolicyProblems(services({ restart: policy })), [`anvil: restart ${JSON.stringify(policy)}, expected "no"`]);
   assert.deepEqual(restartPolicyProblems(services({})), ['anvil: restart unset, expected "no"']);
   assert.deepEqual(restartPolicyProblems({ services: { anvil: { restart: "no" } } }), [
-    'backend: restart unset, expected "unless-stopped"', 'reader: restart unset, expected "unless-stopped"', 'ponder: restart unset, expected "unless-stopped"',
-    'postgres: restart unset, expected "unless-stopped"', 'caddy: restart unset, expected "unless-stopped"']);
+    'backend: restart unset, expected "no"', 'frontend: restart unset, expected "no"', 'reader: restart unset, expected "no"', 'ponder: restart unset, expected "no"',
+    'postgres: restart unset, expected "no"', 'caddy: restart unset, expected "no"']);
   assert.deepEqual(renderedPolicy({ services: { anvil: { restart: "unless-stopped" } } }), ['anvil: restart "unless-stopped", expected "no"']);
+  assert.deepEqual(renderedPolicy({ services: { caddy: { restart: "unless-stopped" } } }), ['caddy: restart "unless-stopped", expected "no"']);
 });
 
 test("no workflow or deploy script outside the manual restart path stops, starts, restarts, recreates or removes Anvil", () => {
@@ -72,7 +73,7 @@ test("the manual restart script is exempt because it does change Anvil's lifecyc
 
 test("an Anvil command injected into the real release script is caught", () => {
   const source = readFileSync("scripts/deploy/staging-release.mts", "utf8");
-  for (const [from, to] of [["stop --timeout 90 backend reader ponder", "stop --timeout 90 backend reader ponder anvil"],
+  for (const [from, to] of [["stop --timeout 90 frontend backend reader ponder", "stop --timeout 90 frontend backend reader ponder anvil"],
     ["--force-recreate --wait --wait-timeout 300 reader ponder\\n", "--force-recreate --wait --wait-timeout 300 reader ponder anvil\\n"],
     ["up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder", "up -d --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder"]] as const) {
     assert.ok(source.includes(from), from);

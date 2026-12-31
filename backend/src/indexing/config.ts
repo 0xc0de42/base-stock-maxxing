@@ -1,10 +1,9 @@
-import { readFile } from "node:fs/promises";
-import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import { invalidIndexField } from "../../../packages/catalog-contracts/src/index-connections.js";
 import { decodeRuntime, type PublicRuntime } from "../../../packages/fusion-read/src/publicRuntime.js";
-import { fileSetting } from "../../../packages/fusion-read/src/serviceSettings.js";
-import { loadFusionHttpSettings, previewSettings, type FusionHttpSettings } from "../config/fusion.js";
+import { readServiceToken } from "../../../packages/fusion-read/src/serviceCredential.js";
+import { loadFusionHttpSettings, type FusionHttpSettings } from "../config/fusion.js";
 import { parseJson } from "../decode.js";
 import { hash } from "./model.js";
 import { parseConsumerSettings, type ConsumerSettings } from "./settings.js";
@@ -21,7 +20,6 @@ export interface ApplicationSettings {
   readonly http: FusionHttpSettings;
   readonly expected: ExpectedDeployment;
   readonly consumer: ConsumerSettings;
-  reloadPreview(): Promise<Result<void, SettingsError>>;
 }
 
 export type SettingsError = { code: "INVALID_SETTING"; field: string };
@@ -34,32 +32,6 @@ const binding = z.object({
   FUSION_MANIFEST_HASH: digest,
   FUSION_RUNTIME: z.string().max(1_048_576),
 });
-
-async function readPreview(path: string): Promise<Result<string[], SettingsError>> {
-  const failed = invalid("STAGE_DEPLOYMENT_IDS_FILE");
-  try {
-    const value = await readFile(path, { encoding: "utf8", signal: AbortSignal.timeout(3000) });
-    const parsed = previewSettings.shape.STAGE_DEPLOYMENT_IDS.safeParse(value.replace(/\r?\n$/, ""));
-    return parsed.success ? ok(parsed.data) : failed;
-  } catch (cause) {
-    if (cause instanceof Error && ("code" in cause || cause.name === "AbortError")) return failed;
-    throw cause;
-  }
-}
-
-// Keep the old list in service until a complete replacement has been validated.
-// A later signal wins even if an earlier read completes out of order.
-function previewReload(config: FusionHttpSettings, file: Option<string>): ApplicationSettings["reloadPreview"] {
-  let revision = 0;
-  return async () => {
-    if (config.APP_ENV !== "stage" || file.kind === "none") return invalid("STAGE_DEPLOYMENT_IDS_FILE");
-    const pending = ++revision;
-    const next = await readPreview(file.value);
-    if (next.kind === "error") return next;
-    if (pending === revision) config.STAGE_DEPLOYMENT_IDS = next.value;
-    return ok(undefined);
-  };
-}
 
 /** Split only the known index fields. The HTTP schema strictly rejects any other environment variable. */
 export async function loadApplicationSettings(input: unknown): Promise<Result<ApplicationSettings, SettingsError>> {
@@ -81,7 +53,6 @@ export async function loadApplicationSettings(input: unknown): Promise<Result<Ap
     FUSION_DEPLOYMENT_HASH,
     FUSION_MANIFEST_HASH,
     FUSION_RUNTIME,
-    STAGE_DEPLOYMENT_IDS_FILE,
     ...http
   } = environment.data;
   const connection = parseConsumerSettings({
@@ -119,18 +90,11 @@ export async function loadApplicationSettings(input: unknown): Promise<Result<Ap
   )
     return invalid("FUSION_RUNTIME");
 
-  let file: Option<string> = none();
-  if (http.APP_ENV === "stage") {
-    const path = fileSetting.safeParse(STAGE_DEPLOYMENT_IDS_FILE);
-    if (!path.success || "STAGE_DEPLOYMENT_IDS" in http) return invalid("STAGE_DEPLOYMENT_IDS_FILE");
-    const ids = await readPreview(path.data);
-    if (ids.kind === "error") return ids;
-    file = some(path.data);
-    http.STAGE_DEPLOYMENT_IDS = ids.value.join(",");
-  } else if (STAGE_DEPLOYMENT_IDS_FILE !== undefined) return invalid("STAGE_DEPLOYMENT_IDS_FILE");
-
   const config = loadFusionHttpSettings(http);
   if (config.kind === "error") return invalid(config.error.field);
+  // A staging API that could not authenticate anyone must not start.
+  if (config.value.APP_ENV === "stage" && (await readServiceToken(config.value)).kind === "error")
+    return invalid("SERVICE_CREDENTIAL_FILE");
   return ok({
     consumer: connection.value,
     http: config.value,
@@ -141,6 +105,5 @@ export async function loadApplicationSettings(input: unknown): Promise<Result<Ap
       deploymentHash: expected.data.FUSION_DEPLOYMENT_HASH,
       manifestHash: expected.data.FUSION_MANIFEST_HASH,
     },
-    reloadPreview: previewReload(config.value, file),
   });
 }

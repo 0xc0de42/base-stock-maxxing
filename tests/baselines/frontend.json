@@ -803,7 +803,7 @@
     },
     {
       "file": "fusion-routes.test",
-      "name": "approval proof: Fusion is asked once for at most 14 seconds, with the token from Vercel",
+      "name": "approval proof: Fusion is asked once for at most 14 seconds, with the release's credential",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -811,13 +811,6 @@
     {
       "file": "fusion-routes.test",
       "name": "approval proof: nothing but the proof of this approval releases it",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fusion-routes.test",
-      "name": "approval proof: without a token from Vercel nothing is sent",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -874,6 +867,13 @@
     {
       "file": "fusion-routes.test",
       "name": "registration never retries or asserts no submission after a lost reply",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-routes.test",
+      "name": "without a credential for the active release nothing is sent",
       "nesting": 0,
       "skip": false,
       "todo": false

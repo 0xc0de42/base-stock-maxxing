@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import type { JsonRpcProvider } from "ethers";
 import { err, none, ok, some, type Option } from "@fusion/catalog-contracts";
 import {
@@ -17,6 +20,7 @@ import { topUpPlan } from "../../../scripts/demo/batch/top-up";
 import { batchEndpoint, STAGING_APP_ORIGIN } from "../../../scripts/demo/batch/endpoints";
 import { namedSlot } from "../../../scripts/demo/batch/slots";
 import { runBatch, type BatchDependencies } from "../../../scripts/demo/batch/driver";
+import { createLocalRpcQueue } from "../../../scripts/demo/local-rpc.cts";
 import { holdRunLock } from "../../../scripts/demo/run-lock";
 import { indexedSlot } from "../../../scripts/demo/showcase";
 import { demoPortfolio } from "../../../scripts/demo/portfolio";
@@ -172,6 +176,7 @@ test("batch endpoints accept loopback presets and only the configured staging al
   const remote = batchEndpoint(staging);
   assert(remote.kind === "ok" && remote.value.kind === "staging");
   assert.equal(remote.value.wallet, "https://rpc-stg.example.com");
+  assert.equal(remote.value.rpc, "http://127.0.0.1:8545", "submissions are paused at the private RPC, never at the public one");
   for (const env of [
     { ...local, FRONTEND_URL: "http://localhost:34177" },
     { ...local, RPC_URL: "https://rpc.example.com" },
@@ -409,6 +414,103 @@ test("an interrupted step continues from its journal, at most three attempts, an
   const stopped = batch({ originals: ["interrupted"] }, () => { process.emit("SIGTERM"); });
   assert.deepEqual(await stopped.run(), { ...failure, phase: "funded", code: "BATCH_INTERRUPTED" });
   assert.deepEqual(stopped.calls, ["originals"], "a stopped batch does not retry");
+});
+
+/** The staging environment, with the real private queue server where the batch expects Anvil's. */
+async function staging(t: test.TestContext) {
+  const queue = createLocalRpcQueue(1, { postWriteDelayMs: 0, readConcurrency: 1 });
+  const root = mkdtempSync(join(tmpdir(), "fusion-batch-")), saved = { ...process.env };
+  let holds = 0;
+  queue.server.on("request", () => { holds++; });
+  queue.server.listen(0, "127.0.0.1");
+  await once(queue.server, "listening");
+  t.after(() => {
+    process.env = saved;
+    queue.server.close();
+    queue.server.closeAllConnections();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const address = queue.server.address();
+  assert(address && typeof address !== "string");
+  Object.assign(process.env, { ENV: "STAGING", APP_ENV: "stage", RPC_URL: "http://127.0.0.1:" + address.port,
+    FRONTEND_URL: STAGING_APP_ORIGIN, DEMO_WALLET_RPC_ORIGIN: "https://rpc-stg.example.com" });
+  const open = () => {
+    const admitted = queue.walletGate.admit();
+    if (admitted.kind === "some") admitted.value();
+    return admitted.kind === "some";
+  };
+  const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
+  const writes: string[] = [];
+  const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+    retryDelayMs: 0, now: () => new Date(), async manifest() { return report; },
+    async topUp() { assert.equal(open(), false); writes.push("top-up"); return evidence; },
+    async run(file) { assert.equal(open(), false); writes.push(file === "curated.cjs" ? "curated" : "originals"); return ok(undefined); } };
+  return { queue, root, deps, writes, report, open, holds: () => holds, async reopened() {
+    for (let attempt = 0; !open(); attempt++) {
+      assert(attempt < 500, "public submissions are open again");
+      await delay(10);
+    }
+  } };
+}
+
+test("a staging batch pauses public submissions from before its first write until its last phase ends", async t => {
+  const f = await staging(t);
+  const inFlight = f.queue.walletGate.admit();
+  assert(inFlight.kind === "some");
+  const arrived = once(f.queue.server, "request");
+  const first = runBatch({ ...f.deps, async run() { f.writes.push("originals"); return err("failed"); } });
+  await arrived;
+  await delay(50);
+  assert.equal(f.open(), false, "new submissions are refused while the last one settles");
+  assert.equal(existsSync(batchPaths(f.root, sha).journal), false, "nothing is reserved before that");
+  inFlight.value();
+  assert.deepEqual(await first, { check: "demo-batch", status: "failed", sha, phase: "funded", code: "BATCH_ORIGINALS_FAILED", manifest: f.report });
+  await f.reopened();
+
+  const stopped = await runBatch({ ...f.deps, async run() { process.emit("SIGTERM"); return err("stopped"); } });
+  assert(stopped.status === "failed" && stopped.code === "BATCH_INTERRUPTED");
+  await f.reopened();
+
+  const resumed = await runBatch({ ...f.deps, async manifest() { await f.reopened(); return f.report; } });
+  assert.equal(resumed.status, "complete", "the manifest is written with submissions open again");
+  assert.deepEqual(f.writes, ["top-up", "originals", "originals", "curated"]);
+  assert.equal(f.holds(), 3);
+  assert.equal((await runBatch(f.deps)).status, "complete");
+  assert.equal(f.holds(), 3, "a completed batch does not pause anyone");
+});
+
+test("a staging batch that cannot pause submissions, or loses the pause, writes nothing more", async t => {
+  const f = await staging(t);
+  const refused = { check: "demo-batch", status: "failed", sha, phase: "unreserved", manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } };
+  const older = http.createServer((_, response) => { response.writeHead(405).end("Expected an RPC POST"); });
+  older.listen(0, "127.0.0.1");
+  await once(older, "listening");
+  t.after(() => { older.close(); });
+  const address = older.address(), rpc = process.env.RPC_URL;
+  assert(address && typeof address !== "string");
+  process.env.RPC_URL = "http://127.0.0.1:" + address.port;
+  assert.deepEqual(await runBatch(f.deps), { ...refused, code: "BATCH_WALLET_GATE_UNAVAILABLE" });
+
+  process.env.RPC_URL = rpc;
+  const inFlight = f.queue.walletGate.admit();
+  assert(inFlight.kind === "some");
+  const arrived = once(f.queue.server, "request");
+  const waiting = runBatch(f.deps);
+  await arrived;
+  process.emit("SIGTERM");
+  assert.deepEqual(await waiting, { ...refused, code: "BATCH_INTERRUPTED" });
+  await f.reopened();
+  inFlight.value();
+  assert.deepEqual(f.writes, []);
+  assert.equal(existsSync(batchPaths(f.root, sha).dir), false);
+
+  const lost = await runBatch({ ...f.deps, async run(_file, _args, control) {
+    f.queue.walletGate.disconnect();
+    await once(control.signal, "abort", { signal: AbortSignal.timeout(5000) });
+    return err("stopped");
+  } });
+  assert.deepEqual(lost, { check: "demo-batch", status: "failed", sha, phase: "funded", code: "BATCH_WALLET_GATE_LOST", manifest: f.report });
+  assert.deepEqual(f.writes, ["top-up"]);
 });
 
 test("a second batch is refused while one runs, and an unproven lock has its own code", async () => {

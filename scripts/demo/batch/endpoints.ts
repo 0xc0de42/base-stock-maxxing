@@ -1,15 +1,16 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 
-/** The stable staging frontend alias (scripts/deploy/staging-policy.mts APP_ORIGIN; a CI test keeps them equal). */
-export const STAGING_APP_ORIGIN = "https://fusion-stg.vercel.app";
+/** The public staging application (scripts/deploy/staging-policy.mts APP_ORIGIN; a CI test keeps them equal). */
+export const STAGING_APP_ORIGIN = "https://fusion.jitterlabs.xyz";
 
 /**
  * Where a batch reads the app configuration, artwork and simulations, and which
  * wallet RPC that app must advertise. Writes always go to the local RPC_URL.
+ * On staging, visitors can write too. `rpc` is that RPC_URL, where the batch pauses them.
  */
 export type BatchEndpoint =
   | { kind: "local"; origin: URL; wallet: string }
-  | { kind: "staging"; origin: URL; wallet: string };
+  | { kind: "staging"; origin: URL; wallet: string; rpc: string };
 
 function loopback(value: string | undefined): URL | undefined {
   if (!value || !/^http:\/\/127\.0\.0\.1:[0-9]{4,5}$/.test(value)) return undefined;
@@ -32,7 +33,7 @@ export function batchEndpoint(env: Readonly<Record<string, string | undefined>>)
     const wallet = httpsOrigin(env.DEMO_WALLET_RPC_ORIGIN);
     if (env.APP_ENV !== "stage" || env.FRONTEND_URL !== STAGING_APP_ORIGIN || !wallet || wallet.origin === STAGING_APP_ORIGIN)
       return err("BATCH_ENDPOINT_INVALID");
-    return ok({ kind: "staging", origin: new URL(STAGING_APP_ORIGIN), wallet: wallet.origin });
+    return ok({ kind: "staging", origin: new URL(STAGING_APP_ORIGIN), wallet: wallet.origin, rpc: rpc.origin });
   }
   if (env.APP_ENV === "dev" && env.FRONTEND_URL === "http://frontend:3000") {
     if (rpc.origin !== "http://127.0.0.1:8545" || env.WALLET_RPC_URL !== "http://127.0.0.1:8546" ||

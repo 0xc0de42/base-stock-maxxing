@@ -127,7 +127,9 @@ test("the Fusion client refuses wrong permissions, stale readiness and ambiguous
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, "operations");
   const socket = join(directory, "fork.sock");
-  await mkdir(directory, { mode: 0o750 });
+  await mkdir(directory);
+  // The client requires this exact mode, which mkdir alone cannot guarantee under a stricter umask.
+  await chmod(directory, 0o750);
   const client = forkClient("dev", root);
   let requests = 0;
   const listener = createServer((req, res) => {

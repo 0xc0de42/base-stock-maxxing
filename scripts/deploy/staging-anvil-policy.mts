@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { decodeRuntime, type PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
-import { HOST_ROOT, APPLICATIONS, externalVolumes, imageDigest, releasePath, revision, transactionId, verifyTopology, type Snapshot,
+import { HOST_ROOT, APPLICATIONS, applicationOverrides, externalVolumes, imageDigest, releasePath, revision, transactionId, verifyTopology, type Snapshot,
   type Container, type DeployError, type JsonObject } from "./staging-policy.mjs";
 
 /** `recover` starts a stopped Anvil or re-attaches detached dependents; staging-anvil-recover-policy.mts decides which. */
@@ -127,11 +127,9 @@ export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> 
 }
 
 /** Compose merge override for the restarted runtime: pinned local images and the existing named volumes. */
-export function restartOverride(images: RestartPlan["images"]): JsonObject {
-  const app = (image: string) => ({ image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } });
+export function restartOverride(images: RestartPlan["images"], release: string): JsonObject {
   return {
-    services: { anvil: { image: images.anvil, pull_policy: "never" }, ...Object.fromEntries(APPLICATIONS.map(service => [service, app(images.backend)])),
-      caddy: { pull_policy: "never" } },
+    services: { anvil: { image: images.anvil, pull_policy: "never" }, ...applicationOverrides(images.backend, release), caddy: { pull_policy: "never" } },
     volumes: externalVolumes(),
   };
 }
@@ -140,7 +138,7 @@ const quantity = z.string().regex(/^0x(?:0|[1-9a-f][0-9a-f]*)$/);
 const hash = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value.toLowerCase());
 const account = z.object({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/).transform(value => value.toLowerCase()),
   eth: quantity, usdc: z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform(value => value.toLowerCase()) });
-const anvilStateSchema = z.object({
+export const anvilStateSchema = z.object({
   chainId: z.literal("0x7a69"),
   head: z.object({ number: quantity, hash }),
   pinHash: hash,

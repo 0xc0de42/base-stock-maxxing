@@ -208,7 +208,11 @@ async function main() {
           console.error("Cannot start the indexed demo RPC listener.");
           node.kill("SIGTERM");
         });
-        node.once("close", () => server.close());
+        node.once("close", () => {
+          server.close();
+          // A held gate is an open request and would keep this process running.
+          queue.walletGate.disconnect();
+        });
         if (indexed && (profile === "demo" || profile === "dev" || profile === "stage")) {
           server.once("listening", () => {
             const deployment = {

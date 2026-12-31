@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { Wallet } from "ethers";
 import { z } from "zod";
+import { ok } from "../../packages/catalog-contracts/src/result.js";
 import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
 import { anvilSettings } from "../../scripts/demo/anvil-settings.cts";
 import { createLocalRpcQueue } from "../../scripts/demo/local-rpc.cts";
+import { holdWalletGate } from "../../scripts/demo/wallet-gate.cts";
 import { startWalletListener } from "../../scripts/demo/wallet-listener.cts";
 import { checkBackendHealth, type ForkProfile } from "../../scripts/demo/wallet-transport.cts";
 
@@ -417,8 +422,9 @@ test("the shared rolling budget counts batch members, excludes OPTIONS and reser
 });
 
 test("an idle dev fork admits a bounded confirmation burst and refills ten operations per second", async (t) => {
-  const f = await fixture(t, true, "dev");
+  // Freeze the clock before the token bucket records its first refill time.
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const f = await fixture(t, true, "dev");
   const batch = (size: number) => Array.from({ length: size }, (_, id) => ({ ...read, id }));
   t.mock.timers.tick(180_000);
   for (let i = 0; i < 12; i++) assert.equal((await f.post(batch(80))).status, 200);
@@ -455,6 +461,150 @@ test("the thirteenth concurrent request fails before verification, private work 
   release.resolve();
   assert.equal((await internal).status, 200);
   assert((await Promise.all(calls)).every((response) => response.ok));
+});
+
+const never = new AbortController().signal;
+const paused = z.strictObject({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.number(), z.string()]),
+  error: z.strictObject({ code: z.literal(-32000), message: z.string().regex(/Nothing was submitted/) }),
+});
+
+async function held(rpcUrl: string) {
+  const gate = await holdWalletGate(rpcUrl, never);
+  assert(gate.kind === "ok");
+  return gate.value;
+}
+
+async function reopened(f: Awaited<ReturnType<typeof fixture>>, write: unknown) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const reply: unknown = await (await f.post(write)).json();
+    if (!paused.safeParse(reply).success) return assert.deepEqual(reply, { jsonrpc: "2.0", id: 1, result: word(9) });
+    await delay(10);
+  }
+  assert.fail("Public submissions stayed paused");
+}
+
+/** Leaves one submission unanswered at the node. */
+function stall(f: Awaited<ReturnType<typeof fixture>>, method: string) {
+  const sent = Promise.withResolvers<() => void>();
+  f.node.handle = (res, calls) => {
+    if (calls[0].method !== method) return false;
+    f.node.handle = () => false;
+    sent.resolve(() => res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: word(7) })));
+    return true;
+  };
+  return sent.promise;
+}
+
+test("a held gate refuses public submissions only, until its last holder releases it", async (t) => {
+  const f = await fixture(t);
+  const write = await signed();
+  const [first, second] = [await held(f.privateRpc), await held(f.privateRpc)];
+  const refused = await post(f.url, { ...write, id: "w-1" }, { origin: explorer });
+  assert.equal(refused.status, 200);
+  assert.equal(refused.headers.get("access-control-allow-origin"), explorer);
+  assert.equal(paused.parse(await refused.json()).id, "w-1");
+  assert.equal(f.calls.length, 0);
+
+  assert.equal((await f.post(read)).status, 200);
+  assert.equal((await f.post([read, { ...read, id: 2 }])).status, 200);
+  assert.equal((await post(f.privateRpc, write)).status, 200);
+  assert.equal((await f.queue.enqueueWallet({ kind: "register" }, never, async () => ok("registered"))).kind, "ok");
+  assert.equal(f.calls.filter((c) => c.method === write.method).length, 1);
+
+  first.release();
+  await once(first.signal, "abort", { signal: AbortSignal.timeout(5000) });
+  await delay(50);
+  paused.parse(await (await f.post(write)).json());
+  second.release();
+  await reopened(f, write);
+
+  // A web page can reach a published development port, but its preflight does not allow this request.
+  const preflight = await fetch(f.privateRpc + "/wallet-gate", { method: "OPTIONS", headers: { origin: "https://other.invalid" } });
+  assert.equal(preflight.headers.get("access-control-allow-methods"), "POST, OPTIONS");
+});
+
+test("the gate is granted only after a submission in flight has settled, even if its wallet left", async (t) => {
+  const f = await fixture(t);
+  const write = await signed();
+  const sent = stall(f, write.method);
+  const cancel = new AbortController();
+  const pending = post(f.url, write, {}, cancel.signal);
+  const answer = await sent;
+  cancel.abort();
+  await assert.rejects(pending, /abort/i);
+
+  let granted = false;
+  const arrived = once(f.queue.server, "request");
+  const waiting = held(f.privateRpc).then((gate) => {
+    granted = true;
+    return gate;
+  });
+  await arrived;
+  paused.parse(await (await f.post(await signed())).json());
+  await delay(100);
+  assert.equal(granted, false);
+  answer();
+  const gate = await waiting;
+  assert.equal(f.calls.filter((c) => c.method === write.method).length, 1);
+  gate.release();
+  await reopened(f, write);
+});
+
+test("a writer that stops or gives up while it waits leaves submissions open", async (t) => {
+  const f = await fixture(t);
+  const write = await signed();
+  const sent = stall(f, write.method);
+  const pending = f.post(write);
+  const answer = await sent;
+  assert.deepEqual(await holdWalletGate(f.privateRpc, never, 50), { kind: "error", error: "UNAVAILABLE" });
+  const stop = new AbortController();
+  const arrived = once(f.queue.server, "request");
+  const waiting = holdWalletGate(f.privateRpc, stop.signal);
+  await arrived;
+  stop.abort();
+  assert.deepEqual(await waiting, { kind: "error", error: "STOPPED" });
+  assert.deepEqual(await holdWalletGate(f.privateRpc, stop.signal), { kind: "error", error: "STOPPED" });
+  answer();
+  assert.equal((await pending).status, 200);
+  await reopened(f, write);
+});
+
+test("a writer killed by force reopens submissions", async (t) => {
+  const f = await fixture(t);
+  const write = await signed();
+  const root = await mkdtemp(join(tmpdir(), "fusion-gate-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = join(root, "writer.cjs");
+  await writeFile(
+    script,
+    `const { holdWalletGate } = require(${JSON.stringify(resolve("scripts/demo/wallet-gate.cts"))});
+holdWalletGate(process.argv[2], new AbortController().signal).then(gate => console.log(gate.kind));`,
+  );
+  const writer = spawn(process.execPath, ["--import", pathToFileURL(resolve("scripts/register.mjs")).href, script, f.privateRpc], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => writer.kill("SIGKILL"));
+  const [output] = await once(writer.stdout, "data", { signal: AbortSignal.timeout(20_000) });
+  assert.equal(String(output), "ok\n");
+  paused.parse(await (await f.post(write)).json());
+  const ended = once(writer, "exit");
+  writer.kill("SIGKILL");
+  assert.deepEqual(await ended, [null, "SIGKILL"]);
+  await reopened(f, write);
+});
+
+test("a stopping Anvil drops its holders, so its server closes and the writer learns of it", async (t) => {
+  const f = await fixture(t);
+  const gate = await held(f.privateRpc);
+  assert.equal(gate.signal.aborted, false);
+  const lost = once(gate.signal, "abort", { signal: AbortSignal.timeout(5000) });
+  const closed = once(f.queue.server, "close", { signal: AbortSignal.timeout(5000) });
+  f.queue.server.close();
+  f.queue.walletGate.disconnect();
+  await Promise.all([lost, closed]);
+  assert.deepEqual(await holdWalletGate(f.privateRpc, never), { kind: "error", error: "UNAVAILABLE" });
 });
 
 test("disconnect after submission holds the barrier through the reply and never repeats the write", async (t) => {

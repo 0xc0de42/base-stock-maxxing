@@ -15,7 +15,8 @@ const signed = z.strictObject({
   method: z.literal("eth_sendRawTransaction"),
   params: z.tuple([z.string().regex(/^0x(?:[a-fA-F0-9]{2})+$/)]),
 });
-type WalletCall = RpcRequest & { kind: "read" | "submit" };
+type SubmissionId = z.infer<typeof signed>["id"];
+type WalletCall = RpcRequest & ({ kind: "read" } | { kind: "submit"; id: SubmissionId });
 
 function parseWalletCall(input: unknown): Result<WalletCall, "INVALID_REQUEST"> {
   const write = signed.safeParse(input);
@@ -28,7 +29,8 @@ function parseWalletCall(input: unknown): Result<WalletCall, "INVALID_REQUEST"> 
     const tx = Transaction.from(raw);
     if (tx.chainId !== 31337n || !tx.isSigned() || !tx.from || tx.serialized !== raw.toLowerCase())
       return err("INVALID_REQUEST");
-    return ok({ kind: "submit", body: JSON.stringify(write.data), ids: new Set([write.data.id]), batch: false });
+    const { id } = write.data;
+    return ok({ kind: "submit", id, body: JSON.stringify(write.data), ids: new Set([id]), batch: false });
   } catch {
     return err("INVALID_REQUEST");
   }
@@ -37,6 +39,13 @@ function parseWalletCall(input: unknown): Result<WalletCall, "INVALID_REQUEST"> 
 function fail(res: ServerResponse, status: number) {
   if (res.destroyed || res.writableEnded) return;
   res.writeHead(status, { connection: "close" }).end(JSON.stringify({ code: "WALLET_RPC_REJECTED" }));
+}
+
+/** A regular JSON-RPC error, so that the wallet shows the reason and does not retry on its own. */
+function pause(res: ServerResponse, id: SubmissionId) {
+  if (res.destroyed || res.writableEnded) return;
+  const message = "Demo data is being added. Nothing was submitted. Try again in a few minutes.";
+  res.writeHead(200).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }));
 }
 
 function reject(
@@ -94,6 +103,20 @@ async function forward(
     if (reply.kind === "error") return reply;
     return matchesResponse(call, reply.value.parsed) ? ok(reply.value.body) : err("UPSTREAM_UNAVAILABLE" as const);
   });
+}
+
+/**
+ * A submission counts as admitted until it has settled at the node, which can be after its caller
+ * was answered or disconnected. A writer that closes the gate waits for exactly that.
+ */
+async function submit(queue: LocalRpcQueue, send: () => ReturnType<typeof forward>) {
+  const settled = queue.walletGate.admit();
+  if (settled.kind === "none") return err("PAUSED" as const);
+  try {
+    return await send();
+  } finally {
+    settled.value();
+  }
 }
 
 function walletBudget(profile: ForkProfile): (count: number) => boolean {
@@ -169,7 +192,15 @@ function walletListener(fork: WalletFork, queue: LocalRpcQueue, binding: WalletB
       if (!admit(Array.isArray(value) ? Math.max(1, value.length) : 1)) return fail(res, 429);
       const call = parseWalletCall(value);
       if (call.kind === "error") return fail(res, 400);
-      const reply = await forward(fork, queue, binding, call.value, cancel.signal);
+      const request = call.value;
+      const send = () => forward(fork, queue, binding, request, cancel.signal);
+      if (request.kind === "submit") {
+        const reply = await submit(queue, send);
+        if (reply.kind === "error") return reply.error === "PAUSED" ? pause(res, request.id) : reject(res, reply.error);
+        if (!cancel.signal.aborted) res.writeHead(200).end(reply.value);
+        return;
+      }
+      const reply = await send();
       if (reply.kind === "error") return reject(res, reply.error);
       if (!cancel.signal.aborted) res.writeHead(200).end(reply.value);
     } catch (cause) {

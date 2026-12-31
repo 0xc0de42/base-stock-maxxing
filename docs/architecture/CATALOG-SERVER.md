@@ -10,12 +10,11 @@ The API has no blockchain RPC client, signer or node credentials.
 ## Request boundary
 
 The browser calls same-origin Next routes. The [service client](../../frontend/src/fusion/catalog/service.ts)
-adds the local service credential in development or a Preview identity in
+adds the local service credential in development or the
+[active release's credential](LIGHTSAIL-DEPLOYMENT.md#service-credential) in
 staging. Fusion [authenticates](../../backend/src/http/auth.ts) a single
-Bearer credential before reading a body. Preview validation requires the
-configured issuer and audience, RS256, expiry, issue time, subject, owner,
-project, Preview environment and an authorized deployment ID. In staging
-Caddy exposes only the issuer's public keys on its private interface.
+Bearer credential before reading a body. In staging it also checks the
+credential's environment, release and expiry on every request.
 
 The [product router](../../backend/src/http/routes/product.ts) accepts the
 following operations. It rejects cross-site requests and conflicting origins.
@@ -81,11 +80,10 @@ progress resumes from PostgreSQL.
 The [logger](../../backend/src/config/logger.ts) writes structured events.
 Use `LOG_LEVEL` of `debug`, `info` (default), `warn` or `error`. Look for
 `fusion.settings`, `fusion.start`, `fusion.listening`, `fusion.status.disabled`,
-`fusion.index.worker`, `fusion.index.pool`, `fusion.oidc.reject`,
+`fusion.index.worker`, `fusion.index.pool`, `fusion.credential.reject`,
 `fusion.http.unexpected`, `fusion.shutdown` and `fusion.unexpected`.
-Staging consumes `fusion.preview.reloaded` after an atomic ID file update
-and SIGHUP. `fusion.preview.rejected` leaves the previous validated list
-active. Keep tokens, SQL parameters, credentials and operator records
+In staging `fusion.credential.reject` names why the credential file was
+refused. Keep tokens, SQL parameters, credentials and operator records
 out of logs.
 
 ## Read-only POST /api/rpc
@@ -120,6 +118,8 @@ one every 100 ms up to that limit. This accommodates the reads for review,
 approval, confirmation and the local settlement audit in a single burst.
 Each batch member counts. Frontend reads and direct wallet submissions share
 the budget. The runtime selects the profile when it starts the listener.
+While a staging demo batch writes, the listener answers each submission with a
+JSON-RPC error and doesn't send it. [Reads continue](FORK-RUNTIME.md#pausing-public-submissions).
 Responses use `Cache-Control: no-store`. Every request ID must have exactly one
 reply, in any order, with either a result or a JSON-RPC error. Valid replies
 preserve simulation revert data and null receipts. A timeout or null receipt

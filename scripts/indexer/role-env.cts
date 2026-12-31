@@ -29,9 +29,8 @@ const inputs = {
     "CATALOG_PORT",
     "CATALOG_SHUTDOWN_TIMEOUT_MS",
     "LOG_LEVEL",
-    "VERCEL_OWNER_ID",
-    "VERCEL_PROJECT_ID",
-    "STAGE_DEPLOYMENT_IDS_FILE",
+    "SERVICE_CREDENTIAL_FILE",
+    "FUSION_RELEASE",
   ],
   frontend: [
     ...common,

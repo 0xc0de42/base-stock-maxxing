@@ -28,15 +28,6 @@ async function main() {
     return;
   }
   logger.info("fusion.listening", { profile: settings.http.APP_ENV, port: settings.http.CATALOG_PORT });
-  process.on("SIGHUP", () => {
-    settings
-      .reloadPreview()
-      .then((result) => {
-        if (result.kind === "error") logger.warn("fusion.preview.rejected", result.error);
-        else logger.info("fusion.preview.reloaded");
-      })
-      .catch(fatal);
-  });
   const api = started.value;
   function stop() {
     api

@@ -123,10 +123,14 @@ async function seed() {
 
 // Use the isolated Caddy CA and the public host names to exercise both TLS
 // routes inside the fixture network, without exposing a port on the host.
+// The application's health route also proves its credential for the private API.
 async function checkIngress(ca: string) {
   assert.ok(stage);
-  for (const role of ["rpc", "api"]) {
-    const host = role + "-stage.example.com";
+  for (const [role, host, path] of [
+    ["rpc", "rpc-stage.example.com", "/"],
+    ["config", "stage.example.com", "/api/config"],
+    ["health", "stage.example.com", "/api/v1/health"],
+  ]) {
     const wallet = role === "rpc";
     const message = { id: 1, jsonrpc: "2.0", method: "eth_chainId", params: [] };
     const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
@@ -137,7 +141,7 @@ async function checkIngress(ca: string) {
           ca,
           method: wallet ? "POST" : "GET",
           headers: { host, "content-type": "application/json" },
-          path: wallet ? "/" : "/api/v1/runtime",
+          path,
           signal: AbortSignal.timeout(15_000),
         },
         resolve,
@@ -147,8 +151,10 @@ async function checkIngress(ca: string) {
     });
     let body = "";
     for await (const chunk of response) body += chunk;
-    assert.equal(response.statusCode, wallet ? 200 : 401);
+    assert.equal(response.statusCode, 200);
     if (wallet) z.object({ result: z.literal("0x7a69") }).parse(JSON.parse(body));
+    if (role === "config") z.object({ configured: z.literal(true) }).parse(JSON.parse(body));
+    if (role === "health") z.object({ status: z.literal("ok") }).parse(JSON.parse(body));
     console.log(role, response.statusCode);
   }
 }

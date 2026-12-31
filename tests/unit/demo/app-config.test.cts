@@ -2,23 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { describeAppConfigError, networkCause, readAppConfig } from "../../../scripts/demo/batch/app-config";
 
-const origin = new URL("https://fusion-stg.vercel.app");
+const origin = new URL("https://fusion.jitterlabs.xyz");
 const answer = (response: Response): typeof fetch => async () => response;
 const failing = (error: unknown): typeof fetch => async () => { throw error; };
 
-test("a redirect to the Vercel login is reported as deployment protection, without the redirect URL", async () => {
+test("a redirect is reported with its status and without the redirect URL", async () => {
   const result = await readAppConfig(origin, answer(new Response(null, { status: 302,
-    headers: { location: "https://vercel.com/sso-api?url=https%3A%2F%2Ffusion-stg.vercel.app%2Fapi%2Fconfig&nonce=secret" } })));
-  assert.deepEqual(result, { kind: "error", error: { code: "APP_CONFIG_REDIRECTED", status: 302, target: "vercel-sso" } });
+    headers: { location: "https://login.example.com/?nonce=secret" } })));
+  assert.deepEqual(result, { kind: "error", error: { code: "APP_CONFIG_REDIRECTED", status: 302 } });
   if (result.kind !== "error") return;
-  const message = describeAppConfigError(origin, result.error);
-  assert.match(message, /deployment protection/);
-  assert.doesNotMatch(message, /nonce|sso-api/);
+  assert.doesNotMatch(describeAppConfigError(origin, result.error), /nonce|login/);
 });
 
-test("other redirects and non-JSON answers keep their status", async () => {
-  assert.deepEqual(await readAppConfig(origin, answer(new Response(null, { status: 308, headers: { location: "/api/config/" } }))),
-    { kind: "error", error: { code: "APP_CONFIG_REDIRECTED", status: 308, target: "other" } });
+test("a non-JSON answer keeps its status", async () => {
   assert.deepEqual(await readAppConfig(origin, answer(new Response("<html>", { status: 502 }))),
     { kind: "error", error: { code: "APP_CONFIG_NOT_JSON", status: 502 } });
 });

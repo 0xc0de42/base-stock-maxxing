@@ -3,7 +3,7 @@ import { z } from "zod";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 
 export const REPORT_MARKER = "<!-- fusion-ci-report -->";
-export const STAGING_URL = "https://fusion-stg.vercel.app";
+export const STAGING_URL = "https://fusion.jitterlabs.xyz";
 
 export type Category = "be" | "fe" | "sc";
 export type RunKind = "pull_request" | "master" | "weekly" | "manual";
@@ -57,7 +57,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   step("be", "integration", "release-recovery", "Release failure and recovery contracts"),
   job("be", "image", "Linux deployment image"),
   job("be", "infrastructure", "Terraform validation"),
-  job("be", "deployment-access", "Vercel and Base archive access", masterOnly),
+  job("be", "deployment-access", "Base archive access", masterOnly),
   suite("fe", "frontend", "frontend:typecheck", "Frontend type check"),
   suite("fe", "frontend", "format:check:frontend", "Frontend format check"),
   suite("fe", "frontend", "lint:frontend", "Frontend lint"),
@@ -250,7 +250,7 @@ export function renderReport(inputs: ReportInputs): string {
     "",
     `${context}Tested commit [\`${inputs.sha.slice(0, 7)}\`](${commit}) · [Workflow run](${run})`,
     "",
-    `[fusion-stg](${STAGING_URL}) (staging, runs the latest master release)`,
+    `[Staging](${STAGING_URL}) (runs the latest master release)`,
     "",
     "| Area | Passed | Failed | Not run |",
     "| --- | --- | --- | --- |",

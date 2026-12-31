@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { ok } from "@fusion/catalog-contracts";
 import { batchPaths } from "../../../scripts/demo/batch/journal";
 import { runBatch } from "../../../scripts/demo/batch/driver";
 import { STAGING_APP_ORIGIN } from "../../../scripts/demo/batch/endpoints";
+import { createLocalRpcQueue } from "../../../scripts/demo/local-rpc.cts";
 import { populateRequest } from "../../../scripts/demo/populate-request";
 
 const sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
@@ -17,12 +19,23 @@ const dev = { ...local, APP_ENV: "dev", FRONTEND_URL: "http://frontend:3000", WA
 const staging = { ...local, ENV: "STAGING", APP_ENV: "stage", FRONTEND_URL: STAGING_APP_ORIGIN,
   DEMO_WALLET_RPC_ORIGIN: "https://rpc-stg.example.com" };
 
+/** A staging batch pauses public submissions on Anvil's private queue server before it starts anything. */
+async function privateQueue(t: test.TestContext): Promise<string> {
+  const { server } = createLocalRpcQueue(1, { postWriteDelayMs: 0, readConcurrency: 1 });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  return "http://127.0.0.1:" + address.port;
+}
+
 /** The arguments the batch driver really gives the bot, captured from a run without a chain. */
 async function botArguments(t: test.TestContext, root: string, env: Record<string, string>): Promise<string[]> {
   const saved = { ...process.env };
   t.after(() => { process.env = saved; });
   for (const key of ["ENV", "APP_ENV", "DEMO_WALLET_RPC_ORIGIN"]) delete process.env[key];
-  Object.assign(process.env, env);
+  Object.assign(process.env, env, env.ENV === "STAGING" && { RPC_URL: await privateQueue(t) });
   const provider = { getBlock: async () => ({ number: 100, hash }), send: async () => ({ instanceId: hash }) } as unknown as JsonRpcProvider;
   const calls: string[][] = [];
   await runBatch({ provider, root, sha, originals: 96, images: "/app/frontend/config/demo-images.json", curatedBundle: "curated.cjs", retryDelayMs: 0,

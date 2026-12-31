@@ -3,7 +3,6 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import type { Server } from "node:http";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
-import type { JWTVerifyGetKey } from "jose";
 import type { FusionHttpSettings } from "../config/fusion";
 import type { Logger } from "../config/logger";
 import { closeListeners, fusionListener } from "./listener";
@@ -21,7 +20,6 @@ export interface RunningFusion {
 interface FusionOptions {
   /** A per-profile directory. Defaults to the provisioned mounts in the Fusion container. */
   socketRoot?: string;
-  keys?: JWTVerifyGetKey;
 }
 
 type StartError = { code: "IDENTITY_UNAVAILABLE" | "API_LISTEN_FAILED" };
@@ -43,7 +41,7 @@ export async function startFusion(
   const root = options.socketRoot ?? "/run/fusion/" + config.APP_ENV;
   const sockets = new Map<StatusRole, string>();
   const groups = new Set<number>();
-  const publicServer = fusionListener(logger, productRoutes(config, handlers, logger, options.keys));
+  const publicServer = fusionListener(logger, productRoutes(config, handlers, logger));
   const servers = [publicServer];
   let closing: Promise<void> | undefined;
   const stop = () => (closing ??= closeListeners(servers, config.CATALOG_SHUTDOWN_TIMEOUT_MS));

@@ -171,6 +171,26 @@ SIGKILL leaves the files behind. Each run is a new container on a shared volume,
 
 For the last case, confirm that no runner is working on the volume, then remove the file. `flock` comes with util-linux, which the Debian image includes. Without it (macOS, for example) the lock files still exclude other runs, but a forced stop always needs that manual step. The volume must be local to one host.
 
+### Pausing public submissions
+
+On staging, visitors share the fork with the batch. The lock files don't stop them, so the batch also holds the wallet gate in `scripts/demo/wallet-gate.cts`. It takes the gate after its lock and before it reserves anything. It releases the gate when the last phase ends, before it writes the manifest. A completed batch and a local batch don't use the gate.
+
+The batch holds one open `PUT /wallet-gate` request on the private queue at 8545. It needs no credential, because only Anvil's network namespace reaches that port. The gate has three effects:
+
+- The restricted wallet listener on 8546 refuses new `eth_sendRawTransaction` calls at once. The wallet gets a JSON-RPC error saying that nothing was submitted.
+- The queue answers the request only after every submission it had already accepted has settled, including one whose wallet has disconnected. The batch waits at most two minutes.
+- Public reads, the batch's own writes on 8545 and private route registration continue.
+
+The gate lasts as long as that connection. If the job is killed or its container is removed, the kernel closes the connection and submissions reopen. There is no file or timer to clean up.
+
+| Code | Meaning |
+|---|---|
+| `BATCH_WALLET_GATE_UNAVAILABLE` | The gate was not granted. The run wrote nothing. Usually the running Anvil was started by a version without the gate; restart it with the current image. |
+| `BATCH_WALLET_GATE_LOST` | The connection ended during the batch, for example because Anvil stopped. The batch stops its runner as it does for SIGTERM. Run it again to continue. |
+| `BATCH_INTERRUPTED` | The batch was stopped, possibly while it waited for the gate. |
+
+A transaction that Anvil accepted earlier but could not mine, because its nonce is ahead, stays in Anvil's pool. It can still be mined during a batch.
+
 ### Fast seed stages
 
 1. Verify the AAPLc and MSFTc stock inputs at the pin before funding and

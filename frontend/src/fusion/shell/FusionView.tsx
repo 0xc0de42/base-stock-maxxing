@@ -434,6 +434,12 @@ export function FusionView({
         data-fusion-slides="page"
         className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-10 lg:pl-20 min-[1360px]:pl-5"
       >
+        {/* Only a test deployment gives wallets its own RPC address. The live build never does. */}
+        {wallet.localWalletRpc ? (
+          <p role="note" className="text-xs text-neutral-400">
+            {t("network.testFunds")}
+          </p>
+        ) : null}
         {snap?.live?.warnings.length ? (
           <div className="text-xs text-neutral-400">
             {snap.live.warnings.map((warning) => (

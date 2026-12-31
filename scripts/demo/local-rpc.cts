@@ -1,6 +1,7 @@
 import http = require("node:http");
 import { setTimeout as delay } from "node:timers/promises";
 import { err, none, some, type Option, type Result } from "@fusion/catalog-contracts";
+import { createWalletGate, walletGateRequest, type WalletGate } from "./wallet-gate.cts";
 
 const maxQueued = 128;
 const reservedPrivateSlots = 12;
@@ -128,6 +129,8 @@ type WalletWork = { kind: "verify" } | { kind: "forward"; body: string } | { kin
 type QueueError = "QUEUE_FULL" | "QUEUE_TIMEOUT";
 export interface LocalRpcQueue {
   server: http.Server;
+  /** Held through `server`, obeyed by the public wallet listener only. */
+  walletGate: WalletGate;
   // The recheck and the submission hold one barrier. Re-entering 8545 from
   // the recheck would deadlock the queue behind its own submission.
   enqueueWallet<T, E>(
@@ -206,7 +209,14 @@ export function createLocalRpcQueue(internalPort: number, policy: QueuePolicy): 
     });
   }
 
+  const walletGate = createWalletGate();
   const server = http.createServer({ headersTimeout: 10_000, requestTimeout: queueTimeoutMs }, (request, response) => {
+    // Without CORS headers: a page on a host that publishes this port must not close the gate.
+    if (request.method === walletGateRequest.method && request.url === walletGateRequest.path) {
+      request.resume();
+      walletGate.hold(response);
+      return;
+    }
     response.setHeader("access-control-allow-origin", "*");
     response.setHeader("access-control-allow-methods", "POST, OPTIONS");
     response.setHeader("access-control-allow-headers", "*");
@@ -265,7 +275,7 @@ export function createLocalRpcQueue(internalPort: number, policy: QueuePolicy): 
       void drain();
     });
   });
-  return { server, enqueueWallet };
+  return { server, walletGate, enqueueWallet };
 }
 
 export function createLocalRpcServer(internalPort: number, policy: QueuePolicy): http.Server {

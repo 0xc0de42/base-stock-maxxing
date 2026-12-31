@@ -440,7 +440,7 @@ jobs:
       - name: Release failure and recovery contracts
         id: release-recovery
         if: contains(fromJSON(needs.changes.outputs.groups), 'runtime')
-        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts tests/integration/staging-anvil.test.mts tests/integration/staging-populate.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts tests/integration/staging-anvil.test.mts tests/integration/staging-populate.test.mts tests/integration/host-runtime.test.mts tests/integration/staging-initialize.test.mts tests/integration/service-credential.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
       - name: Require evidence for every selected integration check
         id: verify
         env:
@@ -516,6 +516,8 @@ jobs:
           file: docker/Dockerfile
           platforms: linux/amd64
           push: false
+          build-args: |
+            NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN=https://fusion.jitterlabs.xyz
           tags: fusion-release:${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
@@ -523,7 +525,7 @@ jobs:
           outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
           cache-from: type=gha
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'type=gha,mode=min' || '' }}
-      - name: Verify the built image is the split backend release
+      - name: Verify the built image is the complete staging release
         run: |
           docker load --input "$RUNNER_TEMP/release-image.tar"
           test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
@@ -531,6 +533,9 @@ jobs:
             docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s "/app/backend/dist/$artifact"
           done
           docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -x /app/node_modules/.bin/ponder
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/host-runtime.mjs
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/frontend/.next/BUILD_ID
+          docker run --rm --network none --entrypoint grep "fusion-release:$GITHUB_SHA" -rqF https://fusion.jitterlabs.xyz /app/frontend/.next/static
           docker run --rm --network none --user 10002:10002 -e HOME=/tmp -w /app/contracts "fusion-release:$GITHUB_SHA" npm run compile
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.deploy == 'true'
@@ -548,45 +553,12 @@ jobs:
     timeout-minutes: 5
     steps:
       # No repository checkout, package installation or PR-provided code is
-      # executed in this job, which only verifies existing vendor bindings.
+      # executed in this job, which only verifies the existing archive binding.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Verify configured Vercel project
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-        run: |
-          node --input-type=module <<'NODE'
-          const required = ['VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID'];
-          const missing = required.filter(name => !process.env[name]?.trim());
-          if (missing.length) {
-            console.error('::error::Missing GitHub deployment bindings: ' + missing.join(', '));
-            process.exit(1);
-          }
-          const projectId = process.env.VERCEL_PROJECT_ID;
-          const teamId = process.env.VERCEL_ORG_ID;
-          if (!/^prj_[A-Za-z0-9]+$/.test(projectId) || !/^team_[A-Za-z0-9]+$/.test(teamId)) {
-            throw new Error('Invalid Vercel project/team identifier');
-          }
-          const response = await fetch('https://api.vercel.com/v9/projects/' + projectId + '?teamId=' + teamId, {
-            headers: { Authorization: 'Bearer ' + process.env.VERCEL_TOKEN },
-            redirect: 'error',
-            signal: AbortSignal.timeout(15000)
-          });
-          if (!response.ok) throw new Error('Vercel project access failed: HTTP ' + response.status);
-          const project = await response.json();
-          if (project.id !== projectId || project.name !== 'fusion' || project.rootDirectory !== 'frontend') {
-            throw new Error('Vercel project does not match the reviewed Fusion deployment');
-          }
-          console.log(JSON.stringify({ projectId: project.id, project: project.name, rootDirectory: project.rootDirectory,
-            framework: project.framework, nodeVersion: project.nodeVersion, productionBranch: project.link?.productionBranch,
-            automationCredentialConfigured: Object.values(project.protectionBypass || {}).some(value => value?.scope === 'automation-bypass') }));
-          NODE
       - name: Verify Base archive RPC access
-        if: ${{ !cancelled() }}
         env:
           BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
         run: |

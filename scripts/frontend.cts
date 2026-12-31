@@ -10,7 +10,8 @@ async function main() {
   const args = process.argv.slice(3);
   if (action !== "build") {
     const split = splitFrontend(process.env);
-    if (split.kind === "error" || split.value.APP_ENV === "stage" || args.length) {
+    // Staging runs only the build inside its verified image, never a development server.
+    if (split.kind === "error" || (split.value.APP_ENV === "stage" && action !== "start") || args.length) {
       console.error("frontend.start.failed INVALID_SPLIT_CONFIG");
       process.exitCode = 1;
       return;

@@ -5,14 +5,14 @@ import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { fixture } from "../ci/staging-fixture.mjs";
 import { appendBatch, populateBatch, recoverRelease, type Host } from "../../scripts/deploy/staging-release.mjs";
 
-function recorder(job: (body: string) => ReturnType<Host>, lastCompleted: Awaited<ReturnType<Host>> = ok('{"sha":null,"historyBounded":true}\n')) {
+function recorder(job: (body: string) => ReturnType<Host>, history: Awaited<ReturnType<Host>> = ok("bounded")) {
   const operations: Array<{ operation: string; body: string }> = [];
   const host: Host = async (body, operation) => {
     operations.push({ operation, body });
     const syntax = spawnSync("bash", ["-n"], { input: "set -euo pipefail\n" + body, encoding: "utf8", timeout: 5000 });
     assert.equal(syntax.status, 0, `Invalid shell syntax in ${operation}`);
     if (operation === "populate-demo-batch") return job(body);
-    if (operation === "last-completed-batch") return lastCompleted;
+    if (operation === "anvil-history-limit") return history;
     if (operation === "release-phase") return ok("committed\n");
     return ok("");
   };
@@ -60,7 +60,7 @@ test("a failed or unreachable batch job still releases the lease and returns a s
 const failedJob = JSON.stringify({ check: "demo-batch", status: "failed", sha: plan.sourceSha, phase: "funded", code: "BATCH_ORIGINALS_FAILED",
   manifest: { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } }) + "\n1\n";
 
-const batchOperations = ["last-completed-batch", "lease-demo-batch", "populate-demo-batch", "release-demo-batch-lease"];
+const batchOperations = ["anvil-history-limit", "lease-demo-batch", "populate-demo-batch", "release-demo-batch-lease"];
 
 function captureLog(t: test.TestContext) {
   const lines: string[] = [];
@@ -76,6 +76,14 @@ test("a failed batch fails its step, names the deployed release and touches only
   assert.match(lines.at(-1) ?? "", new RegExp(`^::error title=Demo batch failed::Staging is deployed at ${plan.sourceSha}\\.`));
 });
 
+test("a batch that cannot pause public submissions says how to get an Anvil that can", async t => {
+  const lines = captureLog(t);
+  const { host, operations } = recorder(async () => ok(failedJob.replace("BATCH_ORIGINALS_FAILED", "BATCH_WALLET_GATE_UNAVAILABLE")));
+  assert.deepEqual(await appendBatch(host, plan), err({ code: "DEMO_BATCH_FAILED", operation: "BATCH_WALLET_GATE_UNAVAILABLE" }));
+  assert.deepEqual(operations.map(item => item.operation), batchOperations, "the release never restarts Anvil itself");
+  assert.match(lines.at(-1) ?? "", /^::error title=Demo batch failed::.*Restart staging Anvil with reason version/);
+});
+
 test("a completed batch passes its step", async t => {
   const lines = captureLog(t);
   const { host } = recorder(async () => ok(complete + "\n0\n"));
@@ -83,68 +91,30 @@ test("a completed batch passes its step", async t => {
   assert.equal(JSON.parse(lines.at(-1) ?? "").status, "complete");
 });
 
-const since = "a".repeat(40);
-const lastCompleted = ok(JSON.stringify({ sha: since, historyBounded: true }) + "\n");
-
-test("a release without contract or demo changes skips the batch, says why and passes", async t => {
-  const lines = captureLog(t);
-  const { host, operations } = recorder(async () => assert.fail("no batch may run"), lastCompleted);
-  const compared: string[][] = [];
-  const result = await appendBatch(host, plan, async (base, head) => {
-    compared.push([base, head]);
-    return ok(["backend/src/indexing/main.ts", "frontend/src/app.tsx"]);
-  });
-  assert.deepEqual(result, ok(undefined));
-  assert.deepEqual(compared, [[since, plan.sourceSha]]);
-  assert.deepEqual(operations.map(item => item.operation), ["last-completed-batch"], "a skip takes no lease");
-  assert.match(operations[0].body, new RegExp("^docker exec '" + plan.before.containers.anvil.id + "' node "));
-  assert.deepEqual(JSON.parse(lines[0]), { check: "staging-populate", status: "skipped", sourceSha: plan.sourceSha, reason: "DEMO_UNCHANGED", since });
-  assert.match(lines[1], /^::notice title=Demo batch skipped::/);
-});
-
-test("a contract or demo change since the last completed batch runs one, and only a comparison can skip it", async t => {
-  const lines = captureLog(t);
-  const unavailable = err({ code: "DEPLOY_COMMAND_FAILED" });
-  for (const [completed, comparison, expected] of [
-    [lastCompleted, ok(["frontend/src/app.tsx", "scripts/demo/showcase.ts"]),
-      { reason: "DEMO_CHANGED", since, changedFiles: 1, examples: ["scripts/demo/showcase.ts"] }],
-    [ok('{"sha":null,"historyBounded":true}\n'), ok([]), { reason: "NO_COMPLETED_BATCH" }],
-    [unavailable, ok([]), { reason: "COMPLETED_BATCH_UNREADABLE", code: "DEPLOY_COMMAND_FAILED" }],
-    [ok("not json"), ok([]), { reason: "COMPLETED_BATCH_UNREADABLE", code: "COMPLETED_BATCH_INVALID" }],
-    [lastCompleted, unavailable, { reason: "COMMITS_NOT_COMPARABLE", since, code: "DEPLOY_COMMAND_FAILED" }],
-  ] as const) {
-    lines.length = 0;
-    const { host, operations } = recorder(async () => ok(complete + "\n0\n"), completed);
-    const compare = async () => comparison.kind === "ok" ? ok([...comparison.value]) : comparison;
-    assert.deepEqual(await appendBatch(host, plan, compare), ok(undefined));
-    assert.deepEqual(JSON.parse(lines[0]), { check: "staging-populate", status: "running", sourceSha: plan.sourceSha, ...expected });
-    assert.deepEqual(operations.map(item => item.operation), batchOperations);
-  }
-});
-
-test("no batch runs on an Anvil without a history limit, whatever changed", async t => {
-  const lines = captureLog(t);
-  for (const sha of [null, since]) {
-    lines.length = 0;
-    const { host, operations } = recorder(async () => assert.fail("no batch may run"), ok(JSON.stringify({ sha, historyBounded: false }) + "\n"));
-    assert.deepEqual(await appendBatch(host, plan, async () => ok(["scripts/demo/showcase.ts"])), ok(undefined));
-    assert.deepEqual(operations.map(item => item.operation), ["last-completed-batch"], "a skip takes no lease");
-    assert.equal(JSON.parse(lines[0]).reason, "ANVIL_HISTORY_UNBOUNDED");
-    assert.match(lines[1], /^::warning title=Demo batch skipped::/);
-  }
-});
-
-test("a failed batch does not hide the change from the next release", async t => {
+test("every deployed commit appends its own batch to the same fork, whatever changed", async t => {
   captureLog(t);
-  // Both releases compare with the same completed commit, so the second still sees the first one's demo change.
-  const changes = [["scripts/demo/showcase.ts"], ["scripts/demo/showcase.ts", "frontend/src/app.tsx"]];
-  let jobs = 0;
-  for (const files of changes) {
-    const { host } = recorder(async () => { jobs++; return ok(jobs === 1 ? failedJob : complete + "\n0\n"); }, lastCompleted);
-    const result = await appendBatch(host, plan, async base => { assert.equal(base, since); return ok(files); });
-    assert.equal(result.kind, jobs === 1 ? "error" : "ok");
+  for (const sourceSha of [plan.sourceSha, "7".repeat(40)]) {
+    const release = { ...plan, sourceSha };
+    const { host, operations } = recorder(async () => ok(complete.replace(plan.sourceSha, sourceSha) + "\n0\n"));
+    assert.deepEqual(await appendBatch(host, release), ok(undefined));
+    assert.deepEqual(operations.map(item => item.operation), batchOperations);
+    const job = operations.find(item => item.operation === "populate-demo-batch")?.body ?? "";
+    assert.match(job, new RegExp(`--batch '${sourceSha}'`));
+    assert.match(job, new RegExp(plan.before.containers.anvil.id));
   }
-  assert.equal(jobs, 2);
+});
+
+test("a population that cannot run safely is reported as blocked, apart from the deployment", async t => {
+  const lines = captureLog(t);
+  for (const [history, code] of [[ok("unbounded"), "ANVIL_HISTORY_UNBOUNDED"], [ok(""), "ANVIL_HISTORY_UNREADABLE"],
+    [err({ code: "DEPLOY_COMMAND_FAILED" }), "DEPLOY_COMMAND_FAILED"]] as const) {
+    lines.length = 0;
+    const { host, operations } = recorder(async () => assert.fail("no batch may run"), history);
+    assert.deepEqual(await appendBatch(host, plan), err({ code: "DEMO_BATCH_BLOCKED", operation: code }));
+    assert.deepEqual(operations.map(item => item.operation), ["anvil-history-limit"], "a blocked batch takes no lease");
+    assert.deepEqual(JSON.parse(lines[0]), { check: "staging-populate", status: "blocked", sourceSha: plan.sourceSha, code });
+    assert.match(lines[1], new RegExp(`^::error title=Demo batch blocked::Staging is deployed at ${plan.sourceSha}`));
+  }
 });
 
 test("populate refuses to start when the lease or committed phase is not available", async () => {
@@ -159,7 +129,7 @@ test("populate refuses to start when the lease or committed phase is not availab
 
 test("recovery of a committed release stops a leftover batch job before retiring the lease", async () => {
   const { host, operations } = recorder(async () => ok(""));
-  const result = await recoverRelease(host, plan, "dpl_candidate", "dpl_previous", async () => ok(undefined));
+  const result = await recoverRelease(host, plan);
   assert.equal(result.kind, "ok");
   const retire = operations.find(item => item.operation === "retire-completed-lease");
   assert(retire);

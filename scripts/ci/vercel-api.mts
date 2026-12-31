@@ -1,31 +1,14 @@
 import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
 
-/** The sole Vercel project used by the current Fusion staging deployment. */
+/** The sole Vercel project. It publishes pull request previews; staging runs on Lightsail. */
 export const GITHUB_REPO_ID = 1488484666;
 export const FUSION_PROJECT_ID = "prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp";
 export const FUSION_TEAM_ID = "team_zlrJWICwg8sZmHkIMwlk5hKt";
+/** The former staging address. A preview must never move it. */
 export const STAGING_ALIAS = "fusion-stg.vercel.app";
-export type ReleaseEnvironment = "STAGING" | "PREVIEW";
-export type CheckStage = "arguments" | "bindings" | "project-read" | "project-identity"
-  | "alias-before" | "deployment-read" | "deployment-identity" | "credential"
-  | "http-config" | "http-health" | "http-rpc" | "http-wallet-rpc"
-  | "browser-launch" | "browser-context" | "browser-routing" | "browser-navigation"
-  | "browser-config" | "browser-hydration" | "browser-runtime" | "browser-close"
-  | "alias-after" | "alias-stability";
-export type BrowserCounts = {
-  failedRequests: number; failedResponses: number; pageErrors: number; consoleErrors: number; routeFailures: number;
-};
-export type CheckError = {
-  code: string; status?: number; stage?: CheckStage;
-  viewport?: "desktop" | "mobile"; counts?: BrowserCounts;
-};
+export type CheckError = { code: string; status?: number };
 export type VercelBindings = { token: string; orgId: string; projectId: string };
-export type Candidate = { id: string; url: string; sha: string; environment: ReleaseEnvironment; target: "preview" };
-export type CurrentStaging = { id: string; url: string; target: "production" | "preview" | "staging"; sourceSha: Option<string> };
-export type DeploymentTargetObservation = {
-  targetType: "missing" | "null" | "string" | "other";
-  targetLabel: "unspecified" | "null" | "production" | "preview" | "staging" | "string-null" | "other";
-};
+export type Candidate = { id: string; url: string; sha: string; target: "preview" };
 export type SafeProject = {
   id: string;
   name: "fusion";
@@ -46,15 +29,15 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Emit only an allowlisted provider target label; never echo an unexpected API value. */
-export function deploymentTargetObservation(value: unknown): DeploymentTargetObservation {
-  const target = isRecord(value) ? value.target : undefined;
-  if (target === undefined) return { targetType: "missing", targetLabel: "unspecified" };
-  if (target === null) return { targetType: "null", targetLabel: "null" };
-  if (target === "production" || target === "preview" || target === "staging")
-    return { targetType: "string", targetLabel: target };
-  if (target === "null") return { targetType: "string", targetLabel: "string-null" };
-  return { targetType: typeof target === "string" ? "string" : "other", targetLabel: "other" };
+/** Origin-scoped headers only. No bypass cookie, query parameter, or redirect forwarding. */
+export function automationHeaders(origin: string, requestUrl: string, secret: Option<string>): Record<string, string> {
+  try {
+    if (secret.kind === "some" && new URL(requestUrl).origin === origin)
+      return { "x-vercel-protection-bypass": secret.value };
+  } catch {
+    // An invalid address receives no credential.
+  }
+  return {};
 }
 
 export function readBindings(env: NodeJS.ProcessEnv): Result<VercelBindings, CheckError> {
@@ -121,10 +104,10 @@ export function validateProject(value: unknown, bindings: VercelBindings): Resul
 }
 
 export function validateCandidate(
-  value: unknown, bindings: VercelBindings, expectedSha: string, environment: ReleaseEnvironment,
+  value: unknown, bindings: VercelBindings, expectedSha: string,
 ): Result<Candidate, CheckError> {
   if (bindings.projectId !== FUSION_PROJECT_ID || bindings.orgId !== FUSION_TEAM_ID)
-    return err({ code: "VERCEL_STAGING_IDENTITY_MISMATCH" });
+    return err({ code: "VERCEL_IDENTITY_MISMATCH" });
   if (!/^[a-f0-9]{40}$/.test(expectedSha)) return err({ code: "EXPECTED_COMMIT_INVALID" });
   if (!isRecord(value) || typeof value.id !== "string" || !/^dpl_[A-Za-z0-9]+$/.test(value.id))
     return err({ code: "VERCEL_DEPLOYMENT_RESPONSE_INVALID" });
@@ -132,13 +115,12 @@ export function validateCandidate(
     : isRecord(value.project) ? value.project.id : undefined;
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
-  // The deployment API's legacy "staging" label also represents Preview. The
-  // running alias and its verified Preview OIDC identity confirmed this
-  // representation. Production and custom targets are rejected.
+  // The deployment API's legacy "staging" label also represents Preview.
+  // Production and custom targets are rejected.
   if (value.target !== null && value.target !== undefined && value.target !== "preview" && value.target !== "staging")
     return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const meta = value.meta;
-  if (!isRecord(meta) || meta.fusionCommitSha !== expectedSha || meta.fusionEnvironment !== environment)
+  if (!isRecord(meta) || meta.fusionCommitSha !== expectedSha || meta.fusionEnvironment !== "PREVIEW")
     return err({ code: "VERCEL_DEPLOYMENT_METADATA_MISMATCH" });
   for (const field of ["githubCommitSha", "gitCommitSha"]) {
     if (typeof meta[field] === "string" && meta[field] !== expectedSha)
@@ -149,40 +131,7 @@ export function validateCandidate(
   const origin = vercelOrigin(value.url);
   if (origin.kind === "error") return origin;
   if (new URL(origin.value).hostname === STAGING_ALIAS) return err({ code: "MUTABLE_ALIAS_IS_NOT_CANDIDATE" });
-  return ok({ id: value.id, url: origin.value, sha: expectedSha, environment, target: "preview" });
-}
-
-/** Baseline observation only: this does not attest that a reviewed release commit was deployed. */
-export function validateCurrentStaging(
-  value: unknown, bindings: VercelBindings, aliasDeploymentId: string,
-): Result<CurrentStaging, CheckError> {
-  if (bindings.projectId !== FUSION_PROJECT_ID || bindings.orgId !== FUSION_TEAM_ID)
-    return err({ code: "VERCEL_STAGING_IDENTITY_MISMATCH" });
-  if (!/^dpl_[A-Za-z0-9]+$/.test(aliasDeploymentId) || !isRecord(value) || value.id !== aliasDeploymentId)
-    return err({ code: "STAGING_ALIAS_DEPLOYMENT_MISMATCH" });
-  const projectId = typeof value.projectId === "string" ? value.projectId
-    : isRecord(value.project) ? value.project.id : undefined;
-  if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
-  // Team ownership is established by validateProject and the team-scoped alias/deployment reads.
-  if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
-  // The deployment API also documents legacy "staging" targets. Observe that exact
-  // label without claiming that it proves the Preview OIDC contract of new releases.
-  let target: CurrentStaging["target"];
-  if (value.target === "production") target = "production";
-  else if (value.target === "staging") target = "staging";
-  else if (value.target === null || value.target === undefined || value.target === "preview") target = "preview";
-  else return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
-  const origin = vercelOrigin(value.url);
-  if (origin.kind === "error") return origin;
-  const reported: unknown[] = [];
-  if (isRecord(value.meta)) reported.push(value.meta.fusionCommitSha, value.meta.githubCommitSha, value.meta.gitCommitSha);
-  if (isRecord(value.gitSource)) reported.push(value.gitSource.sha);
-  const sourceShas = reported.filter((sha): sha is string => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha));
-  const sourceSha = sourceShas[0];
-  if (sourceSha !== undefined && sourceShas.some(sha => sha !== sourceSha))
-    return err({ code: "VERCEL_DEPLOYMENT_COMMIT_METADATA_CONFLICT" });
-  return ok({ id: aliasDeploymentId, url: `https://${STAGING_ALIAS}`, target,
-    sourceSha: sourceSha === undefined ? none() : some(sourceSha) });
+  return ok({ id: value.id, url: origin.value, sha: expectedSha, target: "preview" });
 }
 
 /** GET-only client. Never log response bodies: project payloads contain secret values. */
@@ -213,18 +162,6 @@ export class VercelReader {
       || (value.redirect !== undefined && value.redirect !== null && value.redirect !== ""))
       return err({ code: "STAGING_ALIAS_IDENTITY_INVALID" });
     return ok({ alias: STAGING_ALIAS, deploymentId: value.deploymentId });
-  }
-
-  async assertNoPendingDeployments(): Promise<Result<void, CheckError>> {
-    // One result is enough to refuse a handover; using one state per request avoids undocumented comma semantics.
-    for (const state of ["INITIALIZING", "QUEUED", "BUILDING"]) {
-      const response = await this.get("/v7/deployments", { projectId: this.bindings.projectId, state, limit: "1" });
-      if (response.kind === "error") return response;
-      if (!isRecord(response.value) || !Array.isArray(response.value.deployments))
-        return err({ code: "VERCEL_DEPLOYMENT_LIST_INVALID" });
-      if (response.value.deployments.length) return err({ code: "VERCEL_DEPLOYMENT_IN_PROGRESS" });
-    }
-    return ok(undefined);
   }
 
   private async get(path: string, query: Record<string, string> = {}): Promise<Result<unknown, CheckError>> {

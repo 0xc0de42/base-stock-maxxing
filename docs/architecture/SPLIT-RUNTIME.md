@@ -92,7 +92,7 @@ Browser storage can also hold anything. [`savedSettings.ts`](../../frontend/src/
 
 The [API configuration](../../backend/src/indexing/config.ts) verifies its database role, approved runtime, scope, deployment hash, instance, generation and service identity before binding. [Provisioning](../../scripts/indexer/provision.mts) verifies the deployment on the private queue and atomically publishes a sanitized binding. API, Ponder and reader each read this binding and receive a separate environment.
 
-Local requests use the shared service token. Staging uses Vercel Preview OIDC and an explicit team, project and authorized deployment list. Replace the protected list at `/run/fusion/stage/preview/deployments` atomically and signal the backend with SIGHUP. An invalid update keeps the previous list. Test both the new Preview and rollback before removing the previous deployment.
+Local requests use the shared service token. Staging uses a [credential bound to the active release](LIGHTSAIL-DEPLOYMENT.md#service-credential), which the host replaces on every deployment. Both services read it on each request, so no reload is needed.
 
 ## Checks and limits
 

@@ -5,9 +5,10 @@ resource "aws_lightsail_static_ip" "backend" {
   }
 }
 
+# Stays on the source until an operator explicitly selects the verified target.
 resource "aws_lightsail_static_ip_attachment" "backend" {
   static_ip_name = aws_lightsail_static_ip.backend.name
-  instance_name  = aws_lightsail_instance.backend.name
+  instance_name  = local.target_serving ? aws_lightsail_instance.target[0].name : aws_lightsail_instance.backend.name
 }
 
 # This resource owns the complete public firewall. Internal API/RPC ports stay closed.

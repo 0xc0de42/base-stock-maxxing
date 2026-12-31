@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { releaseIdSchema } from "./serviceCredential";
 
 export const integerSetting = (min: number, max: number) =>
   z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(min).max(max));
@@ -31,6 +32,9 @@ export const devSettings = z.object({
 export const stageSettings = z.object({
   APP_ENV: z.literal("stage"),
   PUBLIC_APP_ORIGIN: stageOrigin,
-  BACKEND_AUTH_MODE: z.literal("oidc"),
+  BACKEND_AUTH_MODE: z.literal("release"),
   BACKEND_SERVICE_TOKEN: z.never().optional(),
+  SERVICE_CREDENTIAL_FILE: fileSetting,
+  /** Set by the release's Compose override, never by a role file. */
+  FUSION_RELEASE: releaseIdSchema,
 });

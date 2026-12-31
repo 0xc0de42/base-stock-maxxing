@@ -74,10 +74,10 @@ test("release evidence reports a batch failure without a rollback signal and car
     { check: "staging-populate", status: "complete", sourceSha: sha, resumed: false, startBlock: 1, endBlock: 7, manifest: written });
 });
 
-test("the batch reads the stable staging alias and the configured wallet origin", () => {
+test("the batch reads the public staging application and the configured wallet origin", () => {
   assert.equal(STAGING_APP_ORIGIN, APP_ORIGIN);
   const body = populateBody("docker compose -f a.yaml", "/opt/base-stock/releases/x", sha, "https://rpc-stg.example.com");
-  assert.match(body, /-e 'FRONTEND_URL=https:\/\/fusion-stg\.vercel\.app'/);
+  assert.match(body, /-e 'FRONTEND_URL=https:\/\/fusion\.jitterlabs\.xyz'/);
   assert.match(body, /-e 'DEMO_WALLET_RPC_ORIGIN=https:\/\/rpc-stg\.example\.com'/);
   assert.match(body, new RegExp(`timeout --signal=TERM --kill-after=60s ${POPULATE_TIMEOUT_SECONDS} `));
   assert.match(body, /> '\/opt\/base-stock\/releases\/x\/populate\.log' 2>&1 \|\| status=\$\?/);
@@ -103,9 +103,6 @@ test("the batch is its own step after a successful release and never reaches the
   assert.match(batch, /set -euo pipefail/);
   assert.doesNotMatch(batch, /^        (?:if|continue-on-error):/m);
   assert.doesNotMatch(batch, /secrets\./);
-  // The batch compares commits, and the checkout has no credentials left to fetch a missing one.
-  const rollout = workflow.slice(workflow.indexOf("name: Activate and verify staging"));
-  assert.match(rollout.slice(0, rollout.indexOf("actions/setup-node")), /^          fetch-depth: 0$/m);
   // Recovery and SSH closing follow the batch and run whatever its outcome.
   for (const name of ["Recover any uncommitted", "Refresh the deployment role", "Close temporary SSH access and remove"]) {
     assert.ok(workflow.indexOf(name) > workflow.indexOf("id: batch"), name);

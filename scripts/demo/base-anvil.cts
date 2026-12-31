@@ -7,7 +7,8 @@ import { join } from "node:path";
 const directory = ".demo-local/base-foundry";
 const release = "https://github.com/base/base-anvil/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz";
 const archiveHash = "9fc087a687e48ec626bcac9d86e67737f7cf095d11bd2033227fe4ccbdcb14ff";
-const anvilHash = "d62576b709edf9a605b8d0d68707f1454c20f1e1c451db312951138ae46f05b8";
+/** The reviewed executable. A new staging host must hold the same one. */
+export const anvilHash = "d62576b709edf9a605b8d0d68707f1454c20f1e1c451db312951138ae46f05b8";
 
 function verify(file: string, expected: string) {
   if (createHash("sha256").update(readFileSync(file)).digest("hex") !== expected) {

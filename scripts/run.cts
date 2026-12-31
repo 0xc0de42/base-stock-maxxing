@@ -43,7 +43,6 @@ async function serve(action: "dev" | "start", apiOnly = false) {
     children.push(spawn(process.execPath, ["--import", path.join(root, "scripts/register.mjs"),
       path.join(root, "scripts/frontend.cts"), action, ...process.argv.slice(3)], { cwd: root, stdio: "inherit", env: web }));
   }
-  process.on("SIGHUP", () => backend.kill("SIGHUP"));
   let stopping = false;
   const stop = () => { stopping = true; for (const child of children) child.kill("SIGTERM"); };
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);

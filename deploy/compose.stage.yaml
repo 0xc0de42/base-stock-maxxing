@@ -1,6 +1,7 @@
 name: fusion-demo-indexed-stage
 services:
-  # Staging never brings a stopped or crashed fork back without operator action.
+  # Docker never starts a staging service on its own. After a reboot fusion-runtime.service verifies the
+  # clean shutdown record and starts them in order; anything else waits for the operator.
   anvil:
     restart: "no"
     group_add: ["11007"]
@@ -12,22 +13,56 @@ services:
         bind:
           create_host_path: false
   postgres:
-    restart: unless-stopped
+    restart: "no"
   ponder:
-    restart: unless-stopped
+    restart: "no"
   reader:
-    restart: unless-stopped
+    restart: "no"
   permissions:
     volumes:
       - /run/fusion/stage/deployment:/deployment
   backend:
-    restart: unless-stopped
+    restart: "no"
     group_add: ["11006"]
     volumes:
       - /run/fusion/stage/deployment:/run/fusion/stage/deployment
+      # The active release's service credential, shared only with the frontend.
       - type: bind
-        source: /run/fusion/stage/preview
-        target: /run/fusion/stage/preview
+        source: /run/fusion/stage/service
+        target: /run/fusion/stage/service
         read_only: true
         bind:
           create_host_path: false
+  # The public application. Its server reaches Fusion on the private API network and the chain only
+  # through the restricted wallet listener. It has no database, chain volume or operator access.
+  frontend:
+    image: ${SPLIT_IMAGE:?select a tested image}
+    init: true
+    restart: "no"
+    stop_grace_period: 30s
+    user: "10006:10006"
+    group_add: ["11006"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks:
+      api:
+        aliases: [web]
+      wallet:
+    env_file: ./env/${APP_ENV:?}/frontend.env
+    environment:
+      ENV: ${ENV:?select STAGING}
+      APP_ENV: ${APP_ENV:?select stage}
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: /run/fusion/stage/service
+        target: /run/fusion/stage/service
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://web:3000/api/config').then(async r => process.exit(r.ok && (await r.json()).configured ? 0 : 1))"]
+      interval: 15s
+      timeout: 30s
+      start_period: 30s
+      retries: 6

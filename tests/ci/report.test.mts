@@ -28,7 +28,7 @@ test("a passing PR lists every applicable check, links staging, and omits the fo
   const body = renderReport(pr);
   assert.ok(body.startsWith(REPORT_MARKER + "\n## ✅ Fusion CI"));
   assert.ok(!body.includes("Test preview"));
-  assert.ok(body.includes(`[fusion-stg](${STAGING_URL})`));
+  assert.ok(body.includes(`[Staging](${STAGING_URL})`));
   assert.match(body, /PR #7 · Tested commit \[`aaaaaaa`\]/);
   assert.ok(!body.includes("Base fork acceptance (USDT"));
   assert.ok(checkResults(pr).every(result => result.status === "passed"));
@@ -86,8 +86,8 @@ test("a failed audit blocks the report and an audit skipped despite selection co
 
 test("vendor access is reported only for master merges", () => {
   const labels = (run: ReportInputs["run"]) => checkResults({ ...pr, run }).map(result => result.label);
-  assert.ok(labels("master").includes("Vercel and Base archive access"));
-  for (const run of ["pull_request", "weekly", "manual"] as const) assert.ok(!labels(run).includes("Vercel and Base archive access"));
+  assert.ok(labels("master").includes("Base archive access"));
+  for (const run of ["pull_request", "weekly", "manual"] as const) assert.ok(!labels(run).includes("Base archive access"));
 });
 
 test("weekly runs report the fork suite with check detail and no preview; master runs omit it", () => {

@@ -181,7 +181,7 @@ test("each split deployment reads from the restricted wallet listener without se
     await expectFailure(await post(write, config.PUBLIC_APP_ORIGIN, split), 400, "INVALID_REQUEST");
     await expectFailure(await post([call, write], config.PUBLIC_APP_ORIGIN, split), 400, "INVALID_REQUEST");
   }
-  assert.deepEqual(targets, ["http://anvil:8546", stageEnvironment.WALLET_RPC_URL, "http://127.0.0.1:8546"]);
+  assert.deepEqual(targets, ["http://anvil:8546", "http://anvil:8546", "http://127.0.0.1:8546"]);
 });
 
 test("stage validates allowed batches, mismatched IDs and wallet throttling without retry", async t => {

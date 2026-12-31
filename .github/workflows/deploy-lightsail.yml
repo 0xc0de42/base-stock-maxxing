@@ -10,9 +10,12 @@ env:
   ENV: STAGING
   # Internal split-runtime compatibility; ENV is the operator selector.
   APP_ENV: stage
+  # The serving host, selected only by this repository variable and shared with the manual restart workflow.
+  # Without it nothing connects: there is no default (docs/architecture/LIGHTSAIL-DEPLOYMENT.md#serving-instance).
+  STAGING_LIGHTSAIL_INSTANCE: ${{ vars.STAGING_LIGHTSAIL_INSTANCE }}
   # Fixed public origins served by Caddy on the instance. Preflight requires the
-  # host's frontend.env and compose.env to match them; the frontend build uses them.
-  STAGING_BACKEND_ORIGIN: https://api-stg.jitterlabs.xyz
+  # host's frontend.env and compose.env to match them. The Fusion API has no public origin.
+  STAGING_APP_ORIGIN: https://fusion.jitterlabs.xyz
   STAGING_WALLET_RPC_ORIGIN: https://rpc-stg.jitterlabs.xyz
 
 concurrency:
@@ -56,8 +59,24 @@ jobs:
           [[ "$digest" =~ ^ghcr\.io/investifi/base-stock-maxxing@sha256:[a-f0-9]{64}$ ]]
           printf 'image=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
+  initial-install:
+    name: Hand off the first image for manual installation
+    needs: publish
+    if: vars.STAGING_INITIAL_INSTALL == 'true' && vars.STAGING_LIGHTSAIL_INSTANCE == ''
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Record the image without opening SSH
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+        run: |
+          echo "Manual installation required. No staging host was changed." >> "$GITHUB_STEP_SUMMARY"
+          echo "RELEASE_IMAGE=$IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
   preflight:
     name: Capture the running staging contract
+    # An empty host has no running contract. Publish the validated image for the operator.
+    if: vars.STAGING_INITIAL_INSTALL != 'true' || vars.STAGING_LIGHTSAIL_INSTANCE != ''
     needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -65,11 +84,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    outputs:
-      backend_origin: ${{ steps.handoff.outputs.backend_origin }}
-      wallet_rpc_origin: ${{ steps.handoff.outputs.wallet_rpc_origin }}
-      source_sha: ${{ steps.handoff.outputs.source_sha }}
     steps:
+      - name: Require an explicitly selected serving instance
+        run: |
+          test -n "$STAGING_LIGHTSAIL_INSTANCE" || { echo "::error::Set the repository variable STAGING_LIGHTSAIL_INSTANCE to the serving Lightsail instance."; exit 1; }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -92,10 +110,9 @@ jobs:
         id: access
         run: |
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
-            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --region ap-northeast-1 --instance "$STAGING_LIGHTSAIL_INSTANCE" \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Inspect fork state, fixed ingress bindings and rollback prerequisites
-        id: handoff
         env:
           RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
         run: |
@@ -106,7 +123,7 @@ jobs:
         if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
         run: |
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
-            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --region ap-northeast-1 --instance "$STAGING_LIGHTSAIL_INSTANCE" \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -115,21 +132,11 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  frontend:
-    name: Build the matching Vercel candidate
-    needs: preflight
-    uses: ./.github/workflows/deploy-vercel.yml
-    with:
-      source_sha: ${{ needs.preflight.outputs.source_sha }}
-      backend_origin: ${{ needs.preflight.outputs.backend_origin }}
-      wallet_rpc_origin: ${{ needs.preflight.outputs.wallet_rpc_origin }}
-    secrets: inherit
-
   rollout:
     name: Activate and verify staging
-    needs: [publish, preflight, frontend]
+    needs: [publish, preflight]
     runs-on: ubuntu-24.04
-    timeout-minutes: 145
+    timeout-minutes: 165
     # Master-only OIDC trust requires no GitHub environment on this job.
     permissions:
       contents: read
@@ -137,17 +144,10 @@ jobs:
       id-token: write
     env:
       RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
-      CANDIDATE_ID: ${{ needs.frontend.outputs.candidate_id }}
-      PREVIOUS_ID: ${{ needs.frontend.outputs.previous_id }}
-      VERCEL_ORG_ID: team_zlrJWICwg8sZmHkIMwlk5hKt
-      VERCEL_PROJECT_ID: prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp
-      VERCEL_TELEMETRY_DISABLED: '1'
     steps:
-      # The batch step compares this commit with the last completed batch's, which can be any number of commits back.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -156,7 +156,6 @@ jobs:
       - name: Install rollout and browser tooling before obtaining vendor credentials
         run: |
           npm ci
-          npm install --global --no-audit --no-fund vercel@69.6.0
           npx --no-install playwright install --with-deps chromium
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
@@ -174,7 +173,7 @@ jobs:
         id: access
         run: |
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
-            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --region ap-northeast-1 --instance "$STAGING_LIGHTSAIL_INSTANCE" \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Reject a superseded staging revision before activation
         env:
@@ -182,23 +181,23 @@ jobs:
         run: |
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
           test "$current" = "$GITHUB_SHA" || { echo "::error::Staging revision is no longer master"; exit 1; }
-      - name: Replace application containers, activate frontend and verify the release
+      # Includes the browser smoke of the public application and, on failure, the rollback.
+      - name: Replace application containers and verify the release
         id: release
-        timeout-minutes: 45
+        timeout-minutes: 60
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           set -euo pipefail
           set +x
-          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          unset DEBUG
           mkdir -p "$RUNNER_TEMP/fusion-release-evidence"
           FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
             node --import ./scripts/register.mjs scripts/deploy/staging-release.mts release \
-            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" \
             2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/release.log"
       # Runs only after a committed release. A failure here turns the workflow red and leaves that release deployed.
-      # Without contract or demo changes since the last completed batch it only logs the skip.
+      # Every deployed commit gets one batch. Rerunning the same commit resumes or verifies its journal.
       - name: Append the demo batch to the deployed release
         id: batch
         timeout-minutes: 55
@@ -207,21 +206,18 @@ jobs:
           set +x
           FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
             node --import ./scripts/register.mjs scripts/deploy/staging-release.mts populate \
-            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" \
             2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/batch.log"
-      - name: Recover any uncommitted frontend and container transaction
+      - name: Recover any uncommitted container transaction
         if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')
-        timeout-minutes: 18
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           set +x
-          unset DEBUG VERCEL_TELEMETRY_DEBUG
           mkdir -p "$RUNNER_TEMP/fusion-release-evidence"
           FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
             node --import ./scripts/register.mjs scripts/deploy/staging-release.mts recover \
-            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" \
             2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/recovery.log"
       # The release plus its demo batch can outlast the first one-hour role session.
       - name: Refresh the deployment role session before closing SSH access
@@ -239,7 +235,7 @@ jobs:
         timeout-minutes: 3
         run: |
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
-            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --region ap-northeast-1 --instance "$STAGING_LIGHTSAIL_INSTANCE" \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Preserve the sanitized release and recovery evidence
         if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')

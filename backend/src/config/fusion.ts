@@ -12,17 +12,8 @@ import {
 import type { SplitConfigError } from "../../../packages/fusion-read/src/splitConfig";
 import { LOG_LEVELS } from "./logger";
 
-// Validate the full Preview allowlist before replacing the active set.
-export const previewSettings = stageSettings.extend({
-  VERCEL_OWNER_ID: z.string().regex(/^team_[a-zA-Z0-9]+$/),
-  VERCEL_PROJECT_ID: z.string().regex(/^prj_[a-zA-Z0-9]+$/),
-  STAGE_DEPLOYMENT_IDS: z
-    .string()
-    .transform((value) => value.split(","))
-    .pipe(z.array(z.string().regex(/^dpl_[a-zA-Z0-9]+$/)).min(1)),
-});
 const localSettings = devSettings.extend({ APP_ENV: z.enum(["demo", "dev"]) });
-export type ServiceIdentity = z.output<typeof localSettings> | z.output<typeof previewSettings>;
+export type ServiceIdentity = z.output<typeof localSettings> | z.output<typeof stageSettings>;
 
 const http = {
   CATALOG_HOST: hostSetting,
@@ -34,7 +25,7 @@ const http = {
 
 const settings = z.discriminatedUnion("APP_ENV", [
   z.strictObject({ ...localSettings.shape, ...http }),
-  z.strictObject({ ...previewSettings.shape, ...http }),
+  z.strictObject({ ...stageSettings.shape, ...http }),
 ]);
 
 export type FusionHttpSettings = z.output<typeof settings>;

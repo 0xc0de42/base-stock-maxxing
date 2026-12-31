@@ -1,6 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
 import { parseEnv } from "node:util";
 import { loadFrontendEnv, type FrontendEnvSource } from "../../frontend/src/config/env.ts";
+import { credentialText, stageRelease } from "./service-credential.mts";
 
 const example = (file: string) => parseEnv(readFileSync(new URL("../../" + file, import.meta.url), "utf8"));
 
@@ -29,8 +33,19 @@ export const splitEnvironment: Record<string, string | undefined> = {
   ...example("deploy/env/dev/frontend.env.example"),
   BACKEND_SERVICE_TOKEN: "x".repeat(32),
 };
-/** The raw settings of the split stage deployment. */
-export const stageEnvironment: Record<string, string | undefined> = example("deploy/env/stage/frontend.env.example");
+/** The raw settings of the split stage deployment, with a credential file of this process. */
+export const stageEnvironment: Record<string, string | undefined> = {
+  ...example("deploy/env/stage/frontend.env.example"),
+  FUSION_RELEASE: stageRelease,
+  SERVICE_CREDENTIAL_FILE: join(tmpdir(), `fusion-stage-credential-${process.pid}`),
+};
+/** Provides the credential that the host mounts for the active release, and returns its token. */
+export function stageCredential(t: TestContext): string {
+  const token = "e".repeat(64), file = String(stageEnvironment.SERVICE_CREDENTIAL_FILE);
+  writeFileSync(file, credentialText({ token }), { mode: 0o600 });
+  t.after(() => rmSync(file, { force: true }));
+  return token;
+}
 
 /** Settings for code under test, checked by the real loader on every read. */
 export const settingsFrom = (env: unknown): FrontendEnvSource => () => loadFrontendEnv(env);

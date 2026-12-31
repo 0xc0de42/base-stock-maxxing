@@ -12,11 +12,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
 import { ANVIL_ENV_PATH, UPSTREAM_SECRET, anvilEnvInstallCommand, parseUpstream, renderAnvilEnv } from "./staging-anvil-env.mjs";
-import { APPLICATIONS, INGRESS_IMAGE, HOST_ROOT, VOLUMES, configuredOrigins, databaseReady, imageId, releasePath, shellQuote as q, verifyTopology, volume,
+import { APPLICATIONS, INGRESS_IMAGE, HOST_ROOT, VOLUMES, configuredOrigins, databaseReady, imageId, releaseId, releasePath, shellQuote as q, verifyTopology, volume,
   type Container, type DeployError } from "./staging-policy.mjs";
-import { ACTIVE, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, jsonCommand, lock,
-  proof, publicIngress, writeRemote, type Host } from "./staging-host.mjs";
-import { CUTOVER_ROOT, START_ORDER, anvilState, cutoverProof, backupDirectory, backupFits, chainContinues, chainPreserved, chainReady, parsePhase, planRestart, recoveryFor,
+import { ACTIVE, ROOT_ENV, announceBootUnit, armBootUnit, bindings, cancelOperations, cancellation, command, compose, containers, credentialRelease, deployComposeFiles, hostAdapter,
+  installHostRuntime, jsonCommand, lock, proof, publicIngress, writeRemote, type Host } from "./staging-host.mjs";
+import { indexedApplications, probeAnvil, probeUntilReady, selectGeneration, untilReady, up } from "./staging-runtime.mjs";
+import { CUTOVER_ROOT, cutoverProof, backupDirectory, backupFits, chainContinues, chainPreserved, chainReady, parsePhase, planRestart, recoveryFor,
   restartContext, restartDirectory, restartOverride, restartTopology, resumeOrder, runtimePreserved, stopOutcome, stoppedTopology,
   type AnvilBinary, type AnvilState, type RestartContext, type RestartPlan } from "./staging-anvil-policy.mjs";
 import { recoverMode, type ExitState } from "./staging-anvil-recover-policy.mjs";
@@ -32,52 +33,11 @@ const volumePath = (name: string) => `$(docker volume inspect --format ${q("{{.M
 const ARCHIVE_VOLUMES = ["chain", "cache", "identity", "operations"] as const;
 const archiveMounts = ARCHIVE_VOLUMES.map(key => `${key}=${volumePath(volume(key))}\n`).join("");
 
-/** Read-only: chain, head, pin block, factory code and the 20 public test accounts, from Anvil's own port. */
-function anvilProbeSource(runtime: PublicRuntime, checkpoint: string): string {
-  const pin = "0x" + runtime.pin.blockNumber.toString(16);
-  return `const rpc = async (method, params) => { const r = await fetch('http://127.0.0.1:8545', { method: 'POST', redirect: 'error', headers: {'content-type':'application/json'}, body: JSON.stringify({jsonrpc:'2.0',id:1,method,params}), signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error('probe'); const x = await r.json(); if (x.error || x.id !== 1) throw new Error('probe'); return x.result; };
-(async () => { try {
- const chainId = await rpc('eth_chainId', []);
- const head = await rpc('eth_getBlockByNumber', ['latest', false]);
- const pin = await rpc('eth_getBlockByNumber', [${JSON.stringify(pin)}, false]);
- const checkpoint = await rpc('eth_getBlockByNumber', [${JSON.stringify(checkpoint)}, false]);
- const code = await rpc('eth_getCode', [${JSON.stringify(runtime.manifest.contracts.factory)}, 'latest']);
- const accounts = [];
- for (const address of (await rpc('eth_accounts', [])).slice(0, 20)) {
-  const eth = await rpc('eth_getBalance', [address, 'latest']);
-  const usdc = await rpc('eth_call', [{ to: ${JSON.stringify(runtime.manifest.settlementToken)}, data: '0x70a08231' + address.slice(2).toLowerCase().padStart(64, '0') }, 'latest']);
-  accounts.push({ address, eth, usdc });
- }
- console.log(JSON.stringify({ chainId, head: { number: head.number, hash: head.hash }, pinHash: pin.hash, checkpointHash: checkpoint.hash,
-  factoryCodeSha256: require('node:crypto').createHash('sha256').update(code).digest('hex'), factoryCodeSize: (code.length - 2) / 2, accounts }));
-} catch { process.exitCode = 1; } })();`;
-}
-
-async function probeAnvil(host: Host, anvil: string, runtime: PublicRuntime, checkpoint: string): Promise<Result<AnvilState, DeployError>> {
-  const raw = await jsonCommand(host, `docker exec ${q(anvil)} node --input-type=commonjs -e ${q(anvilProbeSource(runtime, checkpoint))}`, "anvil-state");
-  return raw.kind === "error" ? raw : anvilState(raw.value);
-}
-
-/** Retries a read-only readiness probe; containers report healthy before every listener answers. */
-async function untilReady<T>(run: () => Promise<Result<T, DeployError>>, fallback: DeployError): Promise<Result<T, DeployError>> {
-  let last: Result<T, DeployError> = err(fallback);
-  for (let attempt = 0; attempt < 12; attempt++) {
-    last = await run();
-    if (last.kind === "ok" || cancellation.signal.aborted) return last;
-    await delay(5000, undefined, { signal: cancellation.signal });
-  }
-  return last;
-}
-
-/** Polls Anvil's own probe until it answers; the container is healthy only after its archive preflight and state load. */
-const probeUntilReady = (host: Host, anvil: string, runtime: PublicRuntime, checkpoint: string) =>
-  untilReady(() => probeAnvil(host, anvil, runtime, checkpoint), { code: "ANVIL_NOT_READY" });
-
 /** Where a restart begins: a serving runtime, or (reason `recover`) a stopped Anvil whose exit evidence is recorded. */
 type Start = { kind: "serving" } | { kind: "anvil-stopped"; anvil: Container; exit: ExitState };
 /** A serving runtime was proven and probed before anything changed; a stopped Anvil has nothing to probe. */
 type Origin = { kind: "serving"; runtime: PublicRuntime; before: AnvilState } | { kind: "anvil-stopped" };
-type Environment = { current: string; hostBinary: string; currentEnv: string; database: Container; authorizedDeployments: string[]; indexGeneration: string };
+type Environment = { current: string; hostBinary: string; currentEnv: string; database: Container; indexGeneration: string };
 type Inspection = Environment & { plan: RestartPlan; origin: Origin };
 type Cutover = Environment & {
   plan: { origin: "cutover"; images: RestartPlan["images"]; remove: [] };
@@ -105,7 +65,6 @@ async function inspect(host: Host, request: RestartRequest, start: Start): Promi
   if (inspected.kind === "error") return inspected;
   const config = await bindings(host, request.origins);
   if (config.kind === "error") return config;
-  const { authorizedDeployments } = config.value;
   const space = await host(archiveMounts + `db=${volumePath(volume("postgres_data"))}\n` +
     `required=$(du -sb --total ${ARCHIVE_VOLUMES.map(key => `"$${key}"`).join(" ")} "$db" | tail -n 1 | cut -f 1)\n` +
     `available=$(df -B1 --output=avail ${q(HOST_ROOT)} | tail -n 1 | tr -d ' ')\n` +
@@ -126,7 +85,7 @@ async function inspect(host: Host, request: RestartRequest, start: Start): Promi
     if (local.kind === "error") return local;
     const id = local.value.trim();
     if (!imageId(id)) return err({ code: "CUTOVER_IMAGE_INVALID" });
-    return ok({ current, hostBinary, currentEnv, database, indexGeneration, authorizedDeployments, digest: image,
+    return ok({ current, hostBinary, currentEnv, database, indexGeneration, digest: image,
       checkpoint: { runtime, baseline: state }, plan: { origin: "cutover", images: { anvil: id, backend: id }, remove: [] } });
   }
   const topology = start.kind === "serving" ? restartTopology(inspected.value) : stoppedTopology(inspected.value);
@@ -149,7 +108,7 @@ async function inspect(host: Host, request: RestartRequest, start: Start): Promi
   if (plan.kind === "error") return plan;
   // A restarted node has a new instance. Rebuild the index and observation scope independently.
   const indexGeneration = "g" + sha256(request.context.transaction).slice(0, 16);
-  return ok({ current, hostBinary, currentEnv, database: topology.value.postgres, authorizedDeployments, indexGeneration, plan: plan.value, origin });
+  return ok({ current, hostBinary, currentEnv, database: topology.value.postgres, indexGeneration, plan: plan.value, origin });
 }
 
 function cutoverGuard(): string {
@@ -169,19 +128,20 @@ async function prepare(host: Host, request: RestartRequest, found: Transition): 
     `mkdir -p -m 700 ${q(path.posix.dirname(backup))}\nmkdir -m 700 ${q(backup)}\n` +
     ("digest" in found
       ? `printf '%s\\n' ${q(found.digest)} > ${q(directory + "/image")}\n`
-      : `for file in frontend.json image; do if test -f ${q(found.current)}/"$file"; then cp -p ${q(found.current)}/"$file" ${q(directory)}/"$file"; fi; done\n`)), "begin-restart");
+      : `if test -f ${q(found.current + "/image")}; then cp -p ${q(found.current + "/image")} ${q(directory + "/image")}; fi\n`)), "begin-restart");
   if (begin.kind === "error") return begin;
   for (const filename of SOURCE_FILES) {
     const written = await writeRemote(host, `${directory}/deploy/${filename}`, request.sources[filename], "upload-compose");
     if (written.kind === "error") return written;
   }
-  const override = await writeRemote(host, `${directory}/deploy/release.override.json`, JSON.stringify(restartOverride(found.plan.images)) + "\n", "upload-compose");
+  const override = await writeRemote(host, `${directory}/deploy/release.override.json`, JSON.stringify(restartOverride(found.plan.images, releaseId(directory))) + "\n", "upload-compose");
   if (override.kind === "error") return override;
   const images = [found.plan.images.anvil, found.plan.images.backend, INGRESS_IMAGE];
   const ready = await host(lock(ownerGuard(context) +
     `timeout --signal=TERM --kill-after=15s 300 docker pull ${q(INGRESS_IMAGE)} >/dev/null\n` +
     `docker image inspect ${images.map(q).join(" ")} >/dev/null\n` +
-    `${restartCompose(context, found.plan)} config --quiet\n` + setPhase(context, "prepared")), "prepare-restart", undefined, 400_000);
+    `${restartCompose(context, found.plan)} config --quiet\n` + installHostRuntime(directory, found.plan.images.backend) +
+    setPhase(context, "prepared")), "prepare-restart", undefined, 500_000);
   return ready.kind === "error" ? ready : ok(undefined);
 }
 
@@ -245,23 +205,14 @@ async function backup(host: Host, request: RestartRequest, found: Transition): P
 async function configure(host: Host, request: RestartRequest, found: Transition): Promise<Result<void, DeployError>> {
   const generation = found.indexGeneration;
   const file = q(ROOT_ENV + "/compose.env");
-  const update = `awk -v generation=${q(generation)} ` +
-    q('/^INDEX_GENERATION_ID=/ { print "INDEX_GENERATION_ID=" generation; ids++; next } ' +
-      '/^DATABASE_SCHEMA=/ { print "DATABASE_SCHEMA=ponder_" generation; schemas++; next } ' +
-      '{ print } END { if (ids != 1 || schemas != 1) exit 1 }') + ` ${file} > ${file}.next\n` +
-    `chmod 600 ${file}.next\nmv -Tf ${file}.next ${file}\n`;
   const installed = await host(lock(ownerGuard(request.context) + setPhase(request.context, "configured") +
     `test "$(sha256sum ${q(ANVIL_ENV_PATH)} | cut -d ' ' -f 1)" = ${q(found.currentEnv)}\n` +
     ("checkpoint" in found ? `grep -Fx ${q("INDEX_GENERATION_ID=" + generation)} ${file} >/dev/null\n` +
-      `grep -Fx ${q("DATABASE_SCHEMA=ponder_" + generation)} ${file} >/dev/null\n` : update) +
+      `grep -Fx ${q("DATABASE_SCHEMA=ponder_" + generation)} ${file} >/dev/null\n` : selectGeneration(generation)) +
     anvilEnvInstallCommand() + `sha256sum ${q(ANVIL_ENV_PATH)} | cut -d ' ' -f 1`), "install-anvil-env", request.env.secretContents);
   if (installed.kind === "error") return installed;
   return installed.value.trim() === sha256(request.env.secretContents) ? ok(undefined) : err({ code: "ANVIL_ENV_INSTALL_MISMATCH" });
 }
-
-const up = (deployed: string, service: (typeof START_ORDER)[number]) => service === "anvil" || service === "backend" || service === "ponder"
-  ? `timeout --signal=TERM --kill-after=15s 630 ${deployed} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 600 ${service}\n`
-  : `timeout --signal=TERM --kill-after=15s 120 ${deployed} up -d --no-deps --no-build --pull never --force-recreate ${service}\n`;
 
 /** Removes the stopped old containers (they belong to the old Anvil's namespace) and recreates Anvil alone. */
 async function startAnvilAlone(host: Host, request: RestartRequest, found: Transition): Promise<Result<Container, DeployError>> {
@@ -283,10 +234,7 @@ async function startAnvilAlone(host: Host, request: RestartRequest, found: Trans
 
 async function startApplications(host: Host, request: RestartRequest, found: Transition): Promise<Result<void, DeployError>> {
   const { context } = request, deployed = restartCompose(context, found.plan);
-  const services = await host(lock(ownerGuard(context) +
-    `${deployed} --profile jobs run --rm --no-deps -T provision\n` +
-    up(deployed, "reader") + up(deployed, "ponder") +
-    `${deployed} --profile jobs run --rm --no-deps -T publish\n` + up(deployed, "backend")), "start-applications", undefined, 1_500_000);
+  const services = await host(lock(ownerGuard(context) + indexedApplications(deployed, releaseId(restartDirectory(context)))), "start-applications", undefined, 1_500_000);
   return services.kind === "error" ? services : ok(undefined);
 }
 
@@ -352,24 +300,25 @@ async function verifyOnce(host: Host, request: RestartRequest, found: Transition
   if (inspected.kind === "error") return inspected;
   const topology = verifyTopology(inspected.value);
   if (topology.kind === "error") return topology;
-  const { anvil, backend, reader, ponder, postgres, ingress } = topology.value;
+  const { anvil, backend, frontend, reader, ponder, postgres, ingress } = topology.value;
   if (anvil.imageId !== found.plan.images.anvil || APPLICATIONS.some(service => topology.value[service].imageId !== found.plan.images.backend) ||
     postgres.id !== found.database.id || postgres.startedAt !== found.database.startedAt || postgres.restarts !== found.database.restarts)
     return err({ code: "RESTARTED_IMAGE_MISMATCH" });
-  if ([anvil, backend, reader, ponder, ingress].some(container => container.configFiles.some(file => !file.startsWith(restartDirectory(request.context) + "/"))))
+  if ([anvil, backend, frontend, reader, ponder, ingress].some(container => container.configFiles.some(file => !file.startsWith(restartDirectory(request.context) + "/"))))
     return err({ code: "RESTARTED_CONFIGURATION_MISMATCH" });
   const config = await bindings(host, request.origins);
   if (config.kind === "error") return config;
+  const credential = await credentialRelease(host);
+  if (credential.kind === "error") return credential;
   const runtime = await proof(host, anvil.id, baseline.head.number);
   if (runtime.kind === "error") return runtime;
-  if (runtime.value.indexGeneration !== found.indexGeneration ||
-    JSON.stringify(config.value.authorizedDeployments) !== JSON.stringify(found.authorizedDeployments))
+  if (runtime.value.indexGeneration !== found.indexGeneration || credential.value !== releaseId(restartDirectory(request.context)))
     return err({ code: "RESTARTED_CONFIGURATION_MISMATCH" });
   const preserved = runtimePreserved(expected, runtime.value.runtime);
   if (preserved.kind === "error") return preserved;
   if (BigInt(runtime.value.head.number) < BigInt(baseline.head.number)) return err({ code: "FORK_HEAD_REGRESSED" });
   if (runtime.value.checkpointHash !== baseline.head.hash) return err({ code: "FORK_CHECKPOINT_NOT_CANONICAL" });
-  return await publicIngress(request.origins, baseline.head);
+  return await publicIngress(host, request.origins, baseline.head);
 }
 
 async function commit(host: Host, request: RestartRequest, found: Transition): Promise<Result<void, DeployError>> {
@@ -411,7 +360,7 @@ async function recover(host: Host, request: RestartRequest, found: Transition): 
       const resumed = await host(lock(ownerGuard(context) +
         `test "$(docker inspect --format '{{.State.Running}} {{.State.Health.Status}}' ${q(found.plan.anvil.id)})" = "true healthy"\n` +
         resumeOrder(found.plan).map(step => `docker start ${q(step.id)} >/dev/null\n` +
-          (step.service === "ponder" || step.service === "backend" ? waitHealthy(step.id) : "")).join("") +
+          (["ponder", "backend", "frontend"].includes(step.service) ? waitHealthy(step.id) : "")).join("") +
         setPhase(context, "restored") + `rm -f ${q(ACTIVE)}`), "resume-previous-runtime", undefined, 1_500_000);
       return resumed.kind === "error" ? resumed : ok("resumed-previous");
     }
@@ -489,7 +438,11 @@ export async function restartAnvil(host: Host, request: RestartRequest): Promise
   if (request.context.reason === "recover") {
     const recovered = await recoverStart(host, request);
     if (recovered.kind === "error") return recovered;
-    if (recovered.value === "reattached") return ok(undefined);
+    if (recovered.value === "reattached") {
+      // The boot that left the clients detached may also have left the unit failed.
+      announceBootUnit("staging-anvil-restart", await armBootUnit(host));
+      return ok(undefined);
+    }
     start = recovered.value;
   }
   const inspected = await inspect(host, request, start);
@@ -523,6 +476,7 @@ export async function restartAnvil(host: Host, request: RestartRequest): Promise
     const result = await step(name, run);
     if (result.kind === "error") return await failed(host, request, found, result.error);
   }
+  announceBootUnit("staging-anvil-restart", await armBootUnit(host));
   report("restart", "committed", { reason: request.context.reason, directory: restartDirectory(request.context), head: started.value.baseline.head.number });
   return ok(undefined);
 }
@@ -545,7 +499,7 @@ async function main(): Promise<Result<void, DeployError>> {
   const head = await command("git", ["rev-parse", "HEAD"], "source-identity");
   if (head.kind === "error") return head;
   if (head.value.trim() !== context.value.sha) return err({ code: "RESTART_SOURCE_SHA_MISMATCH" });
-  const origins = configuredOrigins(process.env.STAGING_BACKEND_ORIGIN, process.env.STAGING_WALLET_RPC_ORIGIN);
+  const origins = configuredOrigins(process.env.STAGING_APP_ORIGIN, process.env.STAGING_WALLET_RPC_ORIGIN);
   if (origins.kind === "error") return origins;
   const upstream = parseUpstream(secret);
   if (upstream.kind === "error") return upstream;
