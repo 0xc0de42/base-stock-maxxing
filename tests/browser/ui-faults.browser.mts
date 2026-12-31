@@ -767,7 +767,7 @@ const scrollFar = (page: Page) => expect.poll(() => page.evaluate(() => {
   return held;
 })).toBe(true);
 
-/** The title and toolbar stay in view while the list scrolls, and a new search shows its results from the start. */
+/** The ticker, title and toolbar stay in view while the list scrolls, and a new search shows its results from the start. */
 async function marketBarFloats() {
   const { page, close } = await open(preview);
   const search = page.locator("#markets input[data-fusion-search]"), title = page.locator("#markets-title");
@@ -776,7 +776,17 @@ async function marketBarFloats() {
     await page.setViewportSize({ width, height });
     await scrollFar(page);
     await expect(search).toBeInViewport({ ratio: 1 });
-    if (width > 390) await expect(title).toBeInViewport({ ratio: 1 });
+    if (width > 390) {
+      await expect(title).toBeInViewport({ ratio: 1 });
+      // The ticker, title, toolbar and navigation share the top without covering each other.
+      const [ticker, heading, toolbar, menu] = await page.evaluate(() =>
+        ["[data-fusion-ticker]", "#markets [data-fusion-slides=title]", "[data-fusion-marketbar]", "nav[aria-label='Quick menu']"].map((part) => {
+          const { top, bottom } = document.querySelector(part)?.getBoundingClientRect() ?? { top: NaN, bottom: NaN };
+          return { top, bottom };
+        }));
+      assert.deepEqual([ticker.top, heading.top, toolbar.top], [0, ticker.bottom, heading.bottom]);
+      assert(menu.top >= ticker.bottom, "the navigation starts below the ticker");
+    }
     // The first arrow press picks a market that the bar doesn't cover.
     await press(page, "ArrowDown");
     const covered = await page.evaluate(() => (document.activeElement?.closest("li")?.getBoundingClientRect().top ?? 0)

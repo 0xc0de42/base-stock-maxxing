@@ -47,14 +47,15 @@ const METRIC_COLUMNS = metricColumns("discover");
 const TABLE_COLS = "lg:grid-cols-[28px_minmax(200px,320px)_128px_repeat(2,minmax(120px,1fr))]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
 const TABLE_MIN = "lg:min-w-[680px]";
-/** Space left above the section, as its `scroll-mt-4` does. */
+/** Space left above the section, as its `scroll-mt-4` does. The page's scroll padding comes on top of it. */
 const SECTION_GAP = 16;
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
 
 /** Brings the start of the market section back when the visitor had scrolled past it. */
 export function scrollToStart(section: Element | null | undefined, from = window.scrollY): void {
   if (!section) return;
-  const start = section.getBoundingClientRect().top + window.scrollY - SECTION_GAP;
+  const pinned = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  const start = section.getBoundingClientRect().top + window.scrollY - SECTION_GAP - pinned;
   if (from > start) window.scrollTo({ top: start, behavior: "instant" });
 }
 
@@ -290,7 +291,7 @@ export function MarketList({
         ref={toolbarRef}
         data-fusion-marketbar=""
         className={cx(
-          "sticky top-0 flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 pb-3 max-sm:px-3 max-lg:pt-3 lg:top-[60px]",
+          "sticky top-0 flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 pb-3 max-sm:px-3 max-lg:pt-3 lg:top-[calc(var(--fusion-top,0px)+60px)]",
           menu ? "z-[60]" : "z-20",
           SURFACE,
         )}
