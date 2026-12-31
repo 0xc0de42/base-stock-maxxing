@@ -7,6 +7,7 @@ import { chromium, expect, type Page } from "@playwright/test";
 import { build, type Plugin } from "esbuild";
 import { frontend, frontendRequire } from "../helpers/paths.cts";
 
+const stockLogos: Record<string, string> = JSON.parse(await readFile(path.join(frontend, "config/cstock-icons.json"), "utf8"));
 const DEFECT = "injected defect";
 const REVIEW_FAILED = "The review couldn't be shown. Nothing was bought.";
 const SECTION_FAILED = "This section couldn't be shown.";
@@ -852,32 +853,29 @@ async function rowsOpenOnHover() {
 /** The names and images of what a market holds are loaded before it opens, so opening one waits for nothing. */
 async function detailsAreReady() {
   const { page, close } = await open(preview);
-  const loaded = () => page.evaluate(() =>
-    performance.getEntriesByType("resource").filter(({ name }) => name.includes("/cstocks/")).length);
-  await expect(markets(page).first()).toBeVisible();
-  await expect.poll(loaded).toBeGreaterThan(0);
+  // The fifth market holds these two stocks. Their logos arrive without any market being opened.
+  const stocks = { NVDA: "0xb20000000000000000000078ee7ce2fe4908108c", TSLA: "0xb2000000000000000000001e800a7f5189430cd0" };
+  const names = Object.keys(stocks), logos = Object.values(stocks).map((stock) => `${origin}/cstocks/${stockLogos[stock]}.png`);
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").map(({ name }) => name)))
+    .toEqual(expect.arrayContaining(logos));
   for (const view of ["List", "Grid"]) {
     await page.mouse.move(2, 2);
     await page.getByRole("button", { name: view, exact: true }).click();
     await expect(page.locator("#markets [data-fusion-reveal]")).toHaveCount(0);
-    await page.waitForLoadState("networkidle");
-    const before = await loaded();
-    // What the details hold in the moment they are added, before anything could have arrived.
-    const first = page.evaluate(() => new Promise<{ text: string; images: string[] }>((done) => {
+    const market = markets(page).nth(4), key = await market.getAttribute("data-row-key");
+    // What its details hold in the moment they are added, before anything could have arrived.
+    const first = page.evaluate((row) => new Promise<{ text: string; images: string[] }>((done) => {
       new MutationObserver((_, observer) => {
-        const details = document.querySelector("#markets [data-fusion-reveal=open] ul");
+        const details = document.querySelector(`#markets [data-row-key="${row}"] [data-fusion-reveal=open] ul`);
         if (!details) return;
         observer.disconnect();
         done({ text: details.textContent ?? "", images: [...details.querySelectorAll("img")].map((image) => image.src) });
       }).observe(document.body, { childList: true, subtree: true });
-    }));
-    // The fifth market holds stocks that have a logo.
-    await markets(page).nth(4).hover({ position: { x: 20, y: 20 } });
+    }), key);
+    await market.hover({ position: { x: 20, y: 20 } });
     const { text, images } = await first;
-    assert.match(text, /%/);
-    assert.doesNotMatch(text, /0x/, `${view}: names are there`);
-    assert(images.length, `${view}: images are there`);
-    assert.equal(await loaded(), before, `${view}: no image is requested on hover`);
+    for (const name of names) assert(text.includes(name), `${view}: ${name} is named in "${text}"`);
+    assert.deepEqual(images, logos, `${view}: the logos are there`);
   }
   await close([]);
 }
