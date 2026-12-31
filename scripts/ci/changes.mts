@@ -4,7 +4,7 @@ import { appendFile } from "node:fs/promises";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { parseGroups } from "./integration-groups.mjs";
-import { JOBS, fullSelection, selectJobs, type Selection } from "./change-selection.mts";
+import { JOBS, fullSelection, previewInput, selectJobs, type Selection } from "./change-selection.mts";
 
 interface ChangesError { code: string }
 const environment = z.object({
@@ -36,7 +36,7 @@ async function main(): Promise<Result<Selection, ChangesError>> {
     selection = selectJobs(files, filter.value);
   }
   const lintWorkflows = env.GITHUB_EVENT_NAME !== "pull_request" || files.some(path => path.startsWith(".github/workflows/"));
-  const outputs = JOBS.map(job => `${job}=${selection[job]}\n`).join("") + `indexer_images=${selection.indexerImages}\ngroups=${JSON.stringify(selection.groups)}\nlint_workflows=${lintWorkflows}\n`;
+  const outputs = JOBS.map(job => `${job}=${selection[job]}\n`).join("") + `preview=${files.some(previewInput)}\nindexer_images=${selection.indexerImages}\ngroups=${JSON.stringify(selection.groups)}\nlint_workflows=${lintWorkflows}\n`;
   const rows = JOBS.map(job => `| ${job} | ${selection[job] ? "run" : "skip"} |`).join("\n");
   const summary = `### Selected validation jobs\n\n${env.GITHUB_EVENT_NAME === "pull_request"
     ? `${files.length} changed file${files.length === 1 ? "" : "s"} against the base branch.` : "Every job runs outside pull requests."}\n\n`

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { JOBS, fullSelection, selectJobs, type Job } from "../../scripts/ci/change-selection.mts";
+import { JOBS, fullSelection, previewInput, selectJobs, type Job } from "../../scripts/ci/change-selection.mts";
 
 const selected = (files: readonly string[]) => {
   const selection = selectJobs(files);
@@ -75,4 +75,16 @@ test("private Docker targets follow the independent indexer inputs", () => {
   for (const path of ["docker/indexer.Dockerfile", "packages/indexer/src/main.ts", "package-lock.json",
     "backend/src/catalog/cstockListing.json", "tests/unit/catalog/fixtures/clanker-logs.json", ".dockerignore"])
     assert.equal(selectJobs(["frontend/app/globals.css", path]).indexerImages, true);
+});
+
+test("frontend tests, API routes and docs alone do not publish, mixed UI changes do", () => {
+  for (const path of ["frontend/docs/demo.png", "frontend/app/api/stocks/route.ts", "frontend/src/live/server/query.ts",
+    "frontend/src/ui.test.tsx", "frontend/test/a.ts", "packages/http/tests/client.ts", "tests/fixtures/frontend/a.json"]) {
+    assert.equal([path].some(previewInput), false, path);
+    assert.equal([path, "frontend/app/globals.css"].some(previewInput), true, path);
+  }
+});
+
+test("indexer image includes the trending adapter", () => {
+  assert.equal(selectJobs(["backend/src/catalog/clankerTrending.ts"]).indexerImages, true);
 });

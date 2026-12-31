@@ -306,12 +306,17 @@ alias. It establishes neither the source commit nor the indexed deployment.
 `ENV=PREVIEW` selects a separate static entry that mounts the same Fusion view
 as staging over an in-memory sample market. To request a preview, create the
 `preview` repository label if absent and apply it to a reviewed same-repository
-PR targeting `master`. Only adding that label starts the build. Later pushes
+PR targeting `master`. The label starts a check for frontend or shared UI changes. Only PRs with those inputs build and publish. Later pushes
 do not refresh the preview. The publisher checks that the label is still
 present and the PR revision is current. Workflow retries cannot republish.
 Remove and reapply the label to request a new run without rerunning validation. The verified URL and tested commit
 appear in the `PR frontend preview` run summary. Fork PRs cannot publish.
 The workflow receives no staging backend or RPC credentials.
+
+[Preview cleanup](../../scripts/ci/expire-previews.mts) keeps the newest ready
+tagged preview per PR and removes it on close or after three hours. A scheduled
+workflow checks both configured projects every five minutes. Runner delays can
+extend that interval. Untagged, staging and production deployments are excluded.
 
 The preview (`frontend/src/fusion/preview`) is a standalone app. `seed.ts` creates
 sample stocks, Clanker tokens and vaults, so every launch tab has rows, and one

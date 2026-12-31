@@ -21,7 +21,8 @@ export function documentationOnly(files: readonly string[]): boolean {
 // Unclassified changes bypass this optimization via fullSelection().
 function indexerInput(file: string): boolean {
   return file.startsWith("packages/") || file.startsWith("docker/") || file.startsWith("deploy/")
-    || file === "backend/src/catalog/cstockListing.json" || file === "tests/unit/catalog/fixtures/clanker-logs.json";
+    || file === "backend/src/catalog/cstockListing.json" || file === "backend/src/catalog/clankerTrending.ts"
+    || file === "tests/unit/catalog/fixtures/clanker-logs.json";
 }
 
 const RULES: readonly Rule[] = [
@@ -83,4 +84,13 @@ export function selectJobs(files: readonly string[], filter: readonly Group[] = 
   // Observe by default. Groups become eligible to skip one at a time after comparison.
   const groups = selected.has("integration") ? GROUPS.filter(group => affected.has(group) || !filter.includes(group)) : [];
   return selection(job => selected.has(job), proposed, groups, selected.has("image") && files.some(indexerInput));
+}
+
+/** Preview deployment is independent of wider CI validation. */
+export function previewInput(path: string): boolean {
+  if (/(^|\/)(__tests__|__mocks__|__snapshots__|tests?|test-results|docs?|e2e|specs?|fixtures|server)(\/|$)/i.test(path)
+    || /\.(mdx?|rst|txt|snap)$|\.(test|spec)\.[^/]+$/i.test(path)
+    || /^frontend\/(app\/api\/|pages\/api\/|lib\/fusion\/|scripts\/|instrumentation\.ts$)/.test(path)) return false;
+  return path.startsWith("frontend/") || /^packages\/(catalog-contracts|catalog-domain|fusion-read|http)\//.test(path)
+    || ["scripts/frontend.cts", "package.json", "package-lock.json"].includes(path);
 }
