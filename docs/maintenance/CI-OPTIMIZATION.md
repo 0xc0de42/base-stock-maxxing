@@ -4,7 +4,7 @@
 
 Aim for a median of **five minutes to the release gate for presentation-only PRs** and **eight minutes for full validation**. Reduce summed runner time by 30% for comparable PR updates. These are targets. Keep `Release checks` as the stable gate and preserve validation of wallet, transaction, contract and deployment behavior.
 
-This PR covers planning only. See the [CPU audit](STAGING-CPU.md) and [customer demo recovery](CUSTOMER-DEMO.md) for the related release work. Ship each numbered change separately. Update the [CI architecture guide](../architecture/CI-CD.md) alongside each behavior change.
+This proposal covers CI only. Ship each change separately and update the [CI architecture guide](../architecture/CI-CD.md) with the corresponding workflow changes.
 
 ## What the measurements show
 
@@ -20,22 +20,29 @@ The earlier gate failed during preview publication. The later run passed with cr
 
 The later run proposed only `chain` and `runtime`. The other three groups and their exclusive setup took 332 seconds on the sequential integration runner. Removing those steps would have brought the gate to about **6m 07s** if all other timings held. This estimate applies to that run alone. In a replay of 20 historical updates, 19 still selected all groups because they changed broad inputs or the selector itself.
 
-## Handoff after the manual cutover
-
-On 31 December the [manual cutover](https://github.com/investifi/base-stock-maxxing/actions/runs/52910703518) succeeded. In [attempt 3](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/attempts/3) the AWS preflight passed and the Vercel candidate upload failed. Activation and population were skipped. The proposed recovery is a [Netlify staging pilot](CUSTOMER-DEMO.md). Preserve the trust policy and leave docs release skipping off until the complete release has a verified marker.
+## Measurement controls
 
 - [ ] Use the [49-second docs run](https://github.com/investifi/base-stock-maxxing/actions/runs/52914077409) as a control. Confirm the refreshed plan still schedules the gate.
 - [ ] Reproduce [PR #45's failing browser check](https://github.com/investifi/base-stock-maxxing/actions/runs/52913815345/job/163817509304) before measuring performance. Hovering a List row increased image requests from seven to eight. Preserve this assertion. Integration was skipped after the failure, so exclude that run from savings estimates.
-- [ ] Start with the reader replay in section 2 while hosting recovery proceeds. Keep the selector in observation mode until replay passes. Record the proposed and actual groups on a successful frontend PR and a mixed PR before changing the repository variable.
+- [ ] Start with the reader replay in section 2. Keep the selector in observation mode until replay passes. Record the proposed and actual groups on a successful frontend PR and a mixed PR before changing the repository variable.
 
-## 1. Restore staging reliability and enforce the gate
+## 1. Reserve Vercel for disposable preview branches
 
-- [ ] Inspect the [initial AWS authorization failure](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/job/163780090209) and the [retry that reached host preflight](https://github.com/investifi/base-stock-maxxing/actions/runs/52900452096/job/163780858885). Verify the intended repository, master ref and audience without broadening the role trust.
-- [ ] Split the compound host check in [staging-release.mts](../../scripts/deploy/staging-release.mts) into separately diagnosed checks for an active transaction, required volumes, Compose environment and executable Anvil binary. Return stable error codes without printing credentials or host configuration.
-- [ ] Exercise each failure in deployment fixtures. Verify that failures prevent activation and temporary access is closed. Confirm a successful rollout records the exact deployed SHA after smoke checks.
-- [ ] Verify `Release checks` appears on docs-only, mixed, fork and full PRs. Confirm a missing or cancelled selected check fails it. Then require this stable check on protected `master`. Leave optional previews and conditional job names out of the required set.
+Keep the feature PR as the only path to merge its code. When a preview is needed, create `preview/<feature>` from the feature head and open a separate PR targeting `master`. Give the preview branch a distinct empty commit over the feature head so both PRs have independent check results. Refresh it explicitly from the feature branch. Closing the preview PR never merges code.
 
-Keep deployment skipping disabled during diagnosis. If a guard fails, stop rollout and follow the existing recovery procedure. Never clear a transaction marker solely to unblock CI.
+| Event | Work to run | Merge behavior |
+| --- | --- | --- |
+| Ordinary feature PR | Existing selection, credential-free browser checks and required `Release checks` | Normal protection applies |
+| Same-repository `preview/**` PR opened, reopened or synchronized | Only the Vercel fixture preview hook and its eligibility checks | Always blocked, even after publication succeeds |
+| Preview PR closed or superseded | Remove its tagged deployment | No release or population |
+| Push to `master` | Full validation and existing release decision | No preview publication |
+
+- [ ] Replace the [label trigger](../../.github/workflows/build-preview.yml) and disable duplicate provider Git builds. Match the PR **head** explicitly. The workflow branch filter selects the base. Never let a fork obtain preview credentials or use its branch name to bypass normal validation.
+- [ ] Enforce a required merge rejection for preview heads before skipping suites. Reject a shared head SHA and verify the preview commit has the feature head as its sole parent and an identical tree. Test both PRs concurrently, including retargeting. A successful preview cannot satisfy the required gate.
+- [ ] The feature workflow currently uses `--check-only`. Retain a short-lived deployable artifact from its validated fixture build, keyed by feature head and tested merge revision. Require the preview merge tree to match the tested tree. Verify repository, source revision, artifact provenance and eligibility before publishing. If the feature artifact is missing or stale, report that and wait for a fresh preview request. Never execute branch code with publishing credentials. Keep fixture deployments isolated from live data and staging secrets.
+- [ ] Deduplicate by PR and revision, ignore stale completions and retain [close cleanup](../../.github/workflows/close-preview.yml) and expiration. Verify that ordinary PRs and labels cause zero uploads, and each eligible request publishes at most once.
+- [ ] Before the repository becomes private, confirm Vercel eligibility, GitHub branch protections, environment access and runner allowances. Measure preview publications and billed minutes separately from feature validation. If publication is unavailable, keep normal feature CI running.
+- [ ] Verify `Release checks` on docs-only, mixed, fork and full PRs. Missing or cancelled selected checks must fail the gate. Keep optional publication out of the required checks.
 
 ## 2. Enable integration filtering incrementally
 
@@ -73,8 +80,8 @@ The [selector](../../scripts/ci/change-selection.mts) already logs proposed and 
 ## 5. Skip verified documentation-only releases
 
 - [ ] Compare the GitHub rollout marker against the deployed revision and confirm this workflow is the only staging writer. Enable `CI_SKIP_DOCS_DEPLOY=true` only after those checks pass.
-- [ ] Test consecutive docs merges, a docs merge after a failed runtime push, missing history, a retry, overlapping pushes and rollback. Only a nonempty docs-only diff from the verified ancestor may skip release. Full master validation stays enabled.
-- [ ] Confirm vendor checks, image upload, gate expectations and rollout all use the same decision. Clear the variable before manual staging changes or if the recorded SHA becomes unreliable.
+- [ ] Test consecutive docs merges, a docs merge after a failed runtime push, missing history, a retry, overlapping pushes and stale markers. Only a nonempty docs-only diff from the verified ancestor may skip release. Full master validation stays enabled.
+- [ ] Confirm deployment preflight checks, image upload, gate expectations and rollout all use the same decision. Clear the variable before manual staging changes or if the recorded SHA becomes unreliable.
 
 ## Verification and follow-up
 
@@ -89,5 +96,3 @@ git diff --check
 ```
 
 Compare 20 PR updates before and after rollout by changed area. Record sample size, median and p90 time from workflow creation to gate completion, queue delay, summed job time including retries, cancellations, preview count and deployment outcome. Separate successful gate timings from failures. Flag small samples and review any missing checks before claiming savings.
-
-Keep GitHub Actions as the single staging publisher. For the [Netlify pilot](CUSTOMER-DEMO.md), disable duplicate Git-triggered publication, keep PR checks credential-free and run only the selected hosting job after the release gate. Test failed uploads, stale candidate SHAs, failed alias checks and rollback. No failed handover may start a seed or advance the verified rollout marker. Track hosting credits separately from GitHub runner minutes.
