@@ -94,7 +94,10 @@ export function createIndexedCatalog() {
     if (collection.kind === "error") return checkpoint ? stale() : unavailable(sources);
     const data = collection.value;
     if (checkpoint && (checkpoint.revision !== data.dataRevision || checkpoint.expires <= Date.now())) return stale();
-    const ordered = orderedRows(data, {
+    // This contract has no capability field, so a listed token without current
+    // checks would look usable. The load protocols carry those rows instead.
+    const verified = { ...data, rows: data.rows.filter((row) => row.capabilities.status === "verified") };
+    const ordered = orderedRows(verified, {
       view: "picker",
       scope,
       filters: { search, sources },
@@ -123,7 +126,13 @@ export function createIndexedCatalog() {
         },
         SNAPSHOT_LIMIT,
       );
-    const health = coverage(data.sources);
+    const health = coverage(
+      data.sources.map((item) =>
+        item.source === "clanker" && item.enumeration === "complete" && data.eligibilityComplete === false
+          ? { ...item, enumeration: "partial" }
+          : item,
+      ),
+    );
     const result: CatalogHttpResponse = {
       status: 200,
       body: {

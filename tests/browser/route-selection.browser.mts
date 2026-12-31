@@ -25,7 +25,9 @@ function row(asset: string, symbol: string, stock = false): AssetRow {
     capabilities: { status: "verified", deploymentId: identity.factory,funding:true,redemption:true,block:{number:"10",hash} }, extension: { kind: "none" },
   };
 }
-const rows = [row(identity.token, "SPRING"), row(address(4), "STOCK", true)];
+const unavailable: AssetRow = { ...row(address(5), "PENDING"),
+  capabilities: { status: "unavailable", deploymentId: identity.factory, reason: "route-unavailable" } };
+const rows = [row(identity.token, "SPRING"), row(address(4), "STOCK", true), unavailable];
 const bundle = await build({
   stdin: { resolveDir: frontend, loader: "tsx", contents: `
     import { StrictMode, useState, useEffect } from "react";
@@ -36,7 +38,7 @@ const bundle = await build({
     import { useCreateFlow } from "./src/fusion/create/useCreateFlow";
     import { emptyAssetView } from "./src/fusion/assets/store";
     import messages from "./src/fusion/i18n.json";
-    const [token, stock] = ${JSON.stringify(rows)};
+    const rows = ${JSON.stringify(rows)};
     const { factory, executor } = ${JSON.stringify(identity)};
     const manifest = { executionVersion: 5, chainId: 31337, routePolicyVersion: 2,
       contracts: { factory, executor }, settlementToken: BASE_USDC, preview: executor };
@@ -49,7 +51,7 @@ const bundle = await build({
       manifest, validate: async () => {}, unchanged: async () => {}, block: async () => block,
       route: unexpectedRead, cost: unexpectedRead, provider: { getBlock: async () => block, call: unexpectedRead },
     };
-    const data = { ...emptyAssetView, state: { status: "ready" }, pages: [{ rows: [token, stock] }] };
+    const data = { ...emptyAssetView, state: { status: "ready" }, pages: [{ rows }] };
     const picker = { data, lookupQuery: none(), queryKey: "fixture", sort: "interleaved-discovery" };
     const ui = { zh: false, t: (key, params) => Object.entries(params ?? {}).reduce((text, [name, value]) =>
       text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) };
@@ -119,6 +121,15 @@ try {
     for (const name of ["Trending", "Stocks", "Clanker", "All"]) {
       await page.locator("#launch-assets").getByRole("button", { name, exact: true }).click({ timeout: 3000 });
     }
+    // An unverified launch stays visible with its reason, and neither a click nor a key selects it.
+    const pending = page.locator('[data-row-key="' + address(5) + '"]');
+    await expect(pending).toContainText("Not verified yet. Can't be added to a basket");
+    await expect(pending).toHaveAttribute("aria-disabled", "true");
+    await pending.click({ force: true });
+    await pending.dispatchEvent("keydown", { key: "Enter", bubbles: true });
+    await expect(pending).toHaveAttribute("aria-selected", "false");
+    await expect(routes).toHaveCount(0);
+    await blocked(true);
     await pick.click();
     await expect(routes).toContainText("SPRING: Ready");
     await stock.click();

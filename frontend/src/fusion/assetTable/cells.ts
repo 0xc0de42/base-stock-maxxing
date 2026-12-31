@@ -426,9 +426,10 @@ export function blockedText(ui: CellUi, row: AssetRow): Option<string> {
   }
 }
 
-/** Why a listed stock can't be picked: the deployed executor doesn't trade it. Other rows are left to review. */
-export function stockBlockedText(ui: CellUi, row: AssetRow): Option<string> {
-  return row.classification === "stock-token" && row.capabilities.status === "unavailable"
+/** Why a listed stock or token can't be picked: it has no current checks in both directions. Portfolio shares are
+ * admitted for the exact basket instead. */
+export function pickBlockedText(ui: CellUi, row: AssetRow): Option<string> {
+  return row.classification !== "fusion-portfolio" && row.capabilities.status === "unavailable"
     ? some(capabilityText(ui, row))
     : none();
 }
@@ -452,12 +453,23 @@ function capabilityText(ui: CellUi, row: AssetRow): string {
       return ui.t("table.cap.unverified");
     case "unavailable":
       return ui.t(
-        row.classification === "stock-token" && capability.reason === "route-unavailable"
-          ? "table.cap.stock-route-unavailable"
-          : `table.cap.${capability.reason}`,
+        capability.reason === "route-unavailable" ? routeUnavailableKey(row) : `table.cap.${capability.reason}`,
       );
     default:
       return assertNever(capability);
+  }
+}
+
+function routeUnavailableKey({ classification }: AssetRow): string {
+  switch (classification) {
+    case "stock-token":
+      return "table.cap.stock-route-unavailable";
+    case "token":
+      return "table.cap.token-route-unavailable";
+    case "fusion-portfolio":
+      return "table.cap.route-unavailable";
+    default:
+      return assertNever(classification);
   }
 }
 

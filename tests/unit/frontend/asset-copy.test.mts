@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { none, some, type AssetRow } from "@fusion/catalog-contracts";
 import { projectFusion } from "../../../backend/src/assets/fusion.js";
-import { blockedText, creatorTitle, metricCell, rowDeploymentAddress, rowImage, typeSourceText,
+import { blockedText, creatorTitle, metricCell, pickBlockedText, rowDeploymentAddress, rowImage, typeSourceText,
   type CellUi } from "../../../frontend/src/fusion/assetTable/cells.ts";
 import { createFormat } from "../../../frontend/src/fusion/shell/format.ts";
 import { startupStatusKey } from "../../../frontend/src/fusion/shell/navigation.ts";
@@ -56,6 +56,11 @@ test("a row without an image, creator, blocked reason or owning deployment says 
   assert.deepEqual(blockedText(ui, capable({ ...verified, funding: true, redemption: true })), none());
   assert.deepEqual(blockedText(ui, capable({ ...verified, funding: true, redemption: false })), some("Funding verified, redemption unavailable"));
   assert.deepEqual(blockedText(ui, capable({ status: "unavailable", deploymentId, reason: "route-unavailable" })), some("No route available"));
+  const token: AssetRow = { ...capable({ status: "unavailable", deploymentId, reason: "route-unavailable" }), classification: "token" };
+  assert.deepEqual(blockedText(ui, token), some("Not verified yet. Can't be added to a basket"));
+  assert.deepEqual(pickBlockedText(ui, token), blockedText(ui, token));
+  // Portfolio shares are admitted for the exact basket, not by their row.
+  assert.deepEqual(pickBlockedText(ui, { ...token, classification: "fusion-portfolio" }), none());
 
   // Quick Buy picks its transaction service by this address, so a name is never passed off as one.
   assert.deepEqual(rowDeploymentAddress(row), some(deploymentId));

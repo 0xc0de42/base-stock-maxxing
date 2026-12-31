@@ -2798,14 +2798,14 @@
     },
     {
       "file": "stock-picker.test",
-      "name": "a selected stock that can no longer be bought can still be removed",
+      "name": "a selected stock or token that became unavailable can still be removed",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "stock-picker.test",
-      "name": "the picker disables only the stocks this deployment can't trade, and says why",
+      "name": "the picker lists unavailable stocks and tokens, disables them and says why",
       "nesting": 0,
       "skip": false,
       "todo": false

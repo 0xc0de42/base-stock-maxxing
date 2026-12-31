@@ -16,16 +16,19 @@ import { unavailableSource } from "../assets/sourceHealth.js";
 import { indexedBaskets } from "./baskets.js";
 import { indexedExecution, type IndexedContext } from "./features.js";
 import { readLaunches, type Launch } from "./launches.js";
-import { rankedLaunches } from "./trending.js";
 import { readStocks } from "./stocks.js";
+import { rankListed } from "./trending.js";
 
 const digest = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const all: AssetSource[] = ["fusion", "clanker", "stocks"];
 
-function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
+type Listing = Pick<Launch, "name" | "symbol" | "pair_type" | "block_timestamp"> & { token: string };
+
+/** A listed token that cannot be selected. The reason is generic on purpose:
+ * route, registration and proof states stay in the operator views. */
+function listedRow(ctx: IndexedContext, item: Listing): AssetRow {
   const { token, name, symbol, pair_type, block_timestamp } = item;
   const absent = missing("not-reported");
-  const deploymentId = ctx.fork.factory;
   return {
     identity: { chainId: 8453, address: token },
     execution: indexedExecution(ctx),
@@ -33,16 +36,34 @@ function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
     provenance: ["clanker"],
     ...(pair_type ? { pairType: pair_type } : {}),
     metadata: {
-      name: name ?? item.enriched_name ?? token,
-      symbol: symbol ?? item.enriched_symbol ?? token,
+      name: name ?? token,
+      symbol: symbol ?? token,
       createdAtMs: block_timestamp === null ? none() : some(block_timestamp * 1000),
       image: none(),
       creator: none(),
     },
+    valuation: { primary: absent, alternatives: [] },
+    holders: absent,
+    supplyValue: absent,
+    volume24h: absent,
+    returns: { "1h": absent, "4h": absent, "12h": absent, "24h": absent },
+    capabilities: { status: "unavailable", deploymentId: ctx.fork.factory, reason: "route-unavailable" },
+    extension: { kind: "none" },
+  };
+}
+
+function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
+  const listed = listedRow(ctx, {
+    ...item,
+    name: item.name ?? item.enriched_name,
+    symbol: item.symbol ?? item.enriched_symbol,
+  });
+  return {
+    ...listed,
     valuation: {
       primary:
         item.spot_usdc === null
-          ? absent
+          ? listed.valuation.primary
           : {
               status: "available",
               value: { amount: item.spot_usdc, currency: "USDC", basis: "market-price", valuationMethod: "route-spot" },
@@ -56,18 +77,13 @@ function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
             },
       alternatives: [],
     },
-    holders: absent,
-    supplyValue: absent,
-    volume24h: absent,
-    returns: { "1h": absent, "4h": absent, "12h": absent, "24h": absent },
     capabilities: {
       status: "verified",
-      deploymentId,
+      deploymentId: ctx.fork.factory,
       funding: true,
       redemption: true,
       block: { number: String(ctx.blockNumber), hash: ctx.blockHash },
     },
-    extension: { kind: "none" },
   };
 }
 
@@ -92,6 +108,8 @@ export function inventory(ctx: IndexedContext) {
     const rows: AssetRow[] = [];
     const positions = new Map<string, RegistrationPosition>();
     const launchHints: NonNullable<AssetCollection["launchHints"]> = [];
+    let clankerRanking: string[] = [];
+    let eligibilityComplete = true;
     const binding: unknown[] = [ctx.fork, ctx.blockNumber, ctx.manifestHash, ctx.runtime.manifest];
     if (fusion) {
       if (fusion.kind === "ok" && isDeepStrictEqual(fusion.value.execution, execution)) {
@@ -121,14 +139,15 @@ export function inventory(ctx: IndexedContext) {
           unavailableSource("clanker", base.error.code === "INVALID_PAGE" ? "invalid-data" : "upstream-failure"),
         );
       else {
-        const { progress, launches: tokens, epochs } = base.value;
+        const { progress, listingComplete, checksComplete, launches: tokens, unready, trending, epochs } = base.value;
+        eligibilityComplete = checksComplete;
         health.push({
           source: "clanker",
           status: "healthy",
           reason: none(),
           fetchedAtMs: some(Date.now()),
-          enumeration: progress.complete ? "complete" : "partial",
-          refresh: progress.complete ? "idle" : "refreshing",
+          enumeration: listingComplete ? "complete" : "partial",
+          refresh: checksComplete ? "idle" : "refreshing",
         });
         binding.push(epochs, progress.fromBlock, progress.throughBlock);
         for (const item of tokens) {
@@ -146,6 +165,22 @@ export function inventory(ctx: IndexedContext) {
             item.pair_type,
           ]);
         }
+        // The remaining rows grant nothing, so they stay out of the eligibility
+        // revision. A new ranking must not expire a list someone is scrolling.
+        for (const item of unready) {
+          rows.push(listedRow(ctx, item));
+          if (item.position && !positions.has(item.token)) positions.set(item.token, item.position);
+        }
+        const indexed = [...tokens, ...unready].map(({ token }): string => token);
+        const known = new Set(indexed);
+        // Feed order belongs to the ranking alone. Address order keeps the other views stable.
+        const unindexed = trending
+          .filter(({ address }) => !known.has(address))
+          .sort((a, b) => (a.address < b.address ? -1 : 1));
+        for (const { address, name, symbol } of unindexed)
+          rows.push(listedRow(ctx, { token: address, name, symbol, pair_type: null, block_timestamp: null }));
+        const listed = [...indexed, ...unindexed.map(({ address }) => address)];
+        clankerRanking = includeTrending ? rankListed(listed, trending) : listed;
       }
     }
     if (ctx.store.signal.aborted || health.every((source) => source.status === "unavailable"))
@@ -154,8 +189,6 @@ export function inventory(ctx: IndexedContext) {
     const merged = mergeAssets(keys ? rows.filter((row) => keys.has(row.identity.address.toLowerCase())) : rows);
     binding.push(health.map(({ fetchedAtMs, ...state }) => state));
     const eligibilityRevision = digest(binding);
-    const eligible = launchHints.map(({ token }) => token);
-    const clankerRanking = includeTrending && eligible.length ? await rankedLaunches(ctx.store, eligible) : eligible;
     return ok({
       execution,
       rows: merged,
@@ -163,6 +196,7 @@ export function inventory(ctx: IndexedContext) {
       createdAtMs: Date.now(),
       registrationPositions: positions,
       clankerRanking,
+      eligibilityComplete,
       launchHints: launchHints.filter(({ token }) => !keys || keys.has(token)),
       eligibilityRevision,
       dataRevision: digest([eligibilityRevision, merged, clankerRanking]),

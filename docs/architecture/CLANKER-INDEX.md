@@ -1,6 +1,6 @@
 # Base launch evidence
 
-Fusion serves tradable Clankers from PostgreSQL. The [private indexer](INDEXER-RUNTIME.md) authenticates Base 8453 launch events and local 31337 execution history independently. Neither stock listings nor existing vault positions add tokens to the launch window.
+Fusion lists Clankers from PostgreSQL and marks which ones are tradable. [Listing and eligibility](#listing-and-eligibility) are separate decisions. The [private indexer](INDEXER-RUNTIME.md) authenticates Base 8453 launch events and local 31337 execution history independently. Neither stock listings nor existing vault positions add tokens to the launch window.
 
 ## Factory reconciliations
 
@@ -45,7 +45,23 @@ The [publication views](../../packages/indexer/db/canonical-launches.sql) expose
 
 The [route worker](../../backend/src/indexing/routes/jobs.ts) resolves each valid structural key once. The [reader](../../packages/indexer/reader/route-worker.ts) collects missing facts and checks the saved path at the verified execution head. The [tradable view](../../packages/indexer/db/canonical-routes.sql) requires current evidence for both trade directions and a matching registration or a verified simulation with the local verifier. Registration alone cannot establish liquidity. Expiry, a changed deployment or an orphaned observation invalidates the affected evidence.
 
-The picker reads only `fusion_app.ready_clanker`. A simulation is visible to the worker in `fusion_app.tradable_clanker` but cannot give a picker row verified capabilities. A registered path still needs a current positive purchase, sale and liquidity observation. Both asset classes floor the token quantity at 1 USDC of spot value once, after composing all raw-unit ratios. The [probe](../../packages/indexer/reader/probe.ts) does not impose an order minimum. The final funded review uses actual weights, fees, amount and slippage.
+Only `fusion_app.ready_clanker` can give a picker row verified capabilities. A simulation is visible to the worker in `fusion_app.tradable_clanker` and its row stays unavailable. A registered path still needs a current positive purchase, sale and liquidity observation. Both asset classes floor the token quantity at 1 USDC of spot value once, after composing all raw-unit ratios. The [probe](../../packages/indexer/reader/probe.ts) does not impose an order minimum. The final funded review uses actual weights, fees, amount and slippage.
+
+## Listing and eligibility
+
+PostgreSQL is the only source of the Clanker list. A page request reads these relations in one transaction and calls no provider or node.
+
+| Relation | Rows in the picker | Capability |
+| --- | --- | --- |
+| `fusion_app.ready_clanker` | Launches with current checks in both directions and a matching registration | Verified |
+| `chain_v1.launch_metadata` | Every other indexed launch, including pending, failed, expired and unregistered routes | Unavailable |
+| `chain_ops.clanker_trending` | Tokens in the current ranking without an indexed launch, including launches beyond the pin | Unavailable |
+
+An unavailable row carries the generic reason `route-unavailable`, no price and no launch hint. The API does not expose route, registration or proof states. Operators read those in `fusion_app.trending_disposition`. The picker shows the row, states that it isn't verified and disables selection. A selected token that becomes unavailable stays in the draft, blocks the next step and can be removed.
+
+Listing a token never queues a check or a registration. Transaction review and the registration signer still verify their own evidence.
+
+The clanker source reports complete enumeration once the launch window reaches the pin, even while checks are pending. `refresh` stays `refreshing` until every indexed launch has a conclusive check. An unreadable ranking makes enumeration partial. Missing or invalid launch coverage makes the source unavailable and also withholds ranked tokens.
 
 ## Local registration
 
@@ -89,7 +105,8 @@ matches ranked pool IDs to Base token records, verifies their chain and base tok
 addresses, and keeps the first occurrence of each contract. It stores only the
 ordered addresses, names and symbols in `chain_ops.clanker_trending` for the
 active scope and generation. Network errors and invalid responses leave the last
-successful sample in place. New Trending requests ignore samples older than five minutes.
+successful sample in place. New requests ignore samples older than five minutes, so tokens
+known only from the ranking leave the list until the next successful sample.
 
 When a Base record has a transaction hash, the reader uses it to locate a
 [launch receipt](../../packages/indexer/reader/historical-launch.ts) through
@@ -102,7 +119,7 @@ available for independently indexed tokens.
 including missing hints, invalid receipts and unsupported factories. Migration
 014 adds `POST_PIN_HINT` for missing receipts when the feed date exceeds the
 verified pin timestamp. Only an actual receipt above the pin yields `POST_PIN`.
-Neither outcome admits a launch. The reader retries temporary failures twice
+Neither outcome makes a token selectable. The reader retries temporary failures twice
 within a poll and revisits missing proofs on subsequent polls.
 
 On the 30 December 2026 sample at Base block 77,231,149,
@@ -143,14 +160,18 @@ block while the check is valid. Execution previews use separate quotes that
 account for fees, trade size and slippage. An older check without a price
 shows an unavailable value until the next verification.
 
-Both picker load versions intersect the ranking with currently tradable Clankers
-before alternating them with stocks. Unranked eligible launches follow in newest-first
-order. Provider records alone never add an asset to the picker. The Clanker tab, ordinary lookup, registration
-and transaction review still require independent indexed evidence.
+Both picker load versions keep the observed ranking and alternate it with stocks.
+Ranked tokens keep their place whether or not they are selectable. Unranked verified
+launches follow, then the remaining indexed launches, each newest first. A token appears
+once. A stock that is also ranked takes its Clanker place and keeps its own checks.
+The feed's name and symbol label only tokens without an indexed launch.
+Provider records never grant eligibility, registration or a transaction.
 
 ## Indexed load requests
 
-Both load versions, search, exact lookup, hydration and trending filter membership before counting or paging. Missing provider ranking data leaves newest eligible launches first. Incomplete coverage has unknown totals. A continuation must still match the execution head and current eligibility. Expired or replaced evidence can return `409 STALE_CURSOR`.
+Both load versions, search, exact lookup, hydration and trending use the same listing before counting or paging. Missing provider ranking data leaves verified launches first. An incomplete launch window has unknown totals. A continuation must still match the execution head and the set of verified launches. Expired or replaced evidence can return `409 STALE_CURSOR`. A new ranking alone leaves open pages valid and offers an update.
+
+The standalone `GET /api/v1/assets` has no capability field. It returns verified rows only and reports partial coverage while checks are pending.
 
 Stocks are independently filtered before merging. A stock failure leaves a verified Clanker identity intact. Portfolio accounting reads holdings independently of new-purchase eligibility.
 
