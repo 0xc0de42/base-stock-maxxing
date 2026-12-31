@@ -85,6 +85,7 @@ test("frontend tests, API routes and docs alone do not publish, mixed UI changes
   }
 });
 
-test("indexer image includes the trending adapter", () => {
-  assert.equal(selectJobs(["backend/src/catalog/clankerTrending.ts"]).indexerImages, true);
+test("catalog inputs copied into the indexer independently trigger its image build", () => {
+  for (const path of ["backend/src/catalog/clankerTrending.ts", "backend/src/catalog/cstockPools.json"])
+    assert.equal(selectJobs([path]).indexerImages, true, path);
 });

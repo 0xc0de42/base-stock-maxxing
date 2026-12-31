@@ -21,7 +21,8 @@ export function documentationOnly(files: readonly string[]): boolean {
 // Unclassified changes bypass this optimization via fullSelection().
 function indexerInput(file: string): boolean {
   return file.startsWith("packages/") || file.startsWith("docker/") || file.startsWith("deploy/")
-    || file === "backend/src/catalog/cstockListing.json" || file === "backend/src/catalog/clankerTrending.ts"
+    || file === "backend/src/catalog/cstockListing.json" || file === "backend/src/catalog/cstockPools.json"
+    || file === "backend/src/catalog/clankerTrending.ts"
     || file === "tests/unit/catalog/fixtures/clanker-logs.json";
 }
 
