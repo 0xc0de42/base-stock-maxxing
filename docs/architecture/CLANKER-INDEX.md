@@ -55,7 +55,7 @@ Inspect the current sample and proposed work as an operator with database access
 
 ```sql
 SELECT rank,token,symbol,disposition,reason FROM fusion_app.trending_disposition ORDER BY rank;
-SELECT token,origin,route_digest,state FROM fusion_app.registration_queue;
+SELECT token,origin,route_digest,state,reserved_nonce,attempt_deadline FROM fusion_app.registration_queue;
 ```
 
 After comparing the proposals with launch and route evidence, a local operator can authorize one submission for the current deployment. Run this only after seed activity finishes. Incrementing the batch starts a new budget. Restarting Fusion preserves the current one.
@@ -78,7 +78,7 @@ WHERE fork->>'profile'='dev' AND policy_version=2 AND passing AND registration_i
 AND token=:'token' AND route_digest=:'digest' ON CONFLICT DO NOTHING;
 ```
 
-To stop new submissions run `UPDATE fusion_app.registration_control SET max_submissions=0` in the isolated local database. The worker checks the current source, head, budget and outstanding reviews immediately before handing an intent to the private launcher. A unique index permits one outstanding submission per instance. An uncertain reply stays fenced. Reconcile the [launcher journal](INDEXER-RUNTIME.md#restart-after-an-uncertain-registration) before changing any outstanding intent. Confirmed work leaves the fence after the new indexed head has matching registered evidence in both directions.
+To stop new submissions run `UPDATE fusion_app.registration_control SET max_submissions=0` in the isolated local database. The worker checks the current source, head, budget and outstanding reviews immediately before handing an intent to the private launcher. A unique index permits one outstanding submission per instance. An expired reservation can return to the queue after [launcher reconciliation](INDEXER-RUNTIME.md#restart-after-an-uncertain-registration) proves that the signer nonce remains unused. Confirmed work leaves the fence after the new indexed head has matching registered evidence in both directions.
 
 ## Trending discovery
 

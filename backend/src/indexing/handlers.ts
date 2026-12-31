@@ -30,7 +30,7 @@ export async function registerChecked(
   expected: ExpectedDeployment,
   launcher: ForkClient,
   request: RouteRequest,
-  authorize: (digest: string) => Promise<boolean>,
+  authorize: (digest: string, expiresAtMs: number) => Promise<boolean>,
 ): Promise<RouteStatus> {
   if (stocks.has(request.token.toLowerCase())) return { status: "unavailable", reason: "UNSUPPORTED_CURRENCY" };
   const selected = await selectRoute(context.store, request);
@@ -47,7 +47,7 @@ export async function registerChecked(
     context.store.signal.aborted
   )
     return indexing;
-  if (!(await authorize(evidence.digest))) return { ...indexing, submission: "not_attempted" };
+  if (!(await authorize(evidence.digest, evidence.expiresAtMs))) return { ...indexing, submission: "not_attempted" };
   return launcher.register(evidence, context.store.signal);
 }
 

@@ -25,6 +25,25 @@ export function nextRegistration(ctx: IndexedContext): Promise<Outcome<Option<Ca
   if (fork.profile !== "dev" || fork.policy !== 2 || fork.chainId !== 31337) return Promise.resolve(ok(none()));
   return transaction<Option<Candidate>>(store, async (db) => {
     const params = binding(ctx);
+    // Readiness is issued under the signer's exclusive barrier only after
+    // journal reconciliation and matching pending and mined nonces. Require a
+    // new observation after the launcher can no longer send the old request.
+    await db.query(
+      `UPDATE fusion_app.registration_queue q
+ SET state='queued',batch=NULL,reserved_nonce=NULL,attempt_deadline=NULL,updated_at=now()
+ WHERE ${deployment} AND state='submitted' AND attempt_deadline<now()
+ AND EXISTS (
+   SELECT 1 FROM fusion_app.verifier_readiness v
+   JOIN fusion_app.route_execution h USING(scope_id,generation_id)
+   WHERE v.scope_id=q.scope_id AND v.generation_id=q.generation_id
+     AND v.observed_at>q.attempt_deadline AND v.observed_at<=now() AND v.expires_at>clock_timestamp()
+     AND v.evidence->'binding'->'fork'=h.fork AND h.fork=$6::jsonb
+     AND v.evidence->'nonce'=to_jsonb(q.reserved_nonce))
+ AND NOT EXISTS (
+   SELECT 1 FROM chain_v1.route_registration r WHERE r.scope_id=q.scope_id
+     AND r.generation_id=q.generation_id AND r.executor=q.executor AND r.asset=q.token)`,
+      [...params, JSON.stringify(fork)],
+    );
     await db.query(
       `UPDATE fusion_app.registration_queue q SET state='ready',updated_at=now()
  WHERE ${deployment} AND state<>'ready' AND EXISTS(
@@ -56,21 +75,32 @@ export function nextRegistration(ctx: IndexedContext): Promise<Outcome<Option<Ca
   });
 }
 
-export async function reserveRegistration(ctx: IndexedContext, job: Candidate): Promise<Outcome<boolean>> {
+export async function reserveRegistration(
+  ctx: IndexedContext,
+  job: Candidate,
+  expiresAtMs: number,
+): Promise<Outcome<boolean>> {
   const { fork, store } = ctx;
   if (fork.profile !== "dev" || fork.policy !== 2 || fork.chainId !== 31337) return ok(false);
   return transaction(store, async (db) => {
     // The guarded update and the unique in-flight index fence competing workers.
     const result = await db.query(
-      `UPDATE fusion_app.registration_queue q SET state='submitted',updated_at=now(),
+      `WITH signer AS (
+ SELECT (evidence->>'nonce')::bigint AS nonce FROM fusion_app.verifier_readiness
+ WHERE scope_id=$1 AND generation_id=$2 AND evidence->'binding'->'fork'=$10::jsonb
+ AND observed_at<=now() AND expires_at>=$9 AND $9::timestamptz>clock_timestamp()
+ AND jsonb_typeof(evidence->'nonce')='number'
+)
+ UPDATE fusion_app.registration_queue q SET state='submitted',updated_at=now(),
+ reserved_nonce=(SELECT nonce FROM signer),attempt_deadline=$9,
  batch=(SELECT batch FROM fusion_app.registration_control WHERE ${deployment})
- WHERE ${deployment} AND token=$6 AND route_digest=$7 AND state='queued' AND evidence_hash=$8
+ WHERE ${deployment} AND token=$6 AND route_digest=$7 AND state='queued' AND evidence_hash=$8 AND EXISTS(SELECT 1 FROM signer)
  AND NOT EXISTS(SELECT 1 FROM fusion_app.registration_queue WHERE ${deployment} AND state IN ('submitted','confirming'))
  AND NOT EXISTS(SELECT 1 FROM fusion_app.review_request WHERE scope_id=$1 AND generation_id=$2 AND deadline>now())
  AND EXISTS(SELECT 1 FROM fusion_app.registration_candidate c JOIN fusion_app.registration_control b USING(${key})
  WHERE ${deployment} AND c.token=$6 AND c.route_digest=$7 AND c.block_hash=$8 AND c.origin=q.origin
  AND b.max_submissions>(SELECT count(*) FROM fusion_app.registration_queue WHERE ${deployment} AND batch=b.batch))`,
-      [...binding(ctx), job.token, job.route_digest, ctx.blockHash],
+      [...binding(ctx), job.token, job.route_digest, ctx.blockHash, new Date(expiresAtMs), JSON.stringify(fork)],
     );
     return ok(result.rowCount === 1);
   });
@@ -87,19 +117,21 @@ export async function registerNext(
   const job = next.value.value;
   const { chainId, factory, executor } = ctx.fork;
   let reservation: Outcome<boolean> = ok(false);
+  let deadline: Date | undefined;
   const status = await registerChecked(
     ctx,
     expected,
     launcher,
     { chainId, factory, executor, token: job.token },
-    async (digest) => {
+    async (digest, expiresAtMs) => {
       if (digest !== job.route_digest) return false;
-      reservation = await reserveRegistration(ctx, job);
+      deadline = new Date(expiresAtMs);
+      reservation = await reserveRegistration(ctx, job, expiresAtMs);
       return reservation.kind === "ok" && reservation.value;
     },
   );
   if (reservation.kind === "error") return reservation;
-  if (!reservation.value) return ok(undefined);
+  if (!reservation.value || !deadline) return ok(undefined);
   // Ambiguous replies stay fenced until the launcher journal settles and
   // the indexed registration has fresh two-way evidence.
   const state =
@@ -113,8 +145,8 @@ export async function registerNext(
   return transaction(ctx.store, async (db) => {
     await db.query(
       `UPDATE fusion_app.registration_queue SET state=$8,updated_at=now(),batch=CASE WHEN $8='queued' THEN NULL ELSE batch END
- WHERE ${deployment} AND token=$6 AND route_digest=$7 AND state='submitted' AND evidence_hash=$9`,
-      [...binding(ctx), job.token, job.route_digest, state, ctx.blockHash],
+ WHERE ${deployment} AND token=$6 AND route_digest=$7 AND state='submitted' AND evidence_hash=$9 AND attempt_deadline=$10`,
+      [...binding(ctx), job.token, job.route_digest, state, ctx.blockHash, deadline],
     );
     return ok(undefined);
   });

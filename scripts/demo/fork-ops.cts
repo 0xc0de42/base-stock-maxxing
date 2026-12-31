@@ -84,6 +84,7 @@ function operationHandler(config: OperationSettings, queue: LocalRpcQueue, root:
               policy: expected.policy ?? 1,
               verifier: localVerifier,
             },
+            ...(expected.policy === 2 && expected.profile === "dev" ? { nonce: ready.value.nonce } : {}),
             observedAtMs,
             expiresAtMs: observedAtMs + verifierLeaseMs,
           });

@@ -168,7 +168,7 @@ async function fixture(t: TestContext) {
   FROM jsonb_to_recordset($7::jsonb) AS x(address text,pool text)`,
     [...ids, runtime.generation, ctx.manifestHash, ctx.blockHash, executor, JSON.stringify(pins.pools)],
   );
-  async function ready() {
+  async function ready(nonce = 7) {
     const now = Date.now();
     requireOk(
       await updateVerifier(
@@ -176,6 +176,7 @@ async function fixture(t: TestContext) {
         ctx.fork,
         some({
           binding: { fork: ctx.fork, implementation: "LocalClankerVaultExecution", policy: 2, verifier: localVerifier },
+          nonce,
           observedAtMs: now,
           expiresAtMs: now + 30000,
         }),
@@ -453,7 +454,7 @@ test("indexed catalog serves only current route checks while preserving independ
 });
 
 test("local registration requires current ranked or operator evidence and a bounded exclusive reservation", async (t) => {
-  const { ctx, admin, pool, reader, insert, routes, query } = await fixture(t);
+  const { ctx, admin, pool, reader, insert, routes, query, ready } = await fixture(t);
   await insert(1, 6);
   await routes(true);
   assert.equal((await query(clanker)).pages[0].rows.length, 0);
@@ -478,7 +479,7 @@ test("local registration requires current ranked or operator evidence and a boun
   assert.equal(first.kind, "some");
   assert.equal(first.value.token, token(5));
   await reader.query("UPDATE chain_ops.clanker_trending SET fetched_at=now()-interval '6 minutes'");
-  assert.equal(requireOk(await reserveRegistration(ctx, first.value)), false);
+  assert.equal(requireOk(await reserveRegistration(ctx, first.value, Date.now() + 10000)), false);
   assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
   await admin.query(
     "INSERT INTO fusion_app.registration_request SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,token,route_digest FROM fusion_app.checked_route WHERE token=$1",
@@ -491,12 +492,27 @@ test("local registration requires current ranked or operator evidence and a boun
     assert.deepEqual(requireOk(await nextRegistration({ ...ctx, fork: { ...ctx.fork, profile } })), none());
   await rank([1, 5]);
   const attempts = await Promise.all([
-    reserveRegistration(ctx, explicit.value),
-    reserveRegistration(ctx, explicit.value),
+    reserveRegistration(ctx, explicit.value, Date.now() + 10000),
+    reserveRegistration(ctx, explicit.value, Date.now() + 10000),
   ]);
   assert.equal(attempts.filter((result) => result.kind === "ok" && result.value).length, 1);
   assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
-  await admin.query("UPDATE fusion_app.registration_queue SET state='ready' WHERE state='submitted'");
+  // A restart between the SQL reservation and the launcher call leaves no
+  // journal. Neither elapsed time nor an advanced nonce permits a retry.
+  await admin.query("UPDATE fusion_app.registration_queue SET attempt_deadline=now()-interval '1 ms' WHERE state='submitted'");
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  requireOk(await updateVerifier(ctx.store, ctx.fork, none()));
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  await ready(8);
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  await ready(7);
+  const resumed = { ...ctx, store: { ...ctx.store, signal: new AbortController().signal } };
+  assert.deepEqual(requireOk(await nextRegistration(resumed)), explicit);
+  assert.equal(requireOk(await reserveRegistration(resumed, explicit.value, Date.now() + 10000)), true);
+  await admin.query("UPDATE fusion_app.registration_queue SET state='confirming',attempt_deadline=now()-interval '1 second' WHERE state='submitted'");
+  await ready(7);
+  assert.deepEqual(requireOk(await nextRegistration(resumed)), none());
+  await admin.query("UPDATE fusion_app.registration_queue SET state='ready' WHERE state='confirming'");
   assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
 });
 

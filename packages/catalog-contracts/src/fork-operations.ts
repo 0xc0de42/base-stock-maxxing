@@ -32,6 +32,8 @@ export const verifier = z.strictObject({
 }).refine((binding) => binding.policy === (binding.fork.policy ?? 1));
 export const readiness = z.strictObject({
   binding: verifier,
+  // Older launchers can still supply simulation evidence, but cannot reserve a local batch.
+  nonce: z.int().nonnegative().optional(),
   observedAtMs: timestampSchema,
   expiresAtMs: timestampSchema,
 });

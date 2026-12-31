@@ -149,6 +149,14 @@ The policy 2 worker requires a local operator batch and an eligible ranked or ex
 
 ### Restart after an uncertain registration
 
+On the local policy 2 fork, migration 015 records the verifier nonce and the exact evidence deadline when Fusion reserves a registration. A worker may stop before the launcher receives the request. The next worker can release that reservation only after the following checks pass.
+
+- The original signing deadline has passed. The launcher rejects expired evidence before broadcasting.
+- A later verifier lease matches the current fork and deployment. The launcher grants it after reconciling its journal and checking that pending and mined nonces agree.
+- The nonce still matches the reservation and there is no indexed registration for the asset.
+
+Releasing the reservation restores its batch slot. The worker checks the current ranking or operator request, budget, reviews and route again. A late response cannot update a newer reservation. A changed nonce, an unresolved journal or a reservation from before migration 015 requires matching indexed evidence or operator reconciliation. A confirmed submission stays blocked until fresh two-way checks pass.
+
 The launcher creates `operations/unresolved-registration.json` in its own private volume with mode 0600 and flushes it before sending. Preserve this file when restoring the fork. It contains the transaction hash, executor, token, issuer and expected event fields only. Neither the signed bytes nor a command to replay them are stored.
 
 After a restart the launcher checks the receipt, canonical block, executor digest and event before releasing the signer. A missing or conflicting receipt leaves the signer unavailable. An unreadable or truncated record also blocks new registrations. Preserve the record for investigation and reconcile it against the matching fork backup. Never discard it merely to reopen the signer. A confirmed success or a proven revert closes the record.
