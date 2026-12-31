@@ -24,6 +24,8 @@ const settings = z.object({
   APP_ENV: z.enum(["dev", "stage"]),
   CHAIN_SCOPE_ID: indexIdentifier,
   INDEX_GENERATION_ID: indexIdentifier,
+  // Ponder owns the launch window. The signer verifies the supplied launch proof.
+  CLANKER_BACKFILL_HOURS: z.never().optional(),
   STAGE_APPROVAL_REMOVAL: z.never().optional(),
 });
 

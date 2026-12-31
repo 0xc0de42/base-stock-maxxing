@@ -82,12 +82,13 @@ test("private fork operations require a safe mount, an indexed dev or stage envi
     { APP_ENV: "prod" },
     { INDEX_GENERATION_ID: "" },
     { STAGE_APPROVAL_REMOVAL: "{}" },
+    { CLANKER_BACKFILL_HOURS: "1" },
     { CLANKER_BACKFILL_HOURS: "169" },
-  ])
-    assert.deepEqual(await openForkOperations(wallet, queue, { ...env, ...bad }, root), {
-      kind: "error",
-      error: "INVALID_OPERATIONS_CONFIG",
-    });
+  ]) {
+    const result = await openForkOperations(wallet, queue, { ...env, ...bad }, root);
+    if (result.kind === "ok") result.value.close();
+    assert.deepEqual(result, { kind: "error", error: "INVALID_OPERATIONS_CONFIG" });
+  }
   const opened = await openForkOperations(wallet, queue, env, root);
   assert.equal(opened.kind, "ok");
   t.after(() => {
