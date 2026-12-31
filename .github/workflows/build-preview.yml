@@ -37,15 +37,15 @@ jobs:
             package-lock.json
             frontend/package-lock.json
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
       - name: Check the PR for frontend inputs
         id: select
         run: node --import ./scripts/register.mjs scripts/ci/changes.mts
       - name: Install locked frontend tooling
         if: steps.select.outputs.preview == 'true'
         run: |
-          npm --prefix frontend ci
-          npx --no-install playwright install --with-deps chromium
+          npm --prefix frontend ci --no-audit --no-fund
+          npx --no-install playwright install --with-deps --only-shell chromium
       - name: Build the tested merge commit and check desktop and mobile without application services
         if: steps.select.outputs.preview == 'true'
         run: |
@@ -58,14 +58,14 @@ jobs:
           name: preview-static-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusion-preview-artifact/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always() && steps.select.outputs.preview == 'true'
         with:
           name: preview-browser-evidence-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusion-preview-evidence/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: ${{ job.status == 'success' && 1 || 7 }}
 
   publish:
     name: Publish verified fixture frontend
@@ -91,7 +91,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install publication tooling before obtaining vendor credentials
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm install --global --no-audit --no-fund vercel@69.6.0
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:

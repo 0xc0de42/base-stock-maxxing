@@ -15,7 +15,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
+      # A removed or renamed preview label must still trigger cleanup. An incomplete
+      # history also takes the normal cleanup path, including the reopened-PR check.
+      - name: Check whether this PR ever had a label
+        id: history
+        if: github.event.pull_request.labels[0] == null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.number }}
+        shell: bash
+        run: |
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/events?per_page=100" |
+            jq -e 'type == "array" and all(.[]; type == "array") and
+                   any(.[][]; .event == "closed" or .event == "merged") and
+                   all(.[][]; (.event | type) == "string" and .event != "labeled" and .event != "unlabeled")' >/dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.history.outputs.skip != 'true'
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
@@ -24,13 +41,16 @@ jobs:
             /scripts/ci/expire-previews.mts
             /package-lock.json
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.history.outputs.skip != 'true'
         with:
           node-version: 24
       - name: Install cleanup validator
+        if: steps.history.outputs.skip != 'true'
         run: |
           version=$(node -p "require('./package-lock.json').packages['node_modules/zod'].version")
           npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund "zod@$version"
       - name: Remove superseded or closed previews
+        if: steps.history.outputs.skip != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

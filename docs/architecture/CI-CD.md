@@ -108,7 +108,7 @@ type checks cross package boundaries. Backend owns the bundle builds.
 The audit runs beside the contracts job every time contracts are selected.
 The release gate requires both jobs. The audit installs only the root and
 contract packages, Foundry v1.5.1 and the hash-locked Python dependencies.
-Its status comes from the job result and its logs are in the validation artifact.
+Its status comes from the job result and its logs are in the audit diagnostics.
 
 Integration waits for the backend, contracts, frontend and tooling jobs and is
 skipped when any of them fails or is cancelled. A job that change selection
@@ -129,12 +129,28 @@ cover the separate integration steps beyond `npm run validate -- integration`.
 They use disposable databases and local test chains. Check the recorded
 evidence separately from populated recovery and vendor verification.
 
-Validation logs and reports are uploaded even when a job fails, as
-`validation-<job>-<attempt>`. With `FUSION_SUITE_REPORT` set, `npm run validate`
-appends one JSON line per suite; each validation job also records its step
-outcomes in `steps.json`. The report marks checks of unselected jobs as skipped. The revision,
-event and run identifier accompany the evidence. These jobs have no deployment
-credentials.
+Backend validation installs the root and contract packages. The catalog tests
+load Solidity from the contracts package. Frontend tests also need that package.
+The tooling job runs npm's install-time audits for all three dependency trees.
+Other validation jobs skip duplicate npm audit and funding requests. Playwright
+installs the Chromium headless shell for validation, previews and staging.
+Frontend validation also installs Firefox.
+
+The [evidence uploader](../../.github/actions/validation-evidence/action.yml)
+keeps `steps.json`, the available `suites.jsonl` and the revision in
+`validation-<job>-<attempt>` for seven days. The report downloads these small
+artifacts and picks the newest attempt per job, so a partial rerun can still
+use earlier successful jobs. Missing required evidence fails reporting.
+Logs and test outputs use `diagnostics-<job>-<attempt>`. Successful PR jobs
+retain diagnostics for one day and successful master pushes for three days.
+Failed, cancelled, weekly and manual jobs keep seven days. The Base fork and
+deployment evidence retain their existing lifetimes.
+
+The [release Dockerfile](../../docker/Dockerfile) builds the contract fixtures
+before copying application dependencies. Only contract manifests, Hardhat
+configuration and Solidity sources enter that stage. Root and frontend installs
+use package manifests and lockfiles before the application sources are copied.
+The image verification still runs Hardhat as the deployment user.
 
 ### Contract audit and artifact review
 
@@ -319,7 +335,15 @@ appear in the `PR frontend preview` run summary. Fork PRs cannot publish.
 The workflow receives no staging backend or RPC credentials.
 
 [Preview cleanup](../../scripts/ci/expire-previews.mts) runs after publication
-and on PR close. Each project keeps its newest ready tagged preview until it
+and on PR close. The close workflow starts a runner to preserve validation
+cancellation. For an unlabeled PR it checks all pages of issue events. Only
+a confirmed close or merge with no label history skips checkout, setup and
+Vercel access. Removed labels and unavailable history keep cleanup enabled.
+This check requires Bash and jq, also used in the cleanup regression test.
+Preview static files and successful browser evidence live for one day.
+Failed browser evidence stays available for seven days.
+
+Each project keeps its newest ready tagged preview until it
 is three hours old, measured from readiness, or until superseded or closed.
 The scheduled sweep checks both projects every three hours at 17 minutes past
 the hour UTC. A preview can remain available for nearly six hours plus any

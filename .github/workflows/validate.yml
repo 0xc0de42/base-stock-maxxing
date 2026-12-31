@@ -18,6 +18,9 @@ permissions:
   contents: read
 env:
   ENV: STAGING
+  # Tooling installs and audits all three dependency trees once.
+  NPM_CONFIG_AUDIT: 'false'
+  NPM_CONFIG_FUND: 'false'
 concurrency:
   group: validate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -110,10 +113,11 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            frontend/package-lock.json
             contracts/package-lock.json
       - name: Install locked dependencies
-        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: |
+          npm ci 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the backend suites
         id: suites
         env:
@@ -124,17 +128,9 @@ jobs:
         env:
           STEPS: ${{ toJSON(steps) }}
         run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      # Keep small report inputs across retries, independently of diagnostic retention.
+      - uses: ./.github/actions/validation-evidence
         if: always()
-        with:
-          name: validation-backend-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fusion-ci/
-            test-results/
-            frontend/test-results/
-            contracts/test-results/
-          retention-days: 7
-          if-no-files-found: error
   contracts:
     name: SC · Smart contracts
     needs: changes
@@ -173,17 +169,8 @@ jobs:
         env:
           STEPS: ${{ toJSON(steps) }}
         run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: ./.github/actions/validation-evidence
         if: always()
-        with:
-          name: validation-contracts-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fusion-ci/
-            test-results/
-            frontend/test-results/
-            contracts/test-results/
-          retention-days: 7
-          if-no-files-found: error
   audit:
     name: SC · Audit
     needs: changes
@@ -229,9 +216,9 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: validation-audit-${{ github.run_attempt }}
+          name: diagnostics-audit-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusion-ci/
-          retention-days: 7
+          retention-days: ${{ job.status == 'success' && (github.event_name == 'pull_request' && 1 || github.event_name == 'push' && 3) || 7 }}
 
   frontend:
     name: FE · Frontend
@@ -266,7 +253,7 @@ jobs:
           FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
         run: npm run validate -- frontend 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
       - name: Install browser dependencies
-        run: npx --no-install playwright install --with-deps chromium firefox
+        run: npx --no-install playwright install --with-deps --only-shell chromium firefox
       - name: Check the fixture frontend on desktop and mobile
         id: fixture-browser
         env:
@@ -288,17 +275,8 @@ jobs:
         env:
           STEPS: ${{ toJSON(steps) }}
         run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: ./.github/actions/validation-evidence
         if: always()
-        with:
-          name: validation-frontend-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fusion-ci/
-            test-results/
-            frontend/test-results/
-            contracts/test-results/
-          retention-days: 7
-          if-no-files-found: error
   tooling:
     name: Tooling
     needs: changes
@@ -324,7 +302,9 @@ jobs:
             package-lock.json
             frontend/package-lock.json
             contracts/package-lock.json
-      - name: Install locked dependencies
+      - name: Install and audit locked dependencies
+        env:
+          NPM_CONFIG_AUDIT: 'true'
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the tooling suites
         id: suites
@@ -340,17 +320,8 @@ jobs:
         env:
           STEPS: ${{ toJSON(steps) }}
         run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: ./.github/actions/validation-evidence
         if: always()
-        with:
-          name: validation-tooling-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fusion-ci/
-            test-results/
-            frontend/test-results/
-            contracts/test-results/
-          retention-days: 7
-          if-no-files-found: error
   integration:
     name: Integration
     # Runs only when no test job it depends on failed or was cancelled; a job skipped by selection does not block it.
@@ -469,17 +440,8 @@ jobs:
         env:
           STEPS: ${{ toJSON(steps) }}
         run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: ./.github/actions/validation-evidence
         if: always()
-        with:
-          name: validation-integration-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fusion-ci/
-            test-results/
-            frontend/test-results/
-            contracts/test-results/
-          retention-days: 7
-          if-no-files-found: error
   image:
     name: Linux deployment image
     needs: changes

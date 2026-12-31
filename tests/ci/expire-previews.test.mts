@@ -1,4 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { sweep } from "../../scripts/ci/expire-previews.mts";
 
@@ -71,4 +75,30 @@ test("a changed PR tag blocks removal and an already removed deployment is harml
   await assert.rejects(sweep(projectId, async path => path.startsWith("/v6/") ? page :
     { ...preview, meta: { ...preview.meta, previewPR: "42" } }, ready, "41"), /Refusing removal/);
   assert.equal(await sweep(projectId, async path => path.startsWith("/v6/") ? page : null, ready, "41"), 0);
+});
+
+test("close skips cleanup only for a complete, never-labeled history", t => {
+  const root = mkdtempSync(join(tmpdir(), "preview-history-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, "output");
+  const workflow = readFileSync(".github/workflows/close-preview.yml", "utf8");
+  const script = workflow.match(/id: history[\s\S]*?run: \|\n((?:          .*\n)+)/)?.[1];
+  assert.ok(script);
+  // Run the workflow's history check against paginated gh output, with no network or vendor token.
+  function check(pages: unknown, exitCode = 0) {
+    writeFileSync(output, "");
+    execFileSync("bash", ["-eo", "pipefail", "-c",
+      'gh() { printf "%s" "$PAGES"; return "$STATUS"; }\n' + script], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, PAGES: JSON.stringify(pages), STATUS: String(exitCode) },
+    });
+    return readFileSync(output, "utf8").trim();
+  }
+  const closed = { event: "closed" };
+  assert.equal(check([[closed]]), "skip=true");
+  assert.equal(check([[{ event: "merged" }]]), "skip=true");
+  assert.equal(check([[{ event: "labeled" }], [{ event: "unlabeled" }, closed]]), "");
+  assert.equal(check([[closed]], 1), "");
+  assert.equal(check([[{ event: "referenced" }]]), "");
+  assert.equal(check([[{}, closed]]), "");
 });
