@@ -114,8 +114,12 @@ also aborts the fetch. This setting is independent of the catalog deadline,
 | 504 | `RPC_TIMEOUT` | Proxy deadline, transport timeout or upstream HTTP 408/504 |
 
 The [wallet listener](../../scripts/demo/wallet-listener.cts) allows 12 concurrent
-requests and 600 operations in a rolling minute. Each batch member counts.
-Both frontend reads and direct wallet submissions use this budget.
+requests. Staging and demo allow 600 operations in a rolling minute. On a
+local dev fork, the listener starts with 1,000 operations and replenishes
+one every 100 ms up to that limit. This accommodates the reads for review,
+approval, confirmation and the local settlement audit in a single burst.
+Each batch member counts. Frontend reads and direct wallet submissions share
+the budget. The runtime selects the profile when it starts the listener.
 Responses use `Cache-Control: no-store`. Every request ID must have exactly one
 reply, in any order, with either a result or a JSON-RPC error. Valid replies
 preserve simulation revert data and null receipts. A timeout or null receipt
@@ -157,11 +161,9 @@ The bundled [Base listing](../../backend/src/catalog/cstockListing.json)
 and [issuer snapshot](../../backend/src/catalog/cstocks.json) identify 136
 stocks by contract. The [pool list](../../backend/src/catalog/cstockPools.json)
 contains 41 reviewed markets. The [stock projection](../../backend/src/indexing/stocks.ts)
-requires a reviewed entry and an executor `assetKind` observation of Stock
-at this head to allow selection. That row still needs transaction review.
-Missing evidence disables selection and degrades source health. A confirmed
-unsupported stock stays visible as `route-unavailable`. Execution support can
-vary with the deployment and pin. Stock selection never registers a route.
+requires a matching reviewed pool, executor stock kind, correct currency order, eight token decimals, positive depth and an unlocked market. The [reader](../../packages/indexer/reader/stock-check.ts) quotes exact output from USDC and exact input back to USDC for the same raw quantity. The spot price uses the unrounded pool ratio.
+
+Migration 012 stores the results for the verified deployment and block. Two probes run concurrently, yielding to pending reviews. Cold RPC calls have a 12-second timeout. The reader retries transient failures after five seconds and renews after 60 seconds. A check expires after 120 seconds or as soon as the verified head changes. A failed direction removes the stock before paging. Missing observations and transient failures produce partial coverage and unknown totals. The complete directory stays available for accounting.
 
 These are the original 14 markets;
 the other 27 are in `cstockPools.json`.

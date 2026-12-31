@@ -35,8 +35,6 @@ services:
   anvil:
     env_file: !override [./env/dev/anvil.env.example]
     environment:
-      # The verifier enforces the same window as Ponder before signing.
-      CLANKER_BACKFILL_HOURS:
       BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env}
       ANVIL_ORIGIN_ID: ${ANVIL_ORIGIN_ID:?required}
       ANVIL_ACCOUNTS: ${ANVIL_ACCOUNTS:?required}
@@ -61,6 +59,9 @@ services:
     environment: *population
 
   ponder:
+    # A one-hour Base window can span 18,000 blocks on a cold archive.
+    healthcheck:
+      start_period: 29m
     env_file: !reset []
     environment:
       DATABASE_URL: postgresql://ponder:${DEMO_PONDER_PASSWORD-}@postgres:5432/fusion

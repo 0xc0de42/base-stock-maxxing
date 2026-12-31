@@ -84,7 +84,7 @@ async function main() {
     const factoryName = indexed ? "LocalClankerVaultFactory" : "ClankerVaultFactory";
     const factory = await deploy(factoryName, [USDC, routes.target, treasury]);
     if (indexed) {
-      assert.equal(await routes.routePolicyVersion(), 1n);
+      assert.equal(await routes.routePolicyVersion(), 2n);
       assert.equal(await routes.verifier(), verifier.address);
       for (const stock of stockPools) assert.equal(await routes.assetKind(stock.address), 1n);
     } else assert.equal(await routes.isAssetSupported(USOV), true);
@@ -137,7 +137,7 @@ async function main() {
         ...(expanded && !indexed ? [{ address: ax1, label: "AX1" }] : []),
         ...olderMarkets.map(({ asset, label }) => ({ address: asset, label }))],
       receipts, demoVaults,
-      ...(indexed && { routePolicyVersion: 1,
+      ...(indexed && { routePolicyVersion: 2,
         fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash } }),
       ...(previousVaultDeployments.length && { previousVaultDeployments }),
       ...(previousIndexDeployment && { previousIndexDeployment }),

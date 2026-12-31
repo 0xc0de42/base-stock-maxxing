@@ -41,8 +41,8 @@
     },
     "V4Executor": {
       "source": "contracts/execution/V4Executor.sol",
-      "creationCodeHash": "0xee5cbaf0635ccd01a282768f0020aa832d40ee4f95b2fc92d58371f8d886b1a3",
-      "runtimeCodeHash": "0x61f78bcd8fe3bc4d881d50415f7820dd281c9b898297790cbfa89234874dd8c0",
+      "creationCodeHash": "0x6267626a76b80776c9bcb88ff728880610d4d6006e3e034799443e754b0f7727",
+      "runtimeCodeHash": "0xb69dd00a745f1ff2d72600061b4f6ef0a279932992e94ddccc64609544d3ecfb",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -76,13 +76,13 @@
         "@uniswap/v4-core/src/types/PoolOperation.sol": "cf72ad0c3e5e91662029e862acd841fabce8753040b0d4e802dee64ef1157232",
         "contracts/common/ExactERC20.sol": "454967dfdc2813758c0c89fbf1e4787ff7a2da31243059398f242da897cd30b6",
         "contracts/common/IFusionExecution.sol": "b25949b0b7e56ee5c3eec5f7bf8206d454521ef7c501334cf612147516432d1a",
-        "contracts/execution/V4Executor.sol": "943ce0dffe1b89c3de1db43961145ee85b3fe7752de77e7dd144df154ce4f9b0"
+        "contracts/execution/V4Executor.sol": "8df9d795d2f8cd87db3ef2c941723ad476220d98eb73e500a2eaca8a2fcdc3a2"
       }
     },
     "FusionExecutor": {
       "source": "contracts/execution/FusionExecutor.sol",
-      "creationCodeHash": "0x1cc99125ecec58b9955144a4b2b164618447cd94c1f7e82a453297de82c4986d",
-      "runtimeCodeHash": "0x4e1b019aad63c428cca51bc063dbb4cdcee2380af6a5cbff734f7a2d0af5e795",
+      "creationCodeHash": "0x0a9622077b27bafd88c4a549ae457b36ed4234e3b4c06c565dad5f18110f43bc",
+      "runtimeCodeHash": "0x90e10631b7d5fb93b98cf7bc6e4a2c23dacc0b312702bfe592cd3f9e8023a70a",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -118,7 +118,7 @@
         "contracts/common/IFusionExecution.sol": "b25949b0b7e56ee5c3eec5f7bf8206d454521ef7c501334cf612147516432d1a",
         "contracts/common/IFusionExecutionV2.sol": "9fabf71b9a85ad5604ef1a737664f18d1201830d3296b56b329fc3fa8ae85280",
         "contracts/execution/FusionExecutor.sol": "c26d1ce0fb53442cd4e6f724130c43c18cb60343c4572bf87116c01c0b2cb037",
-        "contracts/execution/V4Executor.sol": "943ce0dffe1b89c3de1db43961145ee85b3fe7752de77e7dd144df154ce4f9b0"
+        "contracts/execution/V4Executor.sol": "8df9d795d2f8cd87db3ef2c941723ad476220d98eb73e500a2eaca8a2fcdc3a2"
       }
     },
     "IndexVault": {
@@ -308,8 +308,8 @@
     },
     "LocalClankerVaultFactory": {
       "source": "contracts/vault/LocalClankerVaultFactory.sol",
-      "creationCodeHash": "0xb826a71b8ebab78de7e775f16035a220127f5cebecafd68d686685363975e4fe",
-      "runtimeCodeHash": "0x54bc72e65994364cb2a7e411b42414c85b77620a956d9dc534c0976760703ed9",
+      "creationCodeHash": "0xb0910d248eaa3d2f37afc7970e7d65504dd201a24d2465a48d0cf4c44dd0a496",
+      "runtimeCodeHash": "0x5f8abc33d3093c2d4e79ce06b5bc978d89d4b85d2777f4542680efc80b44215d",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -362,23 +362,23 @@
         "contracts/common/IFusionExecution.sol": "b25949b0b7e56ee5c3eec5f7bf8206d454521ef7c501334cf612147516432d1a",
         "contracts/common/IFusionExecutionV2.sol": "9fabf71b9a85ad5604ef1a737664f18d1201830d3296b56b329fc3fa8ae85280",
         "contracts/execution/FusionExecutor.sol": "c26d1ce0fb53442cd4e6f724130c43c18cb60343c4572bf87116c01c0b2cb037",
-        "contracts/execution/V4Executor.sol": "943ce0dffe1b89c3de1db43961145ee85b3fe7752de77e7dd144df154ce4f9b0",
+        "contracts/execution/V4Executor.sol": "8df9d795d2f8cd87db3ef2c941723ad476220d98eb73e500a2eaca8a2fcdc3a2",
         "contracts/vault/A3StockPools.sol": "6c19b97b91d8f9da0cbd381b70bd49a8255eccacf989e549a47131bdf37146b8",
         "contracts/vault/AeroStockExecutor.sol": "12a90d9f4cb136b7d710f123d03504c47e6c5ee081c6ef191c96b46882c9434a",
         "contracts/vault/ClankerVault.sol": "1cf5f2009649fadd6d4a3ed1d899b5372a867226b4bc1ba93642c46187e40cba",
         "contracts/vault/ClankerVaultExecution.sol": "e10d7fb565afe58203ce24b9381ce904072e97b27f147fd327350a3cf6904d0f",
         "contracts/vault/ClankerVaultFactory.sol": "5feda8055c74476473b369e523defc09079d9e6934154d500a83d4c42e9bdd21",
         "contracts/vault/IClankerVaultExecution.sol": "3b2546b31b1650cfb60817ca739cdde0ddc5be9b35ed362bdabf97e704fd4ec4",
-        "contracts/vault/LocalClankerVaultExecution.sol": "882a242f8b7e3f38b789458aa6ba2403b857ddc9863a9f419ecd5086e91a7e41",
-        "contracts/vault/LocalClankerVaultFactory.sol": "672d37714c2362e2feb723af4476366705a8c4e433e86cb42e0b3a014e51080c",
+        "contracts/vault/LocalClankerVaultExecution.sol": "ba8d0eb9a2d29d2ad58a6bb8407f96d72e4ff255544f0c9f0a1f74d78f695298",
+        "contracts/vault/LocalClankerVaultFactory.sol": "615d03462a0d7b87873cdea92988dcb6d9f1987dc1efeadb3e37da2ef5cba615",
         "contracts/vault/VaultFeeEscrow.sol": "9f5de11079c0017f2b45c165244c5df146f13a508562feab9fbc91a26b7a586b",
         "contracts/vault/VaultFeePolicy.sol": "9390db352e6f8e370e1ac794f39161e99ebeab27cafc25e577894a623eb3d40d"
       }
     },
     "LocalClankerVaultExecution": {
       "source": "contracts/vault/LocalClankerVaultExecution.sol",
-      "creationCodeHash": "0x96ec30fb7cd1d9d0ed4755dd1fac0d9cdbeda7965c3178d41a273c45da0e1974",
-      "runtimeCodeHash": "0x13371c726d836502e6f6f61f31f4bcb8f7c29c22f1263fb06c55a1d5f56b2f59",
+      "creationCodeHash": "0x4b9539e00caf68641c179ba4bc9f672358b6116e80d5c5f8611bbba5e9559967",
+      "runtimeCodeHash": "0xc6b45034f90c4c562065182e44f3ff2804df16d01024e05cd93b8c43720f1e11",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -421,12 +421,12 @@
         "contracts/common/IFusionExecution.sol": "b25949b0b7e56ee5c3eec5f7bf8206d454521ef7c501334cf612147516432d1a",
         "contracts/common/IFusionExecutionV2.sol": "9fabf71b9a85ad5604ef1a737664f18d1201830d3296b56b329fc3fa8ae85280",
         "contracts/execution/FusionExecutor.sol": "c26d1ce0fb53442cd4e6f724130c43c18cb60343c4572bf87116c01c0b2cb037",
-        "contracts/execution/V4Executor.sol": "943ce0dffe1b89c3de1db43961145ee85b3fe7752de77e7dd144df154ce4f9b0",
+        "contracts/execution/V4Executor.sol": "8df9d795d2f8cd87db3ef2c941723ad476220d98eb73e500a2eaca8a2fcdc3a2",
         "contracts/vault/A3StockPools.sol": "6c19b97b91d8f9da0cbd381b70bd49a8255eccacf989e549a47131bdf37146b8",
         "contracts/vault/AeroStockExecutor.sol": "12a90d9f4cb136b7d710f123d03504c47e6c5ee081c6ef191c96b46882c9434a",
         "contracts/vault/ClankerVaultExecution.sol": "e10d7fb565afe58203ce24b9381ce904072e97b27f147fd327350a3cf6904d0f",
         "contracts/vault/IClankerVaultExecution.sol": "3b2546b31b1650cfb60817ca739cdde0ddc5be9b35ed362bdabf97e704fd4ec4",
-        "contracts/vault/LocalClankerVaultExecution.sol": "882a242f8b7e3f38b789458aa6ba2403b857ddc9863a9f419ecd5086e91a7e41"
+        "contracts/vault/LocalClankerVaultExecution.sol": "ba8d0eb9a2d29d2ad58a6bb8407f96d72e4ff255544f0c9f0a1f74d78f695298"
       }
     },
     "AeroStockExecutor": {

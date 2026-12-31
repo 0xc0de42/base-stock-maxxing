@@ -62,7 +62,7 @@ The launch planner is read-only. It predicts the vault/token, resolves native co
 | `contracts/clanker/FusionClankerAdapter.sol` | Real native launch ABI, validation and fee integration. |
 | `contracts/common/FusionVault.sol` | Basket, issuance/redemption, fee ledgers and treasury strategies. |
 | `contracts/common/FusionInventory.sol` | Per-vault ERC6909 claim custody for inactive shares. |
-| `contracts/execution/V4Executor.sol` | Exact-input/output execution over reviewed ERC20 v4 routes. |
+| `contracts/execution/V4Executor.sol` | Exact-input/output v4 execution with ERC20 settlement and optional native ETH intermediate hops. |
 | `contracts/execution/FusionExecutor.sol` | Version 2 executor retaining V4 calls and adding canonical V3 direct/WETH paths. |
 | `contracts/execution/V3TwapGuard.sol` | Treasury-only mature reference price and liquidity bounds. |
 | `contracts/vault/` | [Clanker Vault accounting](../docs/architecture/CLANKER-VAULT.md) and [USDC execution](../docs/architecture/CLANKER-VAULT-EXECUTION.md). |

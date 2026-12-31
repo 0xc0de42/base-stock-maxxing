@@ -2,6 +2,11 @@ import { AbiCoder } from "ethers/abi";
 import { keccak256 } from "ethers/crypto";
 import { assertNever, err, ok, type Result } from "@fusion/catalog-contracts";
 import {
+  isNativeRoute,
+  nativeBridge,
+  nativeCurrency,
+} from "../../../../packages/catalog-contracts/src/native-route.js";
+import {
   path,
   savedPath,
   type InputResult,
@@ -72,12 +77,13 @@ function poolId(key: PoolKey): string {
 
 // Use the same ABI boundary when the path comes from Ponder, discovery or
 // a saved definition. Liquidity, prices and signer state never enter policy.
-function validate(facts: LaunchFacts, candidate: unknown, refs: string[]): Resolution {
+function validate(facts: LaunchFacts, candidate: unknown, refs: string[], policy: number): Resolution {
   const { token, issuer, version, paired, poolId: launchPool, positionId, registration } = facts;
   const deployment = BASE_CLANKER_DEPLOYMENTS.find((d) => d.version === version);
   const attested = version === "v0" || version === "v1";
   const v3 = version !== "v4" && version !== "v5";
   if (
+    (policy !== 1 && policy !== 2) ||
     deployment?.factory.toLowerCase() !== issuer ||
     token === usdc ||
     token === weth ||
@@ -123,10 +129,14 @@ function validate(facts: LaunchFacts, candidate: unknown, refs: string[]): Resol
       const { pools } = route;
       const last = pools[pools.length - 1];
       const first = pools[0];
+      const native = isNativeRoute(pools, token);
+      if (native && policy !== 2) return invalidQuote;
+      if (native && (version !== "v5" || launchPool === null)) return unsupported;
       if (
         v3 ||
         last.tickSpacing > 32767 ||
         (pools.length === 2 &&
+          !native &&
           (first.currency0 !== weth ||
             first.currency1 !== usdc ||
             first.fee !== bridge.fee ||
@@ -136,7 +146,8 @@ function validate(facts: LaunchFacts, candidate: unknown, refs: string[]): Resol
         return unsupported;
       const currency = quote(token, last.currency0, last.currency1);
       if (!currency) return unsupported;
-      if (currency !== paired || currency !== (pools.length === 2 ? weth : usdc)) return invalidQuote;
+      const expected = native ? nativeCurrency : pools.length === 2 ? weth : usdc;
+      if (currency !== paired || currency !== expected) return invalidQuote;
       if (last.hooks !== (version === "v5" ? v5Hook : v4Hook)) return err("UNSUPPORTED_HOOK");
       if (last.fee !== (version === "v5" ? 0 : 0x800000)) return unsupported;
       const ids = pools.map(poolId);
@@ -151,11 +162,11 @@ function validate(facts: LaunchFacts, candidate: unknown, refs: string[]): Resol
   }
 }
 
-export function validateSavedRoute(facts: LaunchFacts, raw: unknown): boolean {
+export function validateSavedRoute(facts: LaunchFacts, raw: unknown, policy = 1): boolean {
   const parsed = savedPath.safeParse(raw);
   if (!parsed.success) return false;
   const { route, digest, poolRefs, attestationPositionId } = parsed.data;
-  const result = validate(facts, route, poolRefs);
+  const result = validate(facts, route, poolRefs, policy);
   return (
     result.kind === "ok" &&
     result.value.digest === digest &&
@@ -164,16 +175,17 @@ export function validateSavedRoute(facts: LaunchFacts, raw: unknown): boolean {
 }
 
 type StructuralInput = Exclude<InputResult, { kind: "unknown" }>;
-export function buildRoute(facts: LaunchFacts, input: StructuralInput | null): Resolution {
+export function buildRoute(facts: LaunchFacts, input: StructuralInput | null, policy = 1): Resolution {
   const { token, issuer, version, positionId, registration } = facts;
   if (registration) {
-    if (registration.route.kind === "v4") return validate(facts, registration.route, []);
+    if (registration.route.kind === "v4") return validate(facts, registration.route, [], policy);
     if (input?.kind === "rejected") return err(input.reason);
     if (input?.kind !== "registered" || !validV3Pools(registration.route, input.pools)) return unsupported;
     return validate(
       facts,
       registration.route,
       input.pools.map((p) => p.address),
+      policy,
     );
   }
   if (!input) return unsupported;
@@ -196,6 +208,7 @@ export function buildRoute(facts: LaunchFacts, input: StructuralInput | null): R
         facts,
         route,
         input.pools.map((p) => p.address),
+        policy,
       );
     }
     case "v4":
@@ -206,7 +219,8 @@ export function buildRoute(facts: LaunchFacts, input: StructuralInput | null): R
       const { key } = input;
       const currency = quote(token, key.currency0, key.currency1);
       if (!currency) return unsupported;
-      const resolved = validate(facts, { kind: "v4", pools: currency === weth ? [bridge, key] : [key] }, []);
+      const pools = currency === nativeCurrency ? [nativeBridge, key] : currency === weth ? [bridge, key] : [key];
+      const resolved = validate(facts, { kind: "v4", pools }, [], policy);
       if (input.kind === "v5" && resolved.kind === "ok" && resolved.value.poolRefs.at(-1) !== input.poolId)
         return unsupported;
       return resolved;

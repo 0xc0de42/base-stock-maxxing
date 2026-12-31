@@ -110,7 +110,7 @@ const local = common
       const [active] = sources;
       const executor = activeExecutor(sources);
       if (active?.issuanceModel !== "clanker-vault") return false;
-      if (active.routePolicyVersion !== 1) return !pin;
+      if (active.routePolicyVersion === undefined) return !pin;
       return (
         !!executor &&
         active.settlementToken === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" &&

@@ -33,7 +33,7 @@ export async function repair(args: string[], directory: string, rpc: string,
   } catch {
     return err("DEPLOYMENT_UNAVAILABLE");
   }
-  const indexed = deployment.executionVersion !== 2 && deployment.routePolicyVersion === 1;
+  const indexed = deployment.executionVersion !== 2 && deployment.routePolicyVersion !== undefined;
   if (source === "demo" ? deployment.executionVersion !== 5 : !indexed) return err("WRONG_BROWSER_FIXTURE");
   let pin;
   try {

@@ -18,21 +18,21 @@
     {
       "contract": "V4Executor",
       "source": "contracts/execution/V4Executor.sol",
-      "runtimeBytes": 7085,
-      "initCodeBytes": 7645,
+      "runtimeBytes": 7157,
+      "initCodeBytes": 7717,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 17491,
-      "sourceSha256": "943ce0dffe1b89c3de1db43961145ee85b3fe7752de77e7dd144df154ce4f9b0"
+      "runtimeHeadroom": 17419,
+      "sourceSha256": "8df9d795d2f8cd87db3ef2c941723ad476220d98eb73e500a2eaca8a2fcdc3a2"
     },
     {
       "contract": "FusionExecutor",
       "source": "contracts/execution/FusionExecutor.sol",
-      "runtimeBytes": 14754,
-      "initCodeBytes": 15929,
+      "runtimeBytes": 15438,
+      "initCodeBytes": 16627,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 9822,
+      "runtimeHeadroom": 9138,
       "sourceSha256": "c26d1ce0fb53442cd4e6f724130c43c18cb60343c4572bf87116c01c0b2cb037"
     },
     {
@@ -93,17 +93,17 @@
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
       "runtimeHeadroom": 21529,
-      "sourceSha256": "672d37714c2362e2feb723af4476366705a8c4e433e86cb42e0b3a014e51080c"
+      "sourceSha256": "615d03462a0d7b87873cdea92988dcb6d9f1987dc1efeadb3e37da2ef5cba615"
     },
     {
       "contract": "LocalClankerVaultExecution",
       "source": "contracts/vault/LocalClankerVaultExecution.sol",
-      "runtimeBytes": 20069,
-      "initCodeBytes": 29650,
+      "runtimeBytes": 20674,
+      "initCodeBytes": 30283,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 4507,
-      "sourceSha256": "882a242f8b7e3f38b789458aa6ba2403b857ddc9863a9f419ecd5086e91a7e41"
+      "runtimeHeadroom": 3902,
+      "sourceSha256": "ba8d0eb9a2d29d2ad58a6bb8407f96d72e4ff255544f0c9f0a1f74d78f695298"
     },
     {
       "contract": "AeroStockExecutor",

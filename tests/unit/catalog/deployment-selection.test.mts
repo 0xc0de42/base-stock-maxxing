@@ -212,7 +212,7 @@ test("incomplete, downgraded and nonlocal indexed manifests never select the V5 
   await Promise.all([save(fallback, vault), save(sibling, vault)]);
   for (const patch of [
     { executionVersion: 4 }, { executionVersion: 7 }, { issuanceModel: "deposit" }, { chainId: 8453 },
-    { preview: undefined }, { preview: ZeroAddress }, { routePolicyVersion: undefined }, { routePolicyVersion: 2 },
+    { preview: undefined }, { preview: ZeroAddress }, { routePolicyVersion: undefined }, { routePolicyVersion: 3 },
     { routeConfigHash: "0x1234" }, { routeConfigHash: ZeroHash },
     { previousVaultDeployments: [vault, vault] }, { previousVaultDeployment: { ...vault, contracts: primary.contracts } },
     { previousIndexDeployment: { ...index, chainId: 8453 } }, { previousVaultDeployment: { ...vault, previousIndexDeployment: index } },

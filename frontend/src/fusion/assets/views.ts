@@ -79,6 +79,7 @@ export function assetRowToCandidate(row: AssetRow): AssetPickerCandidate {
     },
     ...(row.metadata.image.kind === "some" ? { logoURI: row.metadata.image.value } : {}),
     trending: {
+      ...(row.pairType && row.pairType !== "OTHER" ? { pair: `${row.metadata.symbol}/${row.pairType}` } : {}),
       ...(row.metadata.creator.kind === "some" ? { creator: row.metadata.creator.value.address } : {}),
       ...(row.metadata.createdAtMs.kind === "some"
         ? { createdAt: new Date(row.metadata.createdAtMs.value).toISOString() }

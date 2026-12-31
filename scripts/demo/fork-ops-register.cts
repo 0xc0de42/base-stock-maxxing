@@ -115,7 +115,7 @@ export function registrationSigner(directory: string) {
     const current = await state(provider, fork.executor, token, block);
     const kind = issuer === BASE_FACTORY.toLowerCase() && route.value.v4.length === 1 ? 2n : 3n;
     if (current.kind !== 0n && (current.kind !== kind || current.digest !== digest)) return unsupported;
-    const launch = await verifyLaunch(provider, evidence, settings.backfillHours);
+    const launch = await verifyLaunch(provider, evidence);
     if (launch.kind === "error") {
       const reason = launch.error;
       return reason === "INDEXING" || reason === "BLOCK_REPLACED"
@@ -151,7 +151,7 @@ export function registrationSigner(directory: string) {
       return disabled;
     const check = await checkIdentity(settings, fork, port, provider, signal);
     if (check.kind === "error" || !fresh(evidence) || signal.aborted) return stale;
-    const repeated = await verifyLaunch(provider, evidence, settings.backfillHours);
+    const repeated = await verifyLaunch(provider, evidence);
     if (
       repeated.kind === "error" ||
       (await provider.getBlock("latest"))?.hash !== fork.headHash ||

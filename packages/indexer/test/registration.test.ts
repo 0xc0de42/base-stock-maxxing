@@ -129,3 +129,25 @@ await test("direct native routes require matching market metadata and cannot mas
   );
   assert.deepEqual(proveRoute(event, { kind: 3, route }, event.digest, none(), none()), invalid);
 });
+
+await test("ETH registration proofs require the exact policy 2 V5 bridge and asset keys", () => {
+  const bridge = { currency0: zeroAddress, currency1: usdc, tickSpacing: 10, fee: 500, hooks: zeroAddress } as const;
+  const key = { currency0: zeroAddress, currency1: asset, tickSpacing: 200, fee: 0, hooks: hook } as const;
+  function check(pools: Tuple["v4"], policy: 1 | 2 = 2, issuer: Address = v5) {
+    const route = { protocol: 0, tokens: [], fees: [], v4: pools } as const;
+    const event = registration(issuer, route, issuer === v5 ? 0n : 19n);
+    return proveRoute(event, { kind: 3, route }, event.digest, none(), direct(issuer, route), policy);
+  }
+  assert.equal(check([bridge, key]).kind, "ok");
+  assert.deepEqual(check([bridge, key], 1), invalid);
+  assert.deepEqual(check([bridge, key], 2, v4), invalid);
+  for (const pools of [
+    [key],
+    [{ ...bridge, fee: 3000 }, key],
+    [{ ...bridge, hooks: hook }, key],
+    [bridge, { ...key, hooks: zeroAddress }],
+    [bridge, { ...key, tickSpacing: 60 }],
+    [bridge, { ...key, currency1: weth }],
+  ] satisfies Tuple["v4"][])
+    assert.deepEqual(check(pools), invalid);
+});

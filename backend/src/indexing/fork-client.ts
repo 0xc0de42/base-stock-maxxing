@@ -104,7 +104,7 @@ export function forkClient(profile: ForkProfile["profile"], root = "/run/fusion/
       const binding = {
         fork: expected,
         implementation: "LocalClankerVaultExecution",
-        policy: 1,
+        policy: expected.policy ?? 1,
         verifier: localVerifier,
       };
       if (

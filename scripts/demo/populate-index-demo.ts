@@ -1,3 +1,4 @@
+import { checkAppBlock } from "./seed/app-block";
 import {
   mkdirSync,
   readFileSync,
@@ -66,7 +67,7 @@ export async function populateIndexDemo(
   const fees = indexed ? vaultFeeInput(VAULT_FEE_DEFAULTS) : undefined;
   if (fees?.kind === "error") throw new Error(fees.error);
   const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
-  const mixed = indexed && manifest.routePolicyVersion === 1;
+  const mixed = indexed && manifest.routePolicyVersion !== undefined;
   const seed = options.workflow === "seed";
   const naming: Naming = options.batch?.naming ?? { kind: "fresh" };
   if (options.batch && !seed) throw new Error("Release batches use the direct vault population.");
@@ -140,7 +141,7 @@ export async function populateIndexDemo(
       await rpc.send("evm_mine", []);
     }
     const head = await client.block();
-    if ((await app.getBlock(head.number))?.hash !== head.hash)
+    if ((await checkAppBlock(app, head, lock.signal)).kind !== "ok")
       throw new Error("App and wallet fork disagree.");
     await client.validate(head);
     const identity = hashValue({
@@ -362,7 +363,7 @@ export async function populateIndexDemo(
       if (lock.signal.aborted) break;
       const tip = await client.block(),
         pending = await rpc.getBlock("pending");
-      if ((await app.getBlock(tip.number))?.hash !== tip.hash)
+      if ((await checkAppBlock(app, tip, lock.signal)).kind !== "ok")
         throw new Error("App and wallet fork disagree.");
       const scheduled =
         !indexed && slot.phase.kind === "history"

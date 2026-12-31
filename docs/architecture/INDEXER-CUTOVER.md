@@ -14,6 +14,61 @@ that window. Rehearsal evidence must include old vaults, holdings, exits,
 journal reconciliation, matching PostgreSQL recovery and a failed promotion.
 A passing mocked workflow test does not establish any of these.
 
+## Native ETH route policy
+
+An ordinary release or a node restart preserves the deployed contracts.
+A policy 1 checkpoint can resume USDC and WETH trading with its original
+executor and preview. Only a new policy 2 deployment enables
+[ETH-paired markets](CLANKER-VAULT-EXECUTION.md#indexed-native-eth-routes).
+Both policies use execution version 5. Keep the policy in the manifest
+equal to the executor getter. The private operations profile omits
+`policy` for existing policy 1 messages and carries `policy: 2` for the
+new deployment.
+
+1. Rehearse on an isolated, populated copy of the same pinned 31337 fork.
+   Preserve the matched checkpoint described below and reconcile pending
+   registrations before changing the binding. Confirm the old holdings and
+   record representative USDC and WETH exit quotes.
+2. For a new indexed deployment, the [local deployer](../../scripts/contracts/deploy-clanker-vault-local.cts)
+   takes `--indexed-markets` and `--manifest` with an unused output path.
+   On a populated copy pass the active manifest via `--previous-manifest`.
+   Keep the old receipts separately. The new manifest records a new market
+   executor, registry, factory and preview through its addresses and
+   receipts. It retains up to six previous vault factories and the earlier
+   deposit deployment. Stop if history would overflow. Earlier vaults trade
+   through their original contracts. Only the active factory accepts new
+   launches in the app.
+3. Verify the candidate pin, receipts, code and binding for each factory.
+   Check the active executor against the policy-specific creation and runtime
+   hashes in the [launcher](../../scripts/demo/fork-ops-identity.cts), the
+   [reader's deployment checks](../../packages/indexer/src/deployment.ts)
+   and the [preview allowlist](../../packages/fusion-read/src/vaultWiring.ts).
+   Confirm verifier account 16 and the preview funder's balance and exact
+   10 USDC allowance. Preserve the original chain and manifests offline.
+4. Use the [migration commands](INDEXER-RUNTIME.md) before starting workers.
+   Apply migrations 007–011 for rankings, historical launches, V5 labels, spot prices and both
+   policy versions. Provision the candidate binding in a fresh generation
+   and physical schema. Run Ponder and the reader, then publish the
+   canonical views at a verified head. Keep the old generation for recovery.
+5. Compare the active policy and deployment in `fusion_app.route_execution`
+   with the candidate. Check `fusion_app.route_target` and
+   `fusion_app.resolve_route` for previously rejected ETH launches with
+   current coverage. The scheduler creates fresh jobs keyed by policy,
+   factory, executor and fork identity. Never copy old decisions, quotes or
+   registrations into the new generation. Confirm fresh buy and reverse
+   sale checks, then exercise explicit registration and a funded preview.
+   A missing launch or a failed liquidity check must stay unavailable.
+6. Recheck earlier vault balances and exits alongside a new mixed portfolio.
+   Repeat after a restart. Record the pin, generation, transaction receipts,
+   route results and restore evidence. A populated staging restore and a
+   failed promotion rehearsal remain manual gates. Production cutover
+   requires a separate manual decision. The local deployer targets only
+   31337 and cannot deploy to Base mainnet.
+
+Use the [recovery procedure](#abort-or-recover) if any check fails.
+A deployment transaction itself changes the fork. Once writes occur,
+preserve the actual chain and reconcile its records before resuming.
+
 ## Prepare the offline handoff
 
 All paths below are on the deployment host. Keep secrets, manifests, backups
@@ -103,7 +158,7 @@ protected offline storage.
 | `current` | Absolute previous release directory obtained by resolving `/opt/base-stock/current`. |
 | `binarySha256` | Lowercase SHA-256 of the host Anvil binary, without a prefix. |
 | `indexGeneration` | `g` and 1–37 lowercase hex digits matching the inactive generation and Compose settings. |
-| `runtime` | Verified public runtime with version 1, pin, generation and the indexed V5 manifest with route policy 1. |
+| `runtime` | Verified public runtime with version 1, pin, generation and the indexed V5 manifest with the deployed route policy (1 or 2). |
 | `state` | Quiet fork evidence matching `AnvilState` in `scripts/deploy/staging-anvil-policy.mts`. |
 
 Capture `state` from the private queue inside the fork namespace using the

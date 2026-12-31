@@ -50,11 +50,11 @@ export async function admit(
   };
   const [source] = config.manifest.sources;
   const { preview } = config.manifest;
-  if (!preview || source.issuanceModel !== "clanker-vault" || source.routePolicyVersion !== 1) return reply;
+  if (!preview || source.issuanceModel !== "clanker-vault" || source.routePolicyVersion === undefined) return reply;
   const manifest: IndexedVaultDeployment = {
     ...source,
     schemaVersion: 1,
-    routePolicyVersion: 1,
+    routePolicyVersion: source.routePolicyVersion,
     preview: preview.address,
   };
   const block = { number: Number(task.block_number), timestamp: Number(task.block_timestamp), hash: task.block_hash };

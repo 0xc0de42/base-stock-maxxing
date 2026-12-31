@@ -112,7 +112,7 @@ for (const profile of ["dev", "stage"] as const) {
     ]);
     assert.equal(publish.environment.DATABASE_SCHEMA, ponder.environment.DATABASE_SCHEMA);
     for (const [name, config] of Object.entries(services)) {
-      const hours = ["anvil", "ponder"].includes(name) ? "2" : undefined;
+      const hours = name === "ponder" ? "2" : undefined;
       assert.equal(config.environment.CLANKER_BACKFILL_HOURS, hours, name);
       assert.equal(JSON.stringify(config).includes(archive), name === "anvil", name);
       assert.equal(JSON.stringify(config).includes("ponder.invalid/read-only"), name === "ponder", name);

@@ -1,4 +1,4 @@
-import { err, ok, type Option, type Result } from "@fusion/catalog-contracts";
+import { err, isNativeRoute, ok, type Option, type Result } from "@fusion/catalog-contracts";
 import {
   decodeFunctionData,
   encodeAbiParameters,
@@ -39,7 +39,7 @@ type Proof = { route: RegisteredPath } & (
 type Invalid = { code: "INVALID_ROUTE_PROOF" };
 const invalid = err({ code: "INVALID_ROUTE_PROOF" } as const);
 
-// These addresses and tiers are fixed in the approved policy 1 bytecode.
+// These addresses and tiers are fixed in the approved executor bytecode.
 // A deployment change must not silently extend the accepted issuer set.
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const weth = "0x4200000000000000000000000000000000000006";
@@ -74,6 +74,7 @@ function path(
   { asset, issuer, positionId }: Registration,
   stored: StoredPath,
   market: Option<Market>,
+  policy: 1 | 2,
 ): Result<Tuple, Invalid> {
   if (asset === usdc || asset === weth || asset === zeroAddress || (issuer === native) !== (positionId === 0n))
     return invalid;
@@ -114,6 +115,7 @@ function path(
       return invalid;
   } else {
     if (protocol !== 0 || tokens.length || fees.length || pools.length < 1 || pools.length > 2) return invalid;
+    if (isNativeRoute(pools, asset)) return policy === 2 && issuer === native ? ok(stored.route) : invalid;
     const bridge = pools.length === 2;
     const first = pools[0];
     if (
@@ -147,10 +149,11 @@ export function proveRoute(
   storedDigest: Hash,
   market: Option<Market>,
   direct: Option<{ input: Hex; timestamp: bigint }>,
+  policy: 1 | 2 = 1,
 ): Result<Proof, Invalid> {
   if (event.digest !== storedDigest) return invalid;
   try {
-    const verified = path(event, stored, market);
+    const verified = path(event, stored, market, policy);
     if (verified.kind === "error") return verified;
     const value = verified.value;
     const encoded = encodeAbiParameters([tuple], [value]);

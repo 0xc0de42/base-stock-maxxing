@@ -30,7 +30,7 @@ const deploymentId = manifest.contracts.factory.toLowerCase();
 const stocks = stockDirectory(deploymentId, execution, {
   number: String(basePin.blockNumber),
   hash: basePin.blockHash,
-});
+}, "passing");
 assert.equal(stocks.kind, "ok");
 const launch = normalizeCatalog(
   { ...launchRow("0x" + "7".repeat(40), Date.now()), symbol: "CLNKFIX" },
@@ -42,7 +42,7 @@ const load = createAssetLoadServiceV2(
   async () =>
     ok({
       ...stocks.value,
-      rows: [...stocks.value.rows, launch],
+      rows: [...stocks.value.rows.filter(row => row.capabilities.status === "verified"), launch],
       clankerRanking: [launch.identity.address],
       sources: [
         ...stocks.value.sources,
@@ -110,11 +110,7 @@ try {
         const blocked = stocks.value.rows.find((row) => row.capabilities.status === "unavailable");
         assert(blocked);
         await search.fill(blocked.identity.address);
-        await expect(rows).toHaveCount(1);
-        await expect(rows).toHaveAttribute("aria-disabled", "true");
-        await expect(rows).toContainText("Can't be bought yet");
-        await rows.dispatchEvent("click");
-        await expect(rows).toHaveAttribute("aria-selected", "false");
+        await expect(rows).toHaveCount(0);
       } else {
         await expect(rows.first()).toContainText("CLNKFIX");
         await expect(rows.nth(1)).toContainText("Stock token");
@@ -126,7 +122,8 @@ try {
       await expect(rows).toContainText("Stock token");
       const cells = rows.locator("td");
       await expect(cells).toHaveCount(6);
-      for (const i of [2, 3, 4, 5]) {
+      await expect(rows).toContainText("123.45");
+      for (const i of [3, 4, 5]) {
         await expect(cells.nth(i)).toContainText("—");
       }
       const logo = rows.locator("img");

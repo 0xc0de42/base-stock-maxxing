@@ -19,7 +19,7 @@ WHERE h.from_block=w.start_block AND h.through_block BETWEEN h.from_block AND w.
   AND last.through_block=h.through_block AND last.through_hash=h.through_hash
   AND (h.through_block<w.pin_number OR (h.through_hash=w.pin_hash AND last.through_timestamp=w.pin_timestamp))
   AND EXISTS (SELECT 1 FROM chain_v1.factory_binding b WHERE b.scope_id=w.scope_id AND b.generation_id=w.generation_id
-    AND b.stream_id='local' AND b.pin_block=w.pin_number AND b.pin_hash=w.pin_hash AND b.route_policy_version=1)
+    AND b.stream_id='local' AND b.pin_block=w.pin_number AND b.pin_hash=w.pin_hash AND b.route_policy_version IN (1,2))
   AND NOT EXISTS (SELECT 1 FROM intervals c WHERE c.through_block<=h.through_block
     AND (c.from_block<>coalesce(c.prior_block+1,h.from_block) OR c.through_block<c.from_block
          OR c.previous_hash IS DISTINCT FROM c.prior_hash))
@@ -43,10 +43,25 @@ WHERE e.kind=CASE WHEN l.version='v5' THEN 'Launched' ELSE 'TokenCreated' END
   AND e.block_number BETWEEN s.start_block AND h.through_block
   AND (e.block_number<>w.pin_number OR e.block_hash=w.pin_hash);
 
+-- A single verified transaction proves only its launch. It never advances
+-- the covered prefix and cannot overlap the contiguous launch window.
+CREATE OR REPLACE VIEW chain_v1.historical_launch WITH (security_barrier=true) AS
+SELECT l.*
+FROM chain_ops.historical_launch l
+JOIN chain_v1.base_launch_window w USING(scope_id,generation_id,stream_id,pin_number,pin_hash)
+JOIN chain_v1.route_coverage h USING(scope_id,generation_id,stream_id,pin_number,pin_hash)
+JOIN chain_v1.base_source s USING(scope_id,generation_id,stream_id)
+WHERE l.block_number BETWEEN s.deployment_block AND w.start_block-1 AND l.block_timestamp<=w.cutoff
+  AND l.issuer=ANY(w.factories) AND l.issuer=s.emitter AND l.issuer=s.source_id AND l.version=s.abi_revision
+  AND s.family='clanker' AND s.rpc_chain=8453 AND s.origin_chain=8453 AND s.end_block=l.pin_number;
+
 CREATE OR REPLACE VIEW chain_v1.launch_metadata WITH (security_barrier=true) AS
 SELECT l.scope_id,l.generation_id,l.stream_id,l.event_id,l.token,l.name,l.symbol,l.pair_type,e.block_timestamp::bigint
 FROM chain_v1.base_clanker_launch l
 JOIN chain_v1.base_event_log e USING(scope_id,generation_id,stream_id,event_id)
-JOIN chain_v1.route_launch r USING(scope_id,generation_id,stream_id,event_id,token);
+JOIN chain_v1.route_launch r USING(scope_id,generation_id,stream_id,event_id,token)
+UNION ALL
+SELECT scope_id,generation_id,stream_id,event_id,token,name,symbol,pair_type,block_timestamp
+FROM chain_v1.historical_launch;
 
 GRANT SELECT ON chain_v1.launch_metadata TO fusion;

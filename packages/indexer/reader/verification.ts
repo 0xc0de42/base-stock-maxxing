@@ -1,8 +1,19 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
-import { BaseError, createPublicClient, http, keccak256, TimeoutError, type HttpTransportConfig } from "viem";
+import { err, none, ok, type Result } from "@fusion/catalog-contracts";
+import {
+  BaseError,
+  createPublicClient,
+  http,
+  isHex,
+  keccak256,
+  numberToHex,
+  TimeoutError,
+  type HttpTransportConfig,
+} from "viem";
 import { z } from "zod";
 import { verifyDeployment, type BindingClient, type DeploymentFailure } from "../src/deployment.js";
 import { blockHash } from "../src/sources.js";
+import { parseLabel } from "../src/base/enrichment.js";
+import { historicalLaunch, type Hint, type HistoricalFailure, type HistoricalLaunch } from "./historical-launch.js";
 import type { ReaderConfig } from "./manifest.js";
 
 export const multicall3 = "0xca11bde05977b3631167028862be2a173976ca11";
@@ -105,5 +116,45 @@ export function verification(config: ReaderConfig, fetchFn: Fetcher = fetch) {
       return err({ code: timedOut(cause) ? "RPC_TIMEOUT" : "HEAD_UNAVAILABLE" });
     }
   }
-  return { verify, recheck };
+  // V5 launch logs omit both labels. A pruned fork only retains state at
+  // its current head. Metadata is optional and never supplies route evidence.
+  async function labels(token: string) {
+    const current = header.safeParse(await client.getBlock());
+    if (!current.success) return;
+    const at = { blockHash: current.data.hash, requireCanonical: true };
+    async function read(data: string, limit: number) {
+      try {
+        const value = await rpc.request({
+          method: "eth_call",
+          params: [{ to: token, data, gas: "0x30d40" }, at],
+        });
+        return isHex(value) && value.length <= 4096 ? parseLabel(value, limit) : none<string>();
+      } catch (cause) {
+        if (!(cause instanceof BaseError)) throw cause;
+        return none<string>();
+      }
+    }
+    const [name, symbol] = await Promise.all([read("0x06fdde03", 256), read("0x95d89b41", 64)]);
+    return { name, symbol };
+  }
+
+  async function historical(hint: Hint): Promise<Result<HistoricalLaunch, VerificationError | HistoricalFailure>> {
+    try {
+      if (manifest.profile === "fixture" || !(await identity())) return err({ code: "FORK_IDENTITY_MISMATCH" });
+      const receipt = await rpc.request({ method: "eth_getTransactionReceipt", params: [hint.transaction] });
+      const launch = await historicalLaunch(config.scopeId, manifest.pin, hint, receipt, (height) =>
+        rpc.request({ method: "eth_getBlockByNumber", params: [numberToHex(height), false] }),
+      );
+      if (launch.kind === "ok" && launch.value.launch.version === "v5") {
+        const fields = await labels(launch.value.launch.token);
+        if (fields) launch.value.launch = { ...launch.value.launch, ...fields };
+      }
+      if (launch.kind === "ok" && !(await identity())) return err({ code: "FORK_IDENTITY_MISMATCH" });
+      return launch;
+    } catch (cause) {
+      return err({ code: timedOut(cause) ? "RPC_TIMEOUT" : "HEAD_UNAVAILABLE" });
+    }
+  }
+
+  return { verify, recheck, historical };
 }

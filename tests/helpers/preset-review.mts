@@ -19,7 +19,7 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 export async function selectFees(page: Page, kind: Launch, historical = false) {
   await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
-  await expect(page.locator("#launch-fees")).toContainText("The rates and split are fixed at launch");
+  await expect(page.locator("#launch-fees")).toContainText("Fixed at launch");
   const card = (name: string) => feeCards(page)
     .filter({ has: page.getByText(name, { exact: true }) });
   // This deployment cannot settle it, so the launch form does not offer it.
@@ -88,14 +88,14 @@ function canonicalRows(rows: { token: string; amount: bigint }[], permitZero = f
 }
 
 export async function reviewLaunch(page: Page, directory: string, identity: Pick<BrowserFork["identity"], "assets" | "instance">, kind: Launch,
-  stage: Stage, mode: "funded" | "review" | "inline" | "historical", staticSymbol = "BIGTECH") {
+  stage: Stage, mode: "funded" | "review" | "inline" | "historical" | "mixed", staticSymbol = "BIGTECH") {
   const historical = mode === "historical";
   if (historical) assert.equal(kind, "control");
   const parent = kind === "parent";
-  const name = historical ? "Apple and Microsoft" : parent ? "vault Mixed Basket" : "vault Control";
-  const symbol = historical ? staticSymbol : mode === "inline" ? "RT" + identity.assets[0].token.slice(2, 8).toUpperCase()
+  const name = mode === "mixed" ? "Mixed market" : historical ? "Apple and Microsoft" : parent ? "vault Mixed Basket" : "vault Control";
+  const symbol = historical ? staticSymbol : (mode === "inline" || mode === "mixed") ? (mode === "mixed" ? "ME" : "RT") + identity.assets[0].token.slice(2, 8).toUpperCase()
     : (parent ? "MX" : "CT") + identity.instance.slice(2, 8).toUpperCase();
-  const assets = parent || historical ? identity.assets : identity.assets.slice(0, 1);
+  const assets = parent || historical || mode === "mixed" ? identity.assets : identity.assets.slice(0, 1);
   stage(kind + "-identity");
   await button(page, "Launch a market").click();
   const ticker = page.locator("#fusion-create-symbol");
@@ -140,7 +140,7 @@ export async function reviewLaunch(page: Page, directory: string, identity: Pick
   stage(kind + "-quoted");
   if (image) await checkImage(page.locator("#launch-summary img").first(), image);
   await capture(page, directory, kind + "-L4");
-  return { image, review: { ...quote, kind, name, symbol, bound: cap, ...((mode === "inline" || historical) && { inline: true }) } };
+  return { image, review: { ...quote, kind, name, symbol, bound: cap, ...((mode === "inline" || mode === "mixed" || historical) && { inline: true }) } };
 }
 
 export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symbol: string, historical = false) {
@@ -150,13 +150,13 @@ export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symb
   const terms = page.getByLabel("Vault fee terms");
   for (const side of ["Buy fee", "Sell fee"]) await expect(row(terms, side)).toHaveText(historical ? "1%" : "2%");
   for (const [i, bps] of quote.weights.entries()) {
-    if (bps > 0n) await expect(terms).toContainText(`${bps / 100n}% ${labels[i]}`);
+    if (bps > 0n) await expect(terms).toContainText(`${bps / 100n}% ${i === 0 ? "basket" : "creator"}`);
   }
   const basket = page.getByLabel("Basket composition").locator("li");
   await expect(basket).toHaveCount(assets.length);
   const rows = canonicalRows(await Promise.all(assets.map(async (asset, i) => {
     const item = basket.nth(i);
-    await expect(item).toContainText(historical ? "50%" : kind === "parent" ? (i === 0 ? "33.34%" : "33.33%") : "100%");
+    await expect(item).toContainText(assets.length === 2 ? "50%" : kind === "parent" ? (i === 0 ? "33.34%" : "33.33%") : "100%");
     return { token: asset.token, amount: await exact(item, asset.symbol, asset.decimals) };
   })));
   const shares = await exact(row(page, "Estimated shares to your wallet"), symbol, 18);
@@ -185,7 +185,8 @@ export async function reviewTrade(page: Page, directory: string, assets: Asset[]
     assert.equal(bound, (quote.gross - quote.fee.totalFee) * 9900n / 10_000n);
   }
   const rows = canonicalRows(await Promise.all(assets.map(async asset => {
-    const line = shareRow.locator("xpath=ancestor::dl[1]").getByText(asset.symbol, { exact: true }).locator("..");
+    const basket = page.getByRole("heading", { name: buy ? "Bought for the basket" : "Taken from the basket" }).locator("..");
+    const line = row(basket, asset.symbol);
     return { token: asset.token, amount: await exact(line, asset.symbol, asset.decimals) };
   })), !buy);
   await capture(page, directory, side + "-review");

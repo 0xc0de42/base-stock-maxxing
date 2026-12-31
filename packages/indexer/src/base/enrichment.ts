@@ -41,7 +41,7 @@ export function parsePosition(token: Address, data: Hex): Option<Position> {
   }
 }
 
-function parseLabel(data: Hex, limit: number) {
+export function parseLabel(data: Hex, limit: number) {
   try {
     const decoded = decodeAbiParameters(bytes, data);
     if (encodeAbiParameters(bytes, decoded) !== data) return none<string>();

@@ -114,7 +114,7 @@ async function route(target: string, input: unknown, handlers: FusionHandlers, s
   if (target !== registerPath || !registration) return rejected(404);
   return withRuntime(handlers, signal, async (runtime) => {
     const { manifest } = runtime;
-    if (manifest.chainId !== 31337 || manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1)
+    if (manifest.chainId !== 31337 || manifest.executionVersion !== 5 || manifest.routePolicyVersion === undefined)
       return rejected(404);
     if (
       request.factory.toLowerCase() !== manifest.contracts.factory.toLowerCase() ||

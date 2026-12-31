@@ -192,7 +192,7 @@ async function checkViews(fusion: string, fixture: Fixture, hash: string) {
       assert.equal(row.evidence, "calldata-and-state");
       assert.equal(row.binding_hash, hash);
       assert.equal(row.start_block, String(fixture.executorReceipt.blockNumber));
-      assert.equal(row.route_policy_version, 1);
+      assert.equal(row.route_policy_version, 2);
     }
     const [legacy, native] = evidence.rows;
     assert.equal(legacy.collateral, "980000");
@@ -207,7 +207,7 @@ async function checkViews(fusion: string, fixture: Fixture, hash: string) {
   }
 }
 
-test("policy-1 executor registrations survive a pruned loopback fork restart and a clean Ponder rebuild", async (t) => {
+test("policy-2 executor registrations survive a pruned loopback fork restart and a clean Ponder rebuild", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "registration-"));
   const stateFile = join(dir, "state.json");
   const fork = await startLoopbackFork({ stateFile });

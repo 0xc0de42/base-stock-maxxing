@@ -49,7 +49,14 @@ export async function captureCatalog(scope: Evidence["scope"], runtime: PublicRu
     hash: scope.head.hash,
   });
   if (stocks.kind === "error") return failed;
-  const read = async () => ok(stocks.value);
+  // The frozen legacy workload measures complete issuer enumeration,
+  // including unverified rows. Live picker readiness is tested separately.
+  const read = async () => ok({
+    ...stocks.value,
+    sources: stocks.value.sources.map(source => ({
+      ...source, status: "healthy" as const, enumeration: "complete" as const, refresh: "idle" as const, reason: none(),
+    })),
+  });
   const handle = createAssetLoadHandler({
     mode: "load",
     v1: createAssetLoadService(read, now),

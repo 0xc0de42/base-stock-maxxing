@@ -1,3 +1,6 @@
+import { refreshStocks } from "../../packages/indexer/reader/stock-check.js";
+import { nextRegistration, reserveRegistration } from "../../backend/src/indexing/routes/registration.js";
+import pins from "../../backend/src/catalog/cstockPools.json" with { type: "json" };
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import {
@@ -63,7 +66,7 @@ async function fixture(t: TestContext) {
         schemaVersion: 1,
         issuanceModel: "clanker-vault",
         executionVersion: 5,
-        routePolicyVersion: 1,
+        routePolicyVersion: 2,
         chainId: 31337,
         settlementToken: usdc,
         contracts: { factory, executor, implementation: hex(4, 20) },
@@ -85,6 +88,7 @@ async function fixture(t: TestContext) {
       executor,
       chainId: 31337,
       profile: "dev",
+      policy: 2,
       pinNumber: 500,
       pinHash: hex(500),
       instanceId: hex(10),
@@ -104,7 +108,7 @@ async function fixture(t: TestContext) {
     (scope_id,generation_id,stream_id,source_id,version,settlement_token,binding_block,binding_hash,executor,
      implementation,factory_code_hash,executor_code_hash,implementation_code_hash,
      route_policy_version,fork_instance,pin_block,pin_hash)
-    VALUES ($1,$2,'local',$3,5,$4,501,$5,$6,$7,$5,$5,$5,1,$8,500,$9)`,
+    VALUES ($1,$2,'local',$3,5,$4,501,$5,$6,$7,$5,$5,$5,2,$8,500,$9)`,
     [...ids, factory, usdc, ctx.blockHash, executor, hex(4, 20), ctx.fork.instanceId, ctx.fork.pinHash],
   );
   await ponder.query("INSERT INTO ponder_g1.stream_head VALUES ($1,$2,'local',501,501,$3,1)", [...ids, ctx.blockHash]);
@@ -157,14 +161,22 @@ async function fixture(t: TestContext) {
      FROM jsonb_to_recordset($7::jsonb) AS x(address text,purchase text)`,
     [...ids, runtime.generation, ctx.manifestHash, ctx.blockHash, executor, JSON.stringify(listing)],
   );
-  async function ready() {
+  await reader.query(
+    `INSERT INTO chain_ops.stock_check
+  (scope_id,generation_id,runtime_generation,manifest_hash,block_number,block_hash,executor,asset,pool,outcome,cost,proceeds,spot)
+  SELECT $1,$2,$3,$4,501,$5,$6,lower(address),lower(pool),'ready',1000200,999800,123
+  FROM jsonb_to_recordset($7::jsonb) AS x(address text,pool text)`,
+    [...ids, runtime.generation, ctx.manifestHash, ctx.blockHash, executor, JSON.stringify(pins.pools)],
+  );
+  async function ready(nonce = 7) {
     const now = Date.now();
     requireOk(
       await updateVerifier(
         ctx.store,
         ctx.fork,
         some({
-          binding: { fork: ctx.fork, implementation: "LocalClankerVaultExecution", policy: 1, verifier: localVerifier },
+          binding: { fork: ctx.fork, implementation: "LocalClankerVaultExecution", policy: 2, verifier: localVerifier },
+          nonce,
           observedAtMs: now,
           expiresAtMs: now + 30000,
         }),
@@ -190,7 +202,7 @@ async function fixture(t: TestContext) {
       [first, last],
     );
   }
-  async function routes() {
+  async function routes(simulated = false) {
     await ready();
     const client = await pool.connect();
     try {
@@ -206,15 +218,33 @@ async function fixture(t: TestContext) {
     await pool.query(`INSERT INTO fusion_app.token_route
       SELECT id,revision,issuer,'{"kind":"v4"}',event_id,0,ARRAY['market'],'discovery',501,discovery_hash
       FROM fusion_app.resolve_route WHERE state='completed'`);
+    if (!simulated) {
+      await ponder.query(
+        `INSERT INTO ponder_g1.event_log
+      SELECT $1,$2,'local','0x'||lpad(to_hex(i+5000),64,'0'),$3,501,$4,1000,$5,1,i,$3,
+      'RouteRegistered',ARRAY[$5::text],'0x' FROM generate_series(1,162) i WHERE i NOT IN (3,4)`,
+        [...ids, executor, ctx.blockHash, hex(77)],
+      );
+      await ponder.query(
+        `INSERT INTO ponder_g1.route_registration
+      (scope_id,generation_id,stream_id,event_id,executor,asset,factory,verifier,route_policy_version,
+       issuer,route_digest,position_id,attestation_position_id,route,evidence,binding_block,binding_hash)
+      SELECT $1,$2,'local','0x'||lpad(to_hex(i+5000),64,'0'),$3,'0x'||lpad(to_hex(10000+i),40,'0'),$4,$5,2,$6,
+      '0x'||lpad(to_hex(i),64,'0'),0,NULL,'{"kind":"v4"}','state',501,$7
+      FROM generate_series(1,162) i WHERE i NOT IN (3,4)`,
+        [...ids, executor, factory, localVerifier, issuer, ctx.blockHash],
+      );
+    }
     await reader.query(
       `INSERT INTO chain_ops.route_check
-      (job_id,revision,route_digest,block_number,block_hash,attempt,started_at,checked_at,expires_at,status,reason,buy,sale,liquidity)
+      (job_id,revision,route_digest,block_number,block_hash,attempt,started_at,checked_at,expires_at,status,reason,buy,sale,liquidity,spot_usdc,registration_id)
       SELECT id,revision,route_digest,501,block_hash,1,now(),now(),
         CASE WHEN token<>$1 THEN now()+interval '115 seconds' END,
-        CASE WHEN token=$1 THEN 'failed' ELSE 'simulated' END, CASE WHEN token=$1 THEN 'SALE_FAILED' END,
-        CASE WHEN token<>$1 THEN 1 END,CASE WHEN token<>$1 THEN 1 END,CASE WHEN token<>$1 THEN 1 END
+        CASE WHEN token=$1 THEN 'failed' WHEN registration_id IS NULL THEN 'simulated' ELSE 'registered' END, CASE WHEN token=$1 THEN 'SALE_FAILED' END,
+        CASE WHEN token<>$1 THEN 1 END,CASE WHEN token<>$1 THEN 1 END,CASE WHEN token<>$1 THEN 1 END,
+        CASE WHEN token=$2 THEN 0.000000012345 END,registration_id
       FROM chain_ops.saved_route`,
-      [overlap],
+      [overlap, token(2)],
     );
   }
 
@@ -247,59 +277,38 @@ const id = (row: AssetRow) => row.identity.address.toLowerCase();
 test("indexed catalog serves only current route checks while preserving independent stock inventory", async (t) => {
   const { ctx, pool, admin, reader, load, query, get, post, insert, routes, ready } = await fixture(t);
   const status = async () => requireOk(await transaction(ctx.store, (db) => routeProgress(ctx, db)));
-  await t.test("a complete empty hour retains all 136 stocks, disabled rows, totals and ordering", async () => {
+  await t.test("only stocks with current two-way checks survive before pagination and search", async () => {
     assert.deepEqual((await query(clanker)).total, some(0));
     const initial = await query(stocks);
-    assert.deepEqual(initial.total, some(136));
-    assert.equal(initial.nextCursor.kind, "some");
-    const next = await load({
-      version: 2,
-      kind: "continue",
-      query: stocks,
-      snapshotId: initial.snapshotId,
-      cursor: initial.nextCursor.value,
-      count: 2,
-    });
-    assert.equal(next.status, 200);
-    assert.equal(next.body.kind, "continue");
-    const pages = [...initial.pages, ...next.body.snapshot.pages];
+    assert.deepEqual(initial.total, some(41));
+    assert.equal(initial.nextCursor.kind, "none");
     assert.deepEqual(
-      pages.map((page) => page.rows.length),
-      [50, 50, 36],
+      initial.pages[0].rows.map(id).sort(),
+      listing
+        .filter((row) => row.purchase === "unverified")
+        .map((row) => row.address)
+        .sort(),
     );
-    assert.deepEqual(
-      pages
-        .flatMap((page) => page.rows)
-        .map((row) => ({
-          address: id(row),
-          symbol: row.metadata.symbol,
-          purchase: row.capabilities.status === "unavailable" ? row.capabilities.reason : row.capabilities.status,
-        })),
-      listing,
-    );
-    const mixedPage = await query(mixed);
-    assert.deepEqual(mixedPage.total, some(136));
+    assert(initial.pages[0].rows.every((row) => row.capabilities.status === "verified"));
+    assert.deepEqual((await query(mixed)).total, some(41));
     const disabled = listing.at(-1);
     assert.ok(disabled);
-    assert.equal(
-      (await query({ ...stocks, filters: { ...stocks.filters, search: disabled.symbol } })).pages[0].rows.at(-1)
-        ?.capabilities.status,
-      "unavailable",
+    for (const search of [disabled.symbol, disabled.address])
+      assert.equal((await query({ ...stocks, filters: { ...stocks.filters, search } })).pages[0].rows.length, 0);
+    await reader.query("UPDATE chain_ops.stock_check SET outcome='sale_failed',proceeds=0 WHERE asset=$1", [overlap]);
+    assert.deepEqual((await query(stocks)).total, some(40));
+    await reader.query(
+      "UPDATE chain_ops.stock_check SET outcome='ready',proceeds=1,checked_at=now()-interval '121 seconds' WHERE asset=$1",
+      [overlap],
     );
-    const stale = {
-      version: 2,
-      kind: "continue",
-      query: stocks,
-      snapshotId: initial.snapshotId,
-      cursor: initial.nextCursor.value,
-      count: 1,
-    };
+    assert.deepEqual((await query(stocks)).total, none());
+    await reader.query("UPDATE chain_ops.stock_check SET checked_at=now() WHERE asset=$1", [overlap]);
     await reader.query("UPDATE chain_ops.asset_observation SET raw_value=NULL,failure='REVERTED' WHERE asset=$1", [
       overlap,
     ]);
-    assert.equal((await load(stale)).status, 409);
+
     const changed = await query({ ...stocks, filters: { ...stocks.filters, search: overlap } });
-    assert.equal(changed.pages[0].rows[0].capabilities.status, "unavailable");
+    assert.equal(changed.pages[0].rows.length, 0);
     assert.equal(changed.sources[0].status, "stale");
     await reader.query("UPDATE chain_ops.asset_observation SET raw_value=1,failure=NULL WHERE asset=$1", [overlap]);
     assert.equal((await query(stocks)).sources[0].status, "healthy");
@@ -339,6 +348,12 @@ test("indexed catalog serves only current route checks while preserving independ
     assert.deepEqual(lookup.body.rows[0].provenance, ["stocks"]);
     assert.equal(lookup.body.rows[1].metadata.name, token(2));
     assert.equal(lookup.body.rows[1].pairType, "USDC");
+    const unit = lookup.body.rows[1].valuation.primary;
+    assert.equal(unit.status, "available");
+    assert.equal(unit.value.amount, "0.000000012345");
+    assert.equal(unit.value.currency, "USDC");
+    assert.deepEqual(unit.context.block, { kind: "some", value: { number: "501", hash: ctx.blockHash } });
+    assert.equal(page.pages[0].rows[0].valuation.primary.status, "unavailable");
     assert.deepEqual(
       lookup.body.launchHints?.map((h) => h.token),
       [token(2)],
@@ -368,30 +383,7 @@ test("indexed catalog serves only current route checks while preserving independ
     assert.equal(v1.status, 200);
     assert.deepEqual(v1.body.pages[0].rows.map(id), page.pages[0].rows.map(id));
     requireOk(await updateVerifier(ctx.store, ctx.fork, none()));
-    assert.equal(
-      (
-        await post(
-          { kind: "continue", snapshotId: legacy.body.snapshotId, cursor: legacy.body.nextCursor.value },
-          "trending",
-        )
-      ).status,
-      409,
-    );
-    assert.equal((await query(clanker)).pages[0].rows.length, 0);
-    assert.equal(
-      (
-        await load({
-          version: 2,
-          kind: "check",
-          query: clanker,
-          snapshotId: page.snapshotId,
-          dataRevision: page.dataRevision,
-          orderRevision: page.orderRevision,
-          addresses: [token(162)],
-        })
-      ).status,
-      409,
-    );
+    assert.equal((await query(clanker)).pages[0].rows.length, 50);
     await ready();
     await pool.query(
       `UPDATE fusion_app.resolve_route SET state='rejected',failure_code='UNSUPPORTED_POOL',
@@ -399,7 +391,7 @@ test("indexed catalog serves only current route checks while preserving independ
       [ctx.blockHash, token(3)],
     );
     assert.deepEqual((await query(clanker)).total, some(160));
-    assert.deepEqual((await query(mixed)).total, some(296));
+    assert.deepEqual((await query(mixed)).total, some(201));
   });
   await t.test("mixed offsets, disabled rows, readiness, expiry and cursor revision checks", async () => {
     const page = await query(mixed);
@@ -419,7 +411,7 @@ test("indexed catalog serves only current route checks while preserving independ
     assert.equal(new Set(rows.map(id)).size, 200);
     assert.equal(id(rows[159]), token(1));
     assert.equal(rows[160].classification, "stock-token");
-    assert.equal(rows[199].capabilities.status, "unverified");
+    assert.equal(rows[199].capabilities.status, "verified");
     const legacy = await get({ limit: "10" });
     assert.equal(legacy.status, 200);
     assert.equal(legacy.body.page.nextCursor.kind, "some");
@@ -459,4 +451,103 @@ test("indexed catalog serves only current route checks while preserving independ
     assert.equal(result.pages[0].rows.length, 50);
     assert.ok(result.pages[0].rows.every((row) => BigInt(row.identity.address) <= BigInt(token(162))));
   });
+});
+
+test("local registration requires current ranked or operator evidence and a bounded exclusive reservation", async (t) => {
+  const { ctx, admin, pool, reader, insert, routes, query, ready } = await fixture(t);
+  await insert(1, 6);
+  await routes(true);
+  assert.equal((await query(clanker)).pages[0].rows.length, 0);
+  const rank = async (values: number[]) =>
+    reader.query(
+      `INSERT INTO chain_ops.clanker_trending(scope_id,generation_id,tokens) VALUES ($1,$2,$3)
+ ON CONFLICT(scope_id,generation_id) DO UPDATE SET tokens=excluded.tokens,fetched_at=now()`,
+      [
+        ctx.store.scopeId,
+        ctx.store.generationId,
+        JSON.stringify(values.map((i) => ({ address: token(i), symbol: "TEST", name: "Test" }))),
+      ],
+    );
+  await rank([5, 1, 3, 900]);
+  assert.equal((await pool.query("SELECT * FROM fusion_app.trending_disposition")).rowCount, 4);
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  assert.equal((await pool.query("SELECT * FROM fusion_app.registration_queue")).rowCount, 2);
+  await admin.query(
+    "INSERT INTO fusion_app.registration_control SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,1,1 FROM fusion_app.route_execution",
+  );
+  const first = requireOk(await nextRegistration(ctx));
+  assert.equal(first.kind, "some");
+  assert.equal(first.value.token, token(5));
+  await reader.query("UPDATE chain_ops.clanker_trending SET fetched_at=now()-interval '6 minutes'");
+  assert.equal(requireOk(await reserveRegistration(ctx, first.value, Date.now() + 10000)), false);
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  await admin.query(
+    "INSERT INTO fusion_app.registration_request SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,token,route_digest FROM fusion_app.checked_route WHERE token=$1",
+    [token(2)],
+  );
+  const explicit = requireOk(await nextRegistration(ctx));
+  assert.equal(explicit.kind, "some");
+  assert.equal(explicit.value.token, token(2));
+  for (const profile of ["stage", "demo"] as const)
+    assert.deepEqual(requireOk(await nextRegistration({ ...ctx, fork: { ...ctx.fork, profile } })), none());
+  await rank([1, 5]);
+  const attempts = await Promise.all([
+    reserveRegistration(ctx, explicit.value, Date.now() + 10000),
+    reserveRegistration(ctx, explicit.value, Date.now() + 10000),
+  ]);
+  assert.equal(attempts.filter((result) => result.kind === "ok" && result.value).length, 1);
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  // A restart between the SQL reservation and the launcher call leaves no
+  // journal. Neither elapsed time nor an advanced nonce permits a retry.
+  await admin.query("UPDATE fusion_app.registration_queue SET attempt_deadline=now()-interval '1 ms' WHERE state='submitted'");
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  requireOk(await updateVerifier(ctx.store, ctx.fork, none()));
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  await ready(8);
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  await ready(7);
+  const resumed = { ...ctx, store: { ...ctx.store, signal: new AbortController().signal } };
+  assert.deepEqual(requireOk(await nextRegistration(resumed)), explicit);
+  assert.equal(requireOk(await reserveRegistration(resumed, explicit.value, Date.now() + 10000)), true);
+  await admin.query("UPDATE fusion_app.registration_queue SET state='confirming',attempt_deadline=now()-interval '1 second' WHERE state='submitted'");
+  await ready(7);
+  assert.deepEqual(requireOk(await nextRegistration(resumed)), none());
+  await admin.query("UPDATE fusion_app.registration_queue SET state='ready' WHERE state='confirming'");
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+});
+
+test("a timed-out stock probe replaces the expired pass only at the same verified head", async (t) => {
+  const { ctx, reader, query } = await fixture(t);
+  const config = {
+    ...ctx.store,
+    runtimeGeneration: ctx.runtime.generation,
+    manifestHash: ctx.manifestHash,
+    rpcUrl: "http://127.0.0.1:8545",
+  };
+  await reader.query("UPDATE chain_ops.stock_check SET checked_at=now()-interval '121 seconds' WHERE asset=$1", [
+    overlap,
+  ]);
+  const timeout = async () => {
+    throw new Error("timeout");
+  };
+  assert(await refreshStocks(config, reader, ctx.store.signal, timeout));
+  const check = await reader.query("SELECT outcome,proceeds FROM chain_ops.stock_check WHERE asset=$1", [overlap]);
+  assert.deepEqual(check.rows, [{ outcome: "rpc_failure", proceeds: null }]);
+  assert.deepEqual((await query(stocks)).total, none());
+  await reader.query("UPDATE chain_ops.stock_check SET checked_at=now()-interval '121 seconds' WHERE asset=$1", [
+    overlap,
+  ]);
+  await refreshStocks(config, reader, ctx.store.signal, async () => {
+    await reader.query("UPDATE chain_ops.verified_head SET invalidated=true");
+    return timeout();
+  });
+  assert.equal(
+    (
+      await reader.query(
+        "SELECT 1 FROM chain_ops.stock_check WHERE asset=$1 AND checked_at>now()-interval '120 seconds'",
+        [overlap],
+      )
+    ).rowCount,
+    0,
+  );
 });

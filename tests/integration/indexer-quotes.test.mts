@@ -98,7 +98,7 @@ test("loopback V4 discovery, quote review, sale failure and recovery simulate th
       contracts,
       issuanceModel: "clanker-vault",
       executionVersion: 5,
-      routePolicyVersion: 1,
+      routePolicyVersion: 2,
       settlementToken: usdc,
       deploymentBlock: receipts[0].blockNumber,
       anchorHash: receipts[0].blockHash,
@@ -238,7 +238,7 @@ test("loopback V4 discovery, quote review, sale failure and recovery simulate th
       fusion,
       binding,
       some({
-        binding: { fork: binding, policy: 1, verifier: localVerifier, implementation: "LocalClankerVaultExecution" },
+        binding: { fork: binding, policy: 2, verifier: localVerifier, implementation: "LocalClankerVaultExecution" },
         observedAtMs: now,
         expiresAtMs: now + 30_000,
       }),

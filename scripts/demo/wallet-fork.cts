@@ -66,7 +66,7 @@ export async function walletDeployment(
   if (!anchor || !factoryReceipt || factoryReceipt.blockNumber < manifest.deploymentBlock) return unavailable;
   if (
     manifest.executionVersion === 5 &&
-    (manifest.routePolicyVersion !== 1 ||
+    (manifest.routePolicyVersion === undefined ||
       factoryReceipt.blockNumber !== manifest.deploymentBlock ||
       factoryReceipt.blockHash !== anchor.blockHash)
   )

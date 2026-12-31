@@ -82,6 +82,54 @@ describe("V4Executor with official Uniswap PoolManager bytecode", function () {
     });
   }
 
+  it("nets native ETH inside one unlock for exact-output purchases and exact-input sales", async function () {
+    const { executor, manager, harness, owner, tokens: [quote, asset] } = await v4Fixture();
+    const buy = [{ ...key(ZERO, quote.target), fee: 500, tickSpacing: 10 }, key(ZERO, asset.target)];
+    await network.provider.send("hardhat_setBalance", [harness.target, ethers.toQuantity(100n * E)]);
+    for (const pool of buy) {
+      await manager.initialize(pool, Q96);
+      await harness.provideV4(pool, 1000n * E);
+    }
+    const managerEth = await ethers.provider.getBalance(manager.target);
+    const quoteBefore = await quote.balanceOf(owner.address);
+    const assetBefore = await asset.balanceOf(owner.address);
+    const expiry = await deadline();
+    const cost = await executor.exactOutput.staticCall(buy, quote.target, asset.target, E, 2n * E, owner.address, expiry);
+    await expect(executor.exactOutput(buy, quote.target, asset.target, E, cost - 1n, owner.address, expiry))
+      .to.be.revertedWithCustomError(executor, "Slippage");
+    await executor.exactOutput(buy, quote.target, asset.target, E, cost, owner.address, expiry);
+    expect(await quote.balanceOf(owner.address)).to.equal(quoteBefore - cost);
+    expect(await asset.balanceOf(owner.address)).to.equal(assetBefore + E);
+    expect(await ethers.provider.getBalance(manager.target)).to.equal(managerEth);
+    expect(await ethers.provider.getBalance(executor.target)).to.equal(0n);
+
+    const sell = [...buy].reverse();
+    const proceeds = await executor.exactInput.staticCall(sell, asset.target, quote.target, E, 1n, owner.address, expiry);
+    await expect(executor.exactInput(sell, asset.target, quote.target, E, proceeds + 1n, owner.address, expiry))
+      .to.be.revertedWithCustomError(executor, "Slippage");
+    await executor.exactInput(sell, asset.target, quote.target, E, proceeds, owner.address, expiry);
+    expect(await quote.balanceOf(owner.address)).to.equal(quoteBefore - cost + proceeds);
+    expect(await asset.balanceOf(owner.address)).to.equal(assetBefore);
+    expect(await ethers.provider.getBalance(manager.target)).to.equal(managerEth);
+    expect(await ethers.provider.getBalance(executor.target)).to.equal(0n);
+  });
+
+  it("rejects native endpoints, cycles, unsorted keys and non-contract intermediate tokens", async function () {
+    const { executor, tokens: [a, b], other } = await v4Fixture();
+    const first = key(a.target, ZERO);
+    const last = key(b.target, ZERO);
+    for (const [route, input, output] of [
+      [[], ZERO, ZERO],
+      [[first], ZERO, a.target],
+      [[last], b.target, ZERO],
+      [[first, first, key(a.target, b.target)], a.target, b.target],
+      [[{ ...first, currency0: a.target, currency1: ZERO }, last], a.target, b.target],
+      [[key(a.target, other.address), key(other.address, ZERO), last], a.target, b.target],
+    ]) {
+      await expect(executor.validateRoute(route, input, output)).to.be.revertedWithCustomError(executor, "InvalidRoute");
+    }
+  });
+
   it("rejects unauthorized callbacks, stale requests, malformed routes and unreviewed hooks", async function () {
     const f = await v4Fixture();
     const [a, b, c] = f.tokens;

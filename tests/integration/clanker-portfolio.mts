@@ -4,11 +4,11 @@
  * CLANKER_PORTFOLIO_FIXTURE=/path/to/portfolio.json node --import ./scripts/register.mjs tests/integration/clanker-portfolio.mts
  *
  * Fixture JSON uses the Base pin from fork.json, the active vault factory and its deployment
- * block hash, one unregistered, tradable launch from the pin's final hour (V2 launch hint),
+ * block hash, one registered, tradable launch from the pin's final hour (V2 launch hint),
  * and two supported stock token addresses in portfolio order. An example follows.
  * {"pin":{"chainId":8453,"blockNumber":123,"blockHash":"0x…"},"factory":"0x…","deploymentHash":"0x…",
  *  "launch":{"token":"0x…","factory":"0x…","txHash":"0x…"},"stocks":["0x…","0x…"]}
- * This registers the route and signs launch, purchase and full redemption with demo accounts.
+ * This verifies the route and signs launch, purchase and full redemption with demo accounts.
  */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -16,7 +16,7 @@ import { Contract, Interface, JsonRpcProvider, Wallet, ZeroHash, formatUnits, ty
 import { checkIndexBasketEligibility } from "../../frontend/src/fusion/index/basketEligibility.js";
 import { pageFetch, portfolioFixture, portfolioLookup, portfolioPicks, selectPortfolio } from "../helpers/clanker-portfolio.mjs";
 import { accounts } from "../../scripts/demo/accounts.cts";
-import { selectBasketAsset } from "../../frontend/src/fusion/index/routeSelection.js";
+
 import { IndexClient } from "../../frontend/src/fusion/index/client.js";
 import { VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } from "../../frontend/src/fusion/index/vaultFees.js";
 import type { Address } from "../../frontend/src/fusion/live/types.js";
@@ -78,7 +78,7 @@ async function checkBalances(rpc: JsonRpcProvider, receipt: TransactionReceipt, 
 async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   const config = recordValue(await readJson(await fetch("/api/config", { signal: AbortSignal.timeout(15_000) })));
   const manifest = parseIndexDeployment(config.indexDeployment ?? config.manifest);
-  assert(manifest.executionVersion === 5 && manifest.routePolicyVersion === 1 && manifest.chainId === 31337, "Expected the local indexed vault deployment");
+  assert(manifest.executionVersion === 5 && manifest.routePolicyVersion !== undefined && manifest.chainId === 31337, "Expected the local indexed vault deployment");
   assert.equal((await wallet.getNetwork()).chainId, 31337n);
   const client = new IndexClient(manifest, app);
   const head = await client.block();
@@ -102,8 +102,7 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
     client, block: head, token: address, count: picks.length, signal: AbortSignal.timeout(60_000),
   });
   await selectPortfolio(picks,
-    pick => checkIndexBasketEligibility(request(pick.address)),
-    pick => selectBasketAsset(request(pick.address), pick.row));
+    pick => checkIndexBasketEligibility(request(pick.address)));
   assert.notEqual(await executor.routeDigest(token.address), ZeroHash, "The route was not registered");
 
   // The restricted listener accepts signed submissions only. Use disposable demo credentials.

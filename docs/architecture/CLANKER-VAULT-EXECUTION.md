@@ -8,6 +8,30 @@ An existing Clanker market is configured with its asset and original tick spacin
 
 `npm --prefix contracts test -- test/clanker-vault-execution.js` covers a local stock round trip, slippage, partial fills, refunds and route validation with CL10 fixtures. On a separate Anvil fork at Base block 68,001,374, USOV (`0x5e5a06bC36e70A8af64316472DE18f3ceF94ccCc`) passed a funded USDC round trip through the actual v5 pool at tick spacing 200. Two leaf vaults holding USOV then supported a funded parent purchase, sale and complete exit. Recorded hashes and raw balances are in `test-results/clanker-vault/funded-native-roundtrip.json` for that disposable fork.
 
+## Indexed native ETH routes
+
+The local indexed registry on chain 31337 adds ETH-paired Clanker v5
+markets under route policy 2. Execution version stays 5. Direct USDC and
+WETH paths remain available. The fixed-market registry described above
+keeps its own constructor rules.
+
+The [approved path](../../packages/catalog-contracts/src/native-route.ts)
+starts with the unhooked ETH/USDC V4 pool (fee 500, tick spacing 10).
+The second key pairs ETH with the launched token at tick spacing 200 and
+fee field zero. The v5 hook can charge a dynamic fee. Registration checks
+the issuer, token, hook, pool identity and active liquidity. A zero currency
+address denotes intermediate ETH only. The wallet continues to approve
+and settle purchases in USDC.
+
+For exact output the executor swaps the token leg first and buys precisely
+the ETH owed. For exact input it sells the token and converts all ETH
+proceeds to USDC. Both hops share one PoolManager unlock. The executor
+checks intermediate deltas before settling the ERC-20 endpoints. The local
+registry also checks that its own ETH and WETH balances and those of the
+market executor and router are unchanged. Price limits, deadlines and the
+funded preview still apply. See the [bridge evidence](NATIVE-BRIDGE.md)
+and [deployment procedure](INDEXER-CUTOVER.md#native-eth-route-policy).
+
 ## On-demand registration
 
 The [route contract](../../packages/catalog-contracts/src/vault-route.ts)
@@ -17,9 +41,7 @@ evidence. It returns `ready` with a block and hash, `registration_required`,
 `unavailable` or `retry`. A launch miss during backfill yields `INDEXING`.
 A definitive miss yields `NO_LAUNCH`. No check can register a path.
 
-Only [explicit selection](../../frontend/src/fusion/index/routeSelection.ts)
-on a capable 31337 fork can request `POST /api/v1/assets/route-register`
-with the four identity fields. The private reader repeats the buy and
+The [policy 2 worker](CLANKER-INDEX.md#local-registration) uses the restricted launcher. Policy 1 retains the authenticated legacy operation. The private reader repeats the buy and
 reverse sale on the saved path. The launcher independently validates the
 binding, launch and route digest, simulates registration and owns the
 verifier signer. A matching registration needs no write. Draft restoration,

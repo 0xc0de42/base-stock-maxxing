@@ -13,7 +13,7 @@ execution context.
 | Source | Membership and metrics |
 | --- | --- |
 | Fusion | Authenticated factory registrations, including configured earlier deployments. The [basket read](../../backend/src/indexing/baskets.ts) projects current holdings, positive-balance holder counts, fees and observed USDC values. Native registrations retain their separate token identity with partial data. |
-| Stocks | All 136 [listed stocks](CATALOG-SERVER.md#coinbase-cstocks). Purchase requires a reviewed pool and current executor support. Unsupported and unverified routes keep the row visible and disabled. |
+| Stocks | [Reviewed markets](CATALOG-SERVER.md#coinbase-cstocks) with executor support and fresh two-way checks at the current block. |
 | Clanker | Only [tradable launches](CLANKER-INDEX.md) with current evidence at the verified execution head. Missing labels fall back to the address. The small route quotes establish eligibility only. |
 
 Merge by chain and lowercase address after checking each source independently.
@@ -39,8 +39,7 @@ portfolios. A full address matches exactly. Other searches use trimmed,
 case-insensitive literal substrings. Newest compares block, transaction and
 log positions with identity as a tie-breaker. Interleaved discovery rotates
 the requested queues and emits each identity once. Trending alternates
-newest eligible Clankers and stocks in ticker order. Disabled stocks follow
-all other rows.
+[ranked Clankers](CLANKER-INDEX.md#trending-discovery) and stocks in ticker order. The newest remaining ready launches fill gaps after ranked entries.
 
 The unversioned load and Trending endpoints have separate cursor stores.
 Initial and refresh requests return up to three 50-row pages. Continuation

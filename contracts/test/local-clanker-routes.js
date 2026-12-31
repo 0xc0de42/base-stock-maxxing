@@ -99,7 +99,7 @@ describe('Local append-only Clanker routes', function () {
 
   it('requires the canonical executor configuration and preserves the v5 launch ABI', async function () {
     expect(await routes.verifier()).to.equal(verifier.address);
-    expect(await routes.routePolicyVersion()).to.equal(1);
+    expect(await routes.routePolicyVersion()).to.equal(2);
     expect(await factory.executionVersion()).to.equal(5);
     expect(await factory.executor()).to.equal(routes.target);
     expect(await routes.stockPool(stock.address)).to.equal(stock.pool);
@@ -168,6 +168,30 @@ describe('Local append-only Clanker routes', function () {
     expect(await routes.isAssetSupported(token.target)).to.equal(false);
   });
 
+  it('preserves pre-existing ETH and WETH on both sides of a trade', async function () {
+    const saved = await network.provider.send('evm_snapshot');
+    try {
+      await registerPosition('v3');
+      await routes.registerRoute(token.target, issuers.v3, path, 0, deadline);
+      const targets = [routes.target, market.target, router];
+      for (const [index, target] of targets.entries()) {
+        await network.provider.send('hardhat_setBalance', [target, ethers.toQuantity(index + 1)]);
+        await wrapped.mint(target, 10 + index);
+      }
+      const balances = () => Promise.all(targets.flatMap(target =>
+        [ethers.provider.getBalance(target), wrapped.balanceOf(target)]));
+      const before = await balances();
+      await quote.approve(routes.target, 1000);
+      await routes.exactOutput(token.target, 750, 1000, investor.address, deadline);
+      expect(await balances()).to.deep.equal(before);
+      await token.connect(investor).approve(routes.target, 750);
+      await routes.connect(investor).sell(token.target, 750, 750, verifier.address, deadline);
+      expect(await balances()).to.deep.equal(before);
+    } finally {
+      await network.provider.send('evm_revert', [saved]);
+    }
+  });
+
   it('requires an initialized locker-bound V4 key and a reviewed WETH bridge', async function () {
     const bridge = key(usdc, weth, 3000, 60, zero);
     const last = key(weth, token.target, 0x800000, 200, reviewed);
@@ -184,6 +208,55 @@ describe('Local append-only Clanker routes', function () {
     await register(bridge, last);
     expect((await routes.legacyRoute(token.target)).v4[1].hooks).to.equal(reviewed);
     expect(await routes.assetKind(token.target)).to.equal(3);
+  });
+
+  it('pins both liquid ETH hops and requires matching V5 factory and hook records', async function () {
+    const asset = await deploy('ClankerTokenMock', issuers.v5, 'Token', 'CL', 1, false);
+    const bridge = key(zero, usdc, 500, 10, zero);
+    const launch = key(zero, asset.target, 0, 200, hook);
+    const register = (first = bridge, last = launch) =>
+      routes.registerRoute(asset.target, issuers.v5, pathV4(first, last), 0, deadline);
+    await v5.set(asset.target, zero, launch);
+    await poolState.setLiquidity(launch, 1);
+    await poolState.setLiquidity(bridge, 0);
+    await expect(register()).to.be.revertedWithCustomError(routes, 'InvalidPool');
+    await poolState.setLiquidity(bridge, 1);
+    await poolState.setLiquidity(launch, 0);
+    await expect(register()).to.be.revertedWithCustomError(routes, 'InvalidPool');
+    await poolState.setLiquidity(launch, 1);
+
+    for (const change of [{ fee: 3000 }, { tickSpacing: 60 }, { hooks: hook }]) {
+      const altered = { ...bridge, ...change };
+      await poolState.setLiquidity(altered, 1);
+      await expect(register(altered)).to.be.revertedWithCustomError(routes, 'InvalidPool');
+    }
+    for (const [change, error] of [[{ fee: 500 }, 'InvalidProvenance'], [{ hooks: reviewed }, 'InvalidProvenance'],
+      [{ tickSpacing: 60 }, 'InvalidPool']]) {
+      const altered = { ...launch, ...change };
+      await poolState.setLiquidity(altered, 1);
+      await v5.set(asset.target, zero, altered);
+      await expect(register(bridge, altered)).to.be.revertedWithCustomError(routes, error);
+    }
+    await expect(register()).to.be.revertedWithCustomError(routes, 'InvalidProvenance');
+    await v5.set(asset.target, weth, launch);
+    await expect(register()).to.be.revertedWithCustomError(routes, 'InvalidPool');
+    expect(await routes.routeDigest(asset.target)).to.equal(ethers.ZeroHash);
+
+    await v5.set(asset.target, zero, launch);
+    const type = routes.interface.getFunction('registerRoute').inputs[2];
+    const encoded = ethers.AbiCoder.defaultAbiCoder().encode([type], [pathV4(bridge, launch)]);
+    await expect(register()).to.emit(routes, 'RouteRegistered').withArgs(asset.target, issuers.v5, ethers.keccak256(encoded), 0);
+    expect(ethers.AbiCoder.defaultAbiCoder().encode([type], [await routes.legacyRoute(asset.target)])).to.equal(encoded);
+    await expect(register()).to.be.revertedWithCustomError(routes, 'AlreadyRegistered');
+  });
+
+  it('rejects an ETH pair even with matching V4 locker evidence and active liquidity', async function () {
+    const bridge = key(zero, usdc, 500, 10, zero);
+    const last = key(zero, token.target, 0x800000, 200, reviewed);
+    await locker.set(token.target, last);
+    for (const pool of [bridge, last]) await poolState.setLiquidity(pool, 1);
+    await expect(routes.registerRoute(token.target, issuers.v4, pathV4(bridge, last), 0, deadline))
+      .to.be.revertedWithCustomError(routes, 'InvalidPool');
   });
 
   it('retains the native V5 direct-route reader and rejects a substituted pool', async function () {

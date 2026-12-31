@@ -1,3 +1,5 @@
+import { runStocks } from "./stock-check.js";
+import { runTrending } from "./trending.js";
 import { none, type Option } from "@fusion/catalog-contracts";
 import type { Address } from "viem";
 import { parseReaderConfig } from "./manifest.js";
@@ -18,6 +20,15 @@ async function main(): Promise<void> {
   process.once("SIGINT", () => stop.abort());
   const pool = openReaderPool(config.value, () => console.error("READER_DATABASE_IO"));
   const wake = routeWake(config.value.databaseUrl, stop.signal, () => console.error("READER_LISTEN_IO"));
+  const discovery = Promise.all([
+    runStocks(config.value, pool, stop.signal),
+    runTrending(config.value, pool, stop.signal),
+  ])
+    .then(() => undefined)
+    .catch((cause: unknown) => {
+      stop.abort();
+      return cause instanceof Error ? cause : new Error("Unexpected discovery failure");
+    });
   const reviews = runReviews(config.value, pool, stop.signal).catch((cause: unknown) => {
     stop.abort();
     return cause instanceof Error ? cause : new Error("Unexpected review failure");
@@ -59,8 +70,9 @@ async function main(): Promise<void> {
   } finally {
     stop.abort();
     try {
-      const [, defect] = await Promise.all([wake.close(), reviews]);
+      const [, defect, discoveryDefect] = await Promise.all([wake.close(), reviews, discovery]);
       if (defect) throw defect;
+      if (discoveryDefect) throw discoveryDefect;
     } finally {
       await pool.end();
     }

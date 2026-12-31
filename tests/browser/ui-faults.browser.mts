@@ -223,7 +223,7 @@ async function composeLaunch(page: Page) {
   await press(/^04 /);
 }
 
-/** An asset whose check fails unexpectedly says so, the other picks are checked too, and "Check again" repeats the check. */
+/** A ready stock stays usable while nested portfolio checks fail and then recover. */
 async function assetCheckFailsUnexpectedly() {
   const { page, breakNow, close } = await open(preview, [ASSET_CHECK], "/launch");
   const logged = new Set<string>();
@@ -233,14 +233,16 @@ async function assetCheckFailsUnexpectedly() {
   await page.getByRole("button", { name: /^02 / }).first().click();
   const picker = page.locator("#launch-assets");
   await picker.getByRole("button", { name: "Stocks", exact: true }).click();
-  // One more than the two checks that run at a time.
+  await picker.locator("tbody tr[data-row-key]").first().click();
+  await picker.getByRole("button", { name: "Fusion", exact: true }).click();
+  // One more than the two nested checks that run at a time.
   for (const row of [0, 1, 2]) await picker.locator("tbody tr[data-row-key]").nth(row).click();
   const checks = page.getByRole("list", { name: "Selected asset funding routes" }).getByRole("listitem");
-  await expect(checks).toHaveText(Array(3).fill(/Couldn’t check this asset right now\.$/));
+  await expect(checks).toHaveText([/: Ready$/, ...Array(3).fill(/Couldn’t check this asset right now\.$/)]);
   assert.deepEqual([...logged], [DEFECT]);
   await breakNow();
   await page.getByRole("button", { name: "Check again" }).click();
-  await expect(checks).toHaveText(Array(3).fill(/: Ready$/));
+  await expect(checks).toHaveText(Array(4).fill(/: Ready$/));
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
   await close([]);
 }

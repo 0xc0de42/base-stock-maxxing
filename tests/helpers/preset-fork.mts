@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { Contract, type JsonRpcProvider } from "ethers";
+import { Contract, FetchRequest, JsonRpcProvider } from "ethers";
 import { z } from "zod";
+import { parseReads } from "../../packages/fusion-read/src/readRpc.js";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { INDEX_ERC20_ABI, ROUTE_TUPLE, FEE_VAULT_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { parseIndexDeployment, type IndexedVaultDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
@@ -13,6 +14,23 @@ import { cap } from "./preset-inputs.mts";
 
 export const origin = new URL("http://127.0.0.1:3000");
 export const endpoint = "http://127.0.0.1:8546";
+
+// A newly mined head can temporarily fence the wallet listener while
+// verification catches up. Only retry requests admitted by its read schema.
+// Signed writes use the journal's separate, single-attempt transport.
+export function walletReader() {
+  const request = new FetchRequest(endpoint);
+  request.setThrottleParams({ maxAttempts: 13 });
+  request.retryFunc = async () => false;
+  request.processFunc = async (sent, response) => {
+    if ((response.statusCode === 503 || response.statusCode === 429) && sent.body) {
+      const payload: unknown = JSON.parse(new TextDecoder().decode(sent.body));
+      if (parseReads(payload).kind === "ok") response.throwThrottleError("Wallet read temporarily unavailable", response.statusCode === 429 ? 5000 : 2000);
+    }
+    return response;
+  };
+  return new JsonRpcProvider(request, undefined, { cacheTimeout: -1, pollingInterval: 1000 });
+}
 
 function anvil(...args: string[]): unknown {
   const project = process.env.FUSION_PRESET_PROJECT ?? "fusion-demo-indexed";
@@ -57,7 +75,7 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider,
   assert.deepEqual(raw.fork, pin.value);
   const manifest = parseIndexDeployment(raw);
   assert.equal(manifest.executionVersion, 5);
-  assert.equal(manifest.routePolicyVersion, 1);
+  assert(manifest.routePolicyVersion === 1 || manifest.routePolicyVersion === 2);
   assert.equal(manifest.chainId, 31337);
   assert(manifest.deploymentBlock > pin.value.blockNumber);
   const id = instance();

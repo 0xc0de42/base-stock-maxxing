@@ -4,7 +4,7 @@ import { assetDestinationQuery, nestedActionSchema, nestedCatalogRequestSchema }
 import { createAssetClient } from "../../../frontend/src/fusion/assets/client.ts";
 import { requestCatalogPage } from "../../../frontend/src/fusion/catalog/nestedCatalog.ts";
 import { requestSimulation } from "../../../frontend/src/fusion/index/requestSimulation.ts";
-import { registerVaultRoute, requestVaultRoute } from "../../../frontend/src/fusion/index/routeCheck.ts";
+import { requestVaultRoute } from "../../../frontend/src/fusion/index/routeCheck.ts";
 
 const address = (byte: string) => "0x" + byte.repeat(20);
 const action = nestedActionSchema.parse({
@@ -44,11 +44,7 @@ const requests = [
     send: (signal: AbortSignal): Promise<unknown> => requestVaultRoute(routeRequest, signal),
     offline: retry, timedOut: retry, broken: retry, malformed: retry, cancelled: retry, refused: retry,
   },
-  {
-    name: "single registration", path: "/api/v1/assets/route-register", timeoutMs: 47_000,
-    send: (signal: AbortSignal): Promise<unknown> => registerVaultRoute(routeRequest, signal),
-    offline: retry, timedOut: retry, broken: retry, malformed: retry, cancelled: retry, refused: retry,
-  },
+
 ];
 
 const open = () => new AbortController().signal;
@@ -87,7 +83,6 @@ for (const request of requests) {
     const body: unknown = JSON.parse(String(init?.body));
     assert.equal(typeof body, "object");
     if (request.name === "route check") assert.deepEqual(body, { ...routeRequest, readOnly: true });
-    if (request.name === "single registration") assert.deepEqual(body, routeRequest);
     assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[request.timeoutMs]]);
   });
 

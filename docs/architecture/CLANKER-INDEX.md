@@ -45,12 +45,113 @@ The [publication views](../../packages/indexer/db/canonical-launches.sql) expose
 
 The [route worker](../../backend/src/indexing/routes/jobs.ts) resolves each valid structural key once. The [reader](../../packages/indexer/reader/route-worker.ts) collects missing facts and checks the saved path at the verified execution head. The [tradable view](../../packages/indexer/db/canonical-routes.sql) requires current evidence for both trade directions and a matching registration or a verified simulation with the local verifier. Registration alone cannot establish liquidity. Expiry, a changed deployment or an orphaned observation invalidates the affected evidence.
 
-A read-only route check may return `registration_required`. Only explicit selection sends an authenticated registration request. Fusion verifies the token and its current evidence before contacting the private launcher. Draft restoration, background work and retries remain read-only. See [restricted fork operations](INDEXER-RUNTIME.md#restricted-fork-operations).
+The picker reads only `fusion_app.ready_clanker`. A simulation is visible to the worker in `fusion_app.tradable_clanker` but cannot give a picker row verified capabilities. A registered path still needs a current positive purchase, sale and liquidity observation. Both asset classes floor the token quantity at 1 USDC of spot value once, after composing all raw-unit ratios. The [probe](../../packages/indexer/reader/probe.ts) does not impose an order minimum. The final funded review uses actual weights, fees, amount and slippage.
+
+## Local registration
+
+Migration 013 adds an observation-only queue. The [worker](../../backend/src/indexing/routes/registration.ts) runs only on policy 2, chain 31337, profile `dev`. Every ten seconds Fusion renews the verifier lease independently of route reconciliation. The worker admits fresh ranked simulations and explicit operator requests. An unranked registration remains eligible as long as its checks pass. Browsing, lookup, selection and restored drafts never request registration.
+
+Inspect the current sample and proposed work as an operator with database access. A missing control row or a zero budget disables submissions. The runtime database role cannot authorize a batch or create an operator request.
+
+```sql
+SELECT rank,token,symbol,disposition,reason FROM fusion_app.trending_disposition ORDER BY rank;
+SELECT token,origin,route_digest,state,reserved_nonce,attempt_deadline FROM fusion_app.registration_queue;
+```
+
+After comparing the proposals with launch and route evidence, a local operator can authorize one submission for the current deployment. Run this only after seed activity finishes. Incrementing the batch starts a new budget. Restarting Fusion preserves the current one.
+
+```sql
+INSERT INTO fusion_app.registration_control AS b
+SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,1,1
+FROM fusion_app.route_execution WHERE profile='dev' AND chain_id=31337 AND policy_version=2
+ON CONFLICT (scope_id,generation_id,instance_id,deployment_hash,executor,policy_version)
+DO UPDATE SET batch=b.batch+1,max_submissions=1;
+```
+
+For an explicit off-ranking request use the independently reviewed token and digest as psql variables. This authorizes the specific path only within the same limited batch.
+
+```sql
+INSERT INTO fusion_app.registration_request
+SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,token,route_digest
+FROM fusion_app.checked_route
+WHERE fork->>'profile'='dev' AND policy_version=2 AND passing AND registration_id IS NULL
+AND token=:'token' AND route_digest=:'digest' ON CONFLICT DO NOTHING;
+```
+
+To stop new submissions run `UPDATE fusion_app.registration_control SET max_submissions=0` in the isolated local database. The worker checks the current source, head, budget and outstanding reviews immediately before handing an intent to the private launcher. A unique index permits one outstanding submission per instance. An expired reservation can return to the queue after [launcher reconciliation](INDEXER-RUNTIME.md#restart-after-an-uncertain-registration) proves that the signer nonce remains unused. Confirmed work leaves the fence after the new indexed head has matching registered evidence in both directions.
+
+## Trending discovery
+
+On non-fixture forks the [reader](../../packages/indexer/reader/trending.ts) requests
+[Clanker's public Trending list](https://docs.clanker.world/api-reference/public)
+once per minute. The [adapter](../../backend/src/catalog/clankerTrending.ts)
+matches ranked pool IDs to Base token records, verifies their chain and base token
+addresses, and keeps the first occurrence of each contract. It stores only the
+ordered addresses, names and symbols in `chain_ops.clanker_trending` for the
+active scope and generation. Network errors and invalid responses leave the last
+successful sample in place. New Trending requests ignore samples older than five minutes.
+
+When a Base record has a transaction hash, the reader uses it to locate a
+[launch receipt](../../packages/indexer/reader/historical-launch.ts) through
+the authenticated local fork. The reader verifies the fork identity and pin,
+the receipt status, the canonical block and transaction position, and a unique
+matching event from a known factory. A missing or invalid hint leaves ranking
+available for independently indexed tokens.
+
+`chain_ops.trending_proof` records the latest outcome by pin and token,
+including missing hints, invalid receipts and unsupported factories. Migration
+014 adds `POST_PIN_HINT` for missing receipts when the feed date exceeds the
+verified pin timestamp. Only an actual receipt above the pin yields `POST_PIN`.
+Neither outcome admits a launch. The reader retries temporary failures twice
+within a poll and revisits missing proofs on subsequent polls.
+
+On the 30 December 2026 sample at Base block 77,231,149,
+[CLONK](https://basescan.org/tx/0x0b91d5f6981af47d008c79b954a09e397aa15fb58efcf4545f1c857515f1ee4b)
+launched at block 77,244,693, beyond the fork.
+[JAIL](https://basescan.org/tx/0x575dd54a51e7d1bf293ef4c54d3ef2ee6c417af5e26675b55a73e8c76f7012e7)
+had no supported factory event at block 75,519,927. RATTLE used an unsupported
+currency and REGENT used an unsupported hook. REALCHECK had rotated out of the
+sample, so its original address remains unknown. All five Base matches in
+[Clanker search](https://www.clanker.world/api/tokens?q=REALCHECK) had successful
+launch receipts after the pin. The blocks below identify each matching receipt.
+
+| Base token | Launch block |
+| --- | --- |
+| `0xcCdca7D8E120dd696EF4E65588a39D0Fa4E5ccCC` | [77,249,379](https://basescan.org/tx/0x240a1bddfcda4876f45a5a9582d5ad470c1306b1889e7ccab0fc8dcad357bd9f) |
+| `0x9b13EEd061f1FA2b0D56567A32016C9Ae8f1CCcc` | [77,251,124](https://basescan.org/tx/0xd8f6b9b603abcedfd19937291ccc55f8d46d5321056c81f0d19081097532ec72) |
+| `0xedeD49b3D1A2Ca002947571D6Bb8881b79EbCcCc` | [77,251,677](https://basescan.org/tx/0xe74f2505bebd4a5a84ff8648e1fd5eb1446e70cb406025ee71a2399af40fcf7a) |
+| `0x27E57C92DE3Adf511d69fAdB2c0475d6fe93cCCC` | [77,254,212](https://basescan.org/tx/0xc1cc788248ba7b2a7f143c5bbee11b3d2dcd239ff562b7fce6617c8ecccb60c5) |
+| `0x555D448906519BbA469b03fD6C275f1aB75DcCCC` | [77,257,199](https://basescan.org/tx/0xda420264be86f8bf7e53248538f0e99fcb802eec720bcb18f6f20cc2f1bfb8f7) |
+
+Migration 008 stores verified launches separately in `chain_ops.historical_launch`.
+The publication joins only pre-window evidence for the same scope, generation,
+pin and factory deployment. These rows enter the usual route jobs and remain
+available after the ranking expires. They never extend the contiguous range.
+The registration signer independently checks the original launch receipt and
+pin twice before submission, regardless of launch age.
+
+V5 events omit token names and symbols. The reader queries each ERC-20 label
+at the same canonical execution head on the pinned fork. A pruned node can
+serve that state even when launch-time state is unavailable. Migration 010
+allows the reader to fill missing labels for a matching event on later polls.
+Malformed or unavailable labels fall back to the contract address.
+
+Migration 011 records the USDC spot price alongside each successful route
+check. The reader combines pool ratios before rounding and applies the token
+and USDC decimal scales. The picker shows this value only at the verified
+block while the check is valid. Execution previews use separate quotes that
+account for fees, trade size and slippage. An older check without a price
+shows an unavailable value until the next verification.
+
+Both picker load versions intersect the ranking with currently tradable Clankers
+before alternating them with stocks. Unranked eligible launches follow in newest-first
+order. Provider records alone never add an asset to the picker. The Clanker tab, ordinary lookup, registration
+and transaction review still require independent indexed evidence.
 
 ## Indexed load requests
 
 Both load versions, search, exact lookup, hydration and trending filter membership before counting or paging. Missing provider ranking data leaves newest eligible launches first. Incomplete coverage has unknown totals. A continuation must still match the execution head and current eligibility. Expired or replaced evidence can return `409 STALE_CURSOR`.
 
-Stocks are independently listed. Unsupported rows stay visible and disabled. A missing Clanker route cannot hide an independently listed stock or remove a held asset from portfolio accounting.
+Stocks are independently filtered before merging. A stock failure leaves a verified Clanker identity intact. Portfolio accounting reads holdings independently of new-purchase eligibility.
 
 Run `npm run test:indexer:launches` for [boundary and replay fixtures](../../tests/integration/indexer-launches.test.mts) and [catalog regressions](../../tests/integration/indexed-assets.test.mts), including the full stock baseline and the 100,000-launch query fixture. The large fixture measures query behavior only.

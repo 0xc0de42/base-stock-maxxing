@@ -1,3 +1,4 @@
+import { checkAppBlock } from "./app-block";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Contract, formatUnits, parseUnits, type JsonRpcProvider, type JsonRpcSigner } from "ethers";
@@ -70,7 +71,7 @@ export async function seedOriginals(input: Seed) {
   }
   async function current() {
     const head = await client.block();
-    assert.equal((await app.getBlock(head.number))?.hash, head.hash, "App and wallet fork disagree");
+    assert.equal((await checkAppBlock(app, head, signal)).kind, "ok", "App and wallet fork disagree");
     return head;
   }
   await parallel(indices, width, async i => {

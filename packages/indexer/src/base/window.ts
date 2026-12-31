@@ -64,6 +64,17 @@ export async function resolveWindow(
   const cutoff = end.value.timestamp - hours * 3600;
   let lo = Math.min(earliestDeploymentBlock, pin.blockNumber);
   let hi = pin.blockNumber;
+  // Bracket the time cutoff from the pin before searching. Widen the
+  // bracket if the source has more blocks in this hour than expected.
+  for (let span = 18_000 * hours; hi - lo > span; span *= 2) {
+    const height = pin.blockNumber - span;
+    const bracket = await read(height);
+    if (bracket.kind === "error") return bracket;
+    if (bracket.value.timestamp <= cutoff) {
+      lo = height + 1;
+      break;
+    }
+  }
   while (lo < hi) {
     const mid = lo + Math.floor((hi - lo) / 2);
     const result = await read(mid);

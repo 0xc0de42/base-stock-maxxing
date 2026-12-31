@@ -1,5 +1,6 @@
 import { getAddress } from "ethers/address";
 import { ZeroAddress } from "ethers/constants";
+import { hasValidNativeCurrencies } from "../../catalog-contracts/src/native-route.js";
 import type { Address, ExecutionRoute, PoolKey } from "./types";
 
 const object = (v: unknown): Record<string, unknown> => {
@@ -35,10 +36,11 @@ export function parseExecutionRoute(value: unknown): ExecutionRoute {
   if (!Array.isArray(r.pools) || r.pools.length > 3) throw new Error("Invalid V4 route length");
   const pools: PoolKey[] = r.pools.map(value => {
     const p = object(value); keys(p, ["currency0", "currency1", "fee", "tickSpacing", "hooks"]);
-    const currency0 = address(p.currency0), currency1 = address(p.currency1);
+    const currency0 = address(p.currency0, true), currency1 = address(p.currency1);
     if (BigInt(currency0) >= BigInt(currency1)) throw new Error("Unsorted V4 currencies");
     return { currency0, currency1, hooks: address(p.hooks, true), fee: integer(p.fee, 0, 0xffffff), tickSpacing: integer(p.tickSpacing, 1, 8388607) };
   });
+  if (!hasValidNativeCurrencies(pools)) throw new Error("Invalid native ETH route");
   return { kind: "v4", pools };
 }
 export function encodeExecutionRoute(route: ExecutionRoute) {

@@ -36,7 +36,7 @@ const source = z.discriminatedUnion("issuanceModel", [
   deployment.extend({
     issuanceModel: z.literal("clanker-vault"),
     executionVersion: z.literal(5),
-    routePolicyVersion: z.literal(1).optional(),
+    routePolicyVersion: z.literal([1, 2]).optional(),
     executorDeployment: executorDeployment.optional(),
   }),
   deployment.extend({ issuanceModel: z.literal("deposit"), executionVersion: z.literal(2) }),
@@ -46,18 +46,24 @@ const source = z.discriminatedUnion("issuanceModel", [
 export type LocalSource = z.output<typeof source>;
 export type ForkPin = z.output<typeof forkPin>;
 export type ExecutorSource = z.output<typeof executorDeployment> & {
+  policy: 1 | 2;
   executor: Address;
   factory: Address;
   codeHash: Hash;
 };
 
 // Previous factories still account for their own vaults. Only the active
-// policy-1 executor is a source of new registration evidence.
+// indexed executor is a source of new registration evidence.
 export function activeExecutor([active]: LocalSource[]): ExecutorSource | undefined {
-  if (active?.issuanceModel !== "clanker-vault" || !active.executorDeployment || active.routePolicyVersion !== 1)
+  if (
+    active?.issuanceModel !== "clanker-vault" ||
+    !active.executorDeployment ||
+    active.routePolicyVersion === undefined
+  )
     return undefined;
   return {
     ...active.executorDeployment,
+    policy: active.routePolicyVersion,
     executor: active.contracts.executor,
     factory: active.contracts.factory,
     codeHash: active.codeHashes.executor,
@@ -81,7 +87,7 @@ export const localSources = z
         factory === active.contracts.executor ||
         (item.issuanceModel === "clanker-vault" &&
           item.executorDeployment &&
-          (item.routePolicyVersion !== 1 || item.executorDeployment.deploymentBlock > item.deploymentBlock)) ||
+          (item.routePolicyVersion === undefined || item.executorDeployment.deploymentBlock > item.deploymentBlock)) ||
         item.settlementToken !== active.settlementToken
       )
         return false;

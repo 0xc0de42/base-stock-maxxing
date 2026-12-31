@@ -6,7 +6,7 @@ SELECT h.*, s.stream_id, b.route_policy_version AS policy_version,
          'profile',h.profile,'chainId',h.chain_id,'runtimeGeneration',h.runtime_generation,
          'pinNumber',h.pin_number,'pinHash',h.pin_hash,'instanceId',h.instance_id,
          'factory',h.factory,'executor',h.executor,'deploymentHash',h.deployment_hash,
-         'headHash',h.block_hash) AS fork
+         'headHash',h.block_hash) || CASE WHEN b.route_policy_version=2 THEN '{"policy":2}'::jsonb ELSE '{}'::jsonb END AS fork
 FROM chain_ops.active_head h
 JOIN chain_v1.stream_head s USING (scope_id,generation_id)
 JOIN chain_v1.checkpoint c USING (scope_id,generation_id,stream_id)
@@ -19,7 +19,7 @@ WHERE h.profile IN ('dev','stage','demo') AND h.chain_id=31337 AND s.stream_id='
   AND c.through_block=h.block_number AND c.through_hash=h.block_hash AND c.through_timestamp=h.block_timestamp
   AND f.family='clanker-vault' AND f.version=5 AND f.emitter=h.factory AND f.source_id=h.factory
   AND f.anchor_hash=h.deployment_hash AND f.deployment_block BETWEEN h.pin_number+1 AND h.block_number
-  AND b.version=5 AND b.route_policy_version=1 AND b.executor=h.executor
+  AND b.version=5 AND b.route_policy_version IN (1,2) AND b.executor=h.executor
   AND b.fork_instance=h.instance_id AND b.pin_block=h.pin_number AND b.pin_hash=h.pin_hash
   AND b.settlement_token='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
   AND proof.through_block=b.binding_block AND proof.through_hash=b.binding_hash
@@ -50,19 +50,30 @@ WHERE r.route_policy_version=h.policy_version AND e.kind='RouteRegistered'
           THEN r.position_id ELSE 0 END));
 
 CREATE OR REPLACE VIEW fusion_app.covered_launch AS
+WITH candidates AS (
+  SELECT l.* FROM chain_v1.route_launch l
+  JOIN chain_v1.route_coverage c USING (scope_id,generation_id,stream_id)
+  WHERE l.block_number BETWEEN c.from_block AND c.through_block
+  UNION ALL
+  SELECT scope_id,generation_id,stream_id,event_id,token,issuer,version,position_id,paired,pool_id,
+         NULL::jsonb AS position,block_number,block_hash,transaction_hash,transaction_index,log_index
+  FROM chain_v1.historical_launch
+)
 SELECT * FROM (
   SELECT l.*, row_number() OVER (PARTITION BY l.scope_id,l.generation_id,l.stream_id,l.token
     ORDER BY l.block_number,l.transaction_index,l.log_index) AS priority,
     count(*) OVER (PARTITION BY l.scope_id,l.generation_id,l.stream_id,l.block_number,l.transaction_index,l.log_index)
       AS occurrences
-  FROM chain_v1.route_launch l
+  FROM candidates l
   JOIN chain_v1.route_coverage c USING (scope_id,generation_id,stream_id)
   JOIN fusion_app.route_execution h USING (scope_id,generation_id,pin_number,pin_hash)
-  WHERE l.stream_id='base' AND l.block_number BETWEEN c.from_block AND c.through_block
+  WHERE l.stream_id='base'
     AND c.through_block<=c.pin_number AND (l.block_number<c.pin_number OR l.block_hash=c.pin_hash)
 ) AS ranked WHERE priority=1 AND occurrences=1;
 
 CREATE OR REPLACE VIEW fusion_app.route_target AS
+-- Verify registration checkpoints once per statement, even when a fork has many launches.
+WITH registrations AS MATERIALIZED (SELECT * FROM fusion_app.route_registration)
 SELECT h.scope_id,h.generation_id,h.stream_id,l.stream_id AS launch_stream_id,l.event_id,
        l.token,l.issuer,l.version,h.factory,h.executor,h.policy_version,h.runtime_generation,
        h.manifest_hash,h.deployment_hash,h.instance_id,h.pin_hash,h.fork,
@@ -86,10 +97,11 @@ LEFT JOIN fusion_app.verifier_readiness v ON v.scope_id=h.scope_id AND v.generat
   AND v.evidence->'binding'->'fork'=h.fork AND v.observed_at<=now() AND v.expires_at>now() AND h.profile<>'demo'
 LEFT JOIN chain_v1.route_registration raw ON raw.scope_id=h.scope_id AND raw.generation_id=h.generation_id
   AND raw.stream_id=h.stream_id AND raw.executor=h.executor AND raw.asset=l.token
-LEFT JOIN fusion_app.route_registration r ON r.scope_id=raw.scope_id AND r.generation_id=raw.generation_id
+LEFT JOIN registrations r ON r.scope_id=raw.scope_id AND r.generation_id=raw.generation_id
   AND r.stream_id=raw.stream_id AND r.event_id=raw.event_id AND r.issuer=l.issuer
   AND (l.position_id IS NULL OR r.position_id=l.position_id)
 WHERE (raw.event_id IS NULL OR r.event_id IS NOT NULL)
+  AND NOT (l.version='v5' AND l.paired='0x0000000000000000000000000000000000000000' AND l.pool_id IS NULL)
   AND CASE WHEN l.version IN ('v4','v5') THEN l.paired IS NOT NULL ELSE l.position_id IS NOT NULL END;
 
 CREATE OR REPLACE VIEW fusion_app.route_job AS
@@ -152,7 +164,7 @@ CREATE OR REPLACE VIEW fusion_app.checked_route AS
 SELECT p.*,c.request_id,c.attempt,c.status,c.reason,c.checked_at,c.expires_at,c.buy,c.sale,c.liquidity,
        (c.expires_at>now() AND c.checked_at<=now() AND c.buy>0 AND c.sale>0 AND c.liquidity>0 AND
          ((c.status='registered' AND p.registration_id IS NOT NULL)
-          OR (c.status='simulated' AND p.registration_id IS NULL AND p.readiness IS NOT NULL))) AS passing
+          OR (c.status='simulated' AND p.registration_id IS NULL AND p.readiness IS NOT NULL))) AS passing,c.spot_usdc
 FROM fusion_app.saved_route p
 LEFT JOIN chain_ops.route_check c
   ON c.job_id=p.id AND c.revision=p.revision AND c.route_digest=p.route_digest
@@ -165,11 +177,15 @@ SELECT p.scope_id,p.generation_id,p.stream_id,p.launch_stream_id,p.token,p.issue
        p.block_number,p.block_hash,p.registration_id,p.registration_id IS NULL AS registration_required,
        p.checked_at,least(p.expires_at,p.head_expires_at,
          CASE WHEN p.registration_id IS NULL THEN p.verifier_expires_at END) AS expires_at,
-       e.name,e.symbol
+       e.name,e.symbol,p.spot_usdc
 FROM fusion_app.checked_route p
 LEFT JOIN fusion_app.token_enrichment e ON e.scope_id=p.scope_id AND e.generation_id=p.generation_id
   AND e.stream_id=p.launch_stream_id AND e.source_event_id=p.event_id AND e.token=p.token AND e.enrichment_version=1
 WHERE p.passing;
+
+CREATE OR REPLACE VIEW fusion_app.ready_clanker AS
+SELECT * FROM fusion_app.tradable_clanker WHERE registration_id IS NOT NULL AND NOT registration_required;
+GRANT SELECT ON fusion_app.ready_clanker TO fusion;
 
 GRANT SELECT ON fusion_app.route_execution, fusion_app.route_registration, fusion_app.covered_launch,
   fusion_app.route_target, fusion_app.route_job, fusion_app.saved_route, fusion_app.checked_route,
@@ -222,3 +238,41 @@ WHERE q.sender IS NULL AND q.payload->>'draftDigest'=r.result->>'draftDigest'
   AND a.item->>'child'=q.payload->'candidates'->(a.position::int-1)->>'child'
   AND a.item->'count'=q.payload->'candidates'->(a.position::int-1)->'count';
 GRANT SELECT ON chain_ops.child_probe TO chain_reader;
+
+-- No page request can add a token to the signing queue.
+CREATE OR REPLACE VIEW fusion_app.registration_candidate AS
+SELECT c.scope_id,c.generation_id,c.instance_id,c.deployment_hash,c.executor,c.policy_version,
+ c.token,c.route_digest,c.block_hash,CASE WHEN r.token IS NOT NULL THEN 'operator' ELSE 'ranking' END AS origin,
+ t.rank
+FROM fusion_app.checked_route c
+LEFT JOIN fusion_app.registration_request r USING(scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,token,route_digest)
+LEFT JOIN (
+ SELECT scope_id,generation_id,item->>'address' AS token,rank
+ FROM chain_ops.clanker_trending, jsonb_array_elements(tokens) WITH ORDINALITY AS feed(item,rank)
+ WHERE fetched_at BETWEEN clock_timestamp()-interval '5 minutes' AND clock_timestamp()
+) t USING(scope_id,generation_id,token)
+WHERE c.passing AND c.registration_id IS NULL AND c.policy_version=2 AND c.fork->>'profile'='dev'
+ AND (r.token IS NOT NULL OR t.token IS NOT NULL)
+ AND least(c.head_expires_at,c.expires_at,c.verifier_expires_at)>clock_timestamp();
+
+CREATE OR REPLACE VIEW fusion_app.trending_disposition AS
+SELECT t.scope_id,t.generation_id,rank,item->>'address' AS token,item->>'symbol' AS symbol,
+ t.fetched_at,CASE
+ WHEN c.passing AND c.registration_id IS NOT NULL THEN 'ready'
+ WHEN q.state IN ('submitted','confirming') THEN q.state
+ WHEN c.passing THEN 'awaiting_registration'
+ WHEN j.state='rejected' OR c.status='failed' THEN 'rejected'
+ WHEN c.expires_at<=now() THEN 'stale'
+ WHEN j.id IS NOT NULL OR p.outcome='VERIFIED' THEN 'checking'
+ ELSE 'missing_proof' END AS disposition,
+ coalesce(j.failure_code,c.reason,CASE WHEN j.id IS NULL THEN p.outcome END) AS reason
+FROM chain_ops.clanker_trending t CROSS JOIN LATERAL jsonb_array_elements(t.tokens) WITH ORDINALITY AS feed(item,rank)
+LEFT JOIN chain_ops.active_head h ON h.scope_id=t.scope_id AND h.generation_id=t.generation_id
+LEFT JOIN chain_ops.trending_proof p ON p.scope_id=t.scope_id AND p.generation_id=t.generation_id
+ AND p.pin_hash=h.pin_hash AND p.token=item->>'address'
+LEFT JOIN fusion_app.route_job j ON j.scope_id=t.scope_id AND j.generation_id=t.generation_id AND j.token=item->>'address'
+LEFT JOIN fusion_app.checked_route c ON c.id=j.id AND c.revision=j.revision
+LEFT JOIN fusion_app.registration_queue q ON q.scope_id=c.scope_id AND q.generation_id=c.generation_id
+ AND q.instance_id=c.instance_id AND q.deployment_hash=c.deployment_hash AND q.executor=c.executor
+ AND q.policy_version=c.policy_version AND q.token=c.token AND q.route_digest=c.route_digest;
+GRANT SELECT ON fusion_app.registration_candidate,fusion_app.trending_disposition TO fusion;

@@ -114,7 +114,7 @@ export async function loadApplicationSettings(input: unknown): Promise<Result<Ap
   if (
     manifest.chainId !== 31337 ||
     manifest.executionVersion !== 5 ||
-    manifest.routePolicyVersion !== 1 ||
+    manifest.routePolicyVersion === undefined ||
     new Set([...Object.values(manifest.contracts), manifest.settlementToken, manifest.preview]).size !== 5
   )
     return invalid("FUSION_RUNTIME");

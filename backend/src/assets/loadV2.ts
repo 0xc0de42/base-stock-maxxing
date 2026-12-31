@@ -104,7 +104,7 @@ export function createAssetLoadServiceV2(
   const collect: CollectionRead = (request) => {
     const { scope, sources, addresses } = request;
     // Listed one by one, so the key doesn't depend on the order a caller writes the fields in.
-    const key = JSON.stringify([scope, sources, addresses]);
+    const key = JSON.stringify([scope, sources, addresses, request.includeTrending]);
     const running = inFlight.get(key);
     if (running) return running;
     const fallback = err(assetsUnavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));

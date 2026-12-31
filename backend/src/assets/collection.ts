@@ -30,6 +30,7 @@ interface CollectionRequest {
   scope: AssetLoadQuery["scope"];
   /** Every source when absent. */
   sources?: AssetSource[];
+  includeTrending?: boolean;
   /** Return only these tokens, in this order. */
   addresses?: string[];
 }

@@ -13,7 +13,7 @@ contract LocalClankerVaultFactory is ClankerVaultFactory {
         ClankerVaultFactory(quote, execution, protocolRecipient_)
     {
         if (block.chainid != 31337 || quote != 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
-            || execution.routePolicyVersion() != 1 || execution.verifier() == address(0)) revert InvalidCreation();
+            || execution.routePolicyVersion() != 2 || execution.verifier() == address(0)) revert InvalidCreation();
     }
 
     function createPortfolio(ClankerVault.Creation calldata c) public override returns (address) {

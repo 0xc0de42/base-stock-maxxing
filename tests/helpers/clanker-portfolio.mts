@@ -73,9 +73,7 @@ export function portfolioPicks(fixture: Fixture, pinTimestamp: number, response:
     assert.equal(row.classification, source === "clanker" ? "token" : "stock-token");
     const { capabilities } = row;
     assert(
-      capabilities.status === "unverified" ||
-        (source === "stocks" && capabilities.status === "verified" && capabilities.funding && capabilities.redemption),
-      "Disabled asset or already registered launch " + address,
+      capabilities.status==="verified" && capabilities.funding && capabilities.redemption,"Disabled asset "+address,
     );
     return { row, address: addressValue(address), symbol: row.metadata.symbol };
   }
@@ -91,21 +89,11 @@ export function portfolioPicks(fixture: Fixture, pinTimestamp: number, response:
 
 type Probe = (pick: ReturnType<typeof portfolioPicks>[number]) => Promise<Eligibility>;
 
-/** All probes are read-only. Only a single picker event can register the exact launch. */
-export async function selectPortfolio(picks: ReturnType<typeof portfolioPicks>, check: Probe, select: Probe) {
-  const [token, ...stocks] = picks;
-  for (const stock of stocks) {
-    const result = await check(stock);
-    assert.equal(
-      result.status,
-      "available",
-      stock.symbol + ": " + ("reason" in result ? result.reason : result.status),
-    );
-  }
-  const preview = await check(token);
-  assert.equal(preview.status, "registration_required", "reason" in preview ? preview.reason : preview.status);
-  const selected = await select(token);
-  assert.equal(selected.status, "available", "reason" in selected ? selected.reason : selected.status);
+export async function selectPortfolio(picks: ReturnType<typeof portfolioPicks>, check: Probe) {
+ for(const pick of picks){
+ const result=await check(pick);
+ assert.equal(result.status,"available",pick.symbol+": "+("reason" in result?result.reason:result.status));
+ }
 }
 
 export function pageFetch(origin: URL, send: typeof fetch): typeof fetch {

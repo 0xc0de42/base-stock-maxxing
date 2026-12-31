@@ -19,6 +19,7 @@
     "import:index-deployment": "node --import ./scripts/register.mjs scripts/deploy/import-index-deployment.cts",
     "demo:populate": "npm --prefix frontend run demo:populate --",
     "test:fork-startup": "node --import ./scripts/register.mjs --test tests/integration/fork-startup.test.mts",
+    "test:native-fork": "node --import ./scripts/register.mjs tests/integration/native-portfolio.mts",
     "test:split": "node --import ./scripts/register.mjs --test tests/integration/split-*.test.mts",
     "test:split:live": "node --import ./scripts/register.mjs tests/integration/split-dev.mts",
     "demo:split": "node --import ./scripts/register.mjs scripts/demo/split.cts",

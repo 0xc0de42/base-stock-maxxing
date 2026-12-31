@@ -9,7 +9,7 @@ export function demoIndexDeployment(config: Record<string, unknown>): unknown {
     (manifest.issuanceModel === "deposit" ||
       (manifest.issuanceModel === "clanker-vault" &&
         "routePolicyVersion" in manifest &&
-        manifest.routePolicyVersion === 1))
+        (manifest.routePolicyVersion === 1 || manifest.routePolicyVersion === 2)))
       ? manifest
       : undefined)
   );

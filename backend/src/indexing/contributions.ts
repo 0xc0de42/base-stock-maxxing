@@ -229,7 +229,7 @@ export async function accountPage(db: PoolClient, cursor: Cursor, page: Page): P
        AND n.stream_id=l.stream_id AND n.event_id=l.event_id AND n.factory=l.source_id AND n.factory=l.emitter
      LEFT JOIN chain_v1.route_registration r ON r.scope_id=l.scope_id AND r.generation_id=l.generation_id
        AND r.stream_id=l.stream_id AND r.event_id=l.event_id AND r.executor=l.source_id AND r.executor=l.emitter
-       AND r.route_policy_version=1 AND r.route_digest=l.topics[4]
+       AND r.route_policy_version IN (1,2) AND r.route_digest=l.topics[4]
      LEFT JOIN chain_v1.clanker_market m ON m.scope_id=l.scope_id AND m.generation_id=l.generation_id
        AND m.stream_id=l.stream_id AND m.event_id=l.event_id AND m.executor=l.source_id AND m.executor=l.emitter
        AND m.pool_id=l.topics[3]

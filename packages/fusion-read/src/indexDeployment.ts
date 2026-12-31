@@ -15,7 +15,7 @@ interface IndexDeploymentBase {
 type PreviousIndexDeployment = IndexDeploymentBase & { issuanceModel: "deposit"; executionVersion: 2 };
 type LocalVault = IndexDeploymentBase & { issuanceModel: "clanker-vault"; chainId: 31337 };
 /** Launches under the indexed route policy are simulated by the preview, so one never comes without the other. */
-interface IndexedPolicy { routePolicyVersion: 1; preview: Address }
+interface IndexedPolicy { routePolicyVersion: 1 | 2; preview: Address }
 interface FixedRoutes { routePolicyVersion?: undefined; preview?: undefined }
 type VaultDeployment = LocalVault & { executionVersion: 5 } & (IndexedPolicy | FixedRoutes);
 interface VaultHistory {
@@ -27,7 +27,7 @@ export type IndexedVaultDeployment = Extract<IndexDeployment, IndexedPolicy>;
 /** The deployment, when it uses the indexed route policy. Its preview, nesting and ordered trades can be proven, so its
  * quotes are bound to that proof, checked again before signing and compared with their receipts. */
 export function indexedVault(manifest: IndexDeployment): IndexedVaultDeployment | undefined {
-  return manifest.executionVersion !== 2 && manifest.routePolicyVersion === 1 ? manifest : undefined;
+  return manifest.executionVersion !== 2 && manifest.routePolicyVersion !== undefined ? manifest : undefined;
 }
 const record = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid index deployment.");
@@ -55,7 +55,7 @@ export function parseIndexDeployment(value: unknown): IndexDeployment {
   if (settlementToken.toLowerCase() !== "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913") throw new Error("Index funding requires canonical Base USDC.");
   if (v.routeConfigHash !== undefined)
     throw new Error("Unsupported vault route configuration.");
-  if (v.preview !== undefined && (!vault || v.routePolicyVersion !== 1))
+  if (v.preview !== undefined && (!vault || (v.routePolicyVersion !== 1 && v.routePolicyVersion !== 2)))
     throw new Error("A basket preview requires the local indexed vault factory.");
   const common = { schemaVersion: 1 as const, settlementToken, deploymentBlock: v.deploymentBlock,
     contracts: { factory: address(c.factory), implementation: address(c.implementation), executor: address(c.executor) }, assets };
@@ -65,7 +65,7 @@ export function parseIndexDeployment(value: unknown): IndexDeployment {
       throw new Error("Unsupported deposit deployment history or policy.");
     return { ...common, chainId: v.chainId, issuanceModel: "deposit", executionVersion: 2 };
   }
-  if (v.routePolicyVersion !== undefined && v.routePolicyVersion !== 1) throw new Error("Unknown route policy.");
+  if (v.routePolicyVersion !== undefined && (v.routePolicyVersion !== 1 && v.routePolicyVersion !== 2)) throw new Error("Unknown route policy.");
   let previousIndexDeployment: PreviousIndexDeployment | undefined;
   if (v.previousIndexDeployment !== undefined) {
     const candidate = record(v.previousIndexDeployment);
@@ -96,7 +96,7 @@ export function parseIndexDeployment(value: unknown): IndexDeployment {
   const local = { ...common, chainId: 31337 as const, issuanceModel: "clanker-vault" as const,
     ...(previousIndexDeployment && { previousIndexDeployment }),
     ...(previousVaultDeployments.length && { previousVaultDeployments }) };
-  return v.routePolicyVersion === 1
-    ? { ...local, executionVersion: 5, routePolicyVersion: 1, preview: address(v.preview) }
+  return v.routePolicyVersion !== undefined
+    ? { ...local, executionVersion: 5, routePolicyVersion: v.routePolicyVersion, preview: address(v.preview) }
     : { ...local, executionVersion: 5 };
 }

@@ -234,7 +234,9 @@ export async function wallet(browser: Browser, fork: BrowserFork, directory: str
     };
     try {
       await confirm.click();
-      await expect.poll(() => failure !== undefined || submitted.includes(kind)).toBe(true);
+      // Approval and the reviewed transaction can each span a wallet read
+      // budget window. Neither the signed deadline nor the nonce is changed.
+      await expect.poll(() => failure !== undefined || submitted.includes(kind), { timeout: 150_000 }).toBe(true);
       healthy();
       stage(kind + "-receipts");
       const mined = await receiptOf(fork, directory, kind);

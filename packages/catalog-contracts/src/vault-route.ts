@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { addressSchema, hashSchema } from "./primitives.js";
 
+const contract = addressSchema.refine((value) => !/^0x0+$/.test(value));
+
 // Only identities cross this boundary. No path, signer or calldata can be supplied.
 export const routeRequestSchema = z.strictObject({
   chainId: z.literal(31337),
-  factory: addressSchema,
-  executor: addressSchema,
-  token: addressSchema,
+  factory: contract,
+  executor: contract,
+  token: contract,
 });
 export type RouteRequest = z.infer<typeof routeRequestSchema>;
 // Both legacy hops validate a strict identity. The extra literal makes a read fail closed

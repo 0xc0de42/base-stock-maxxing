@@ -56,11 +56,11 @@ type SelectionRead = { key: string; attempt: number; rows: AssetRow[] } & (
 );
 
 /** Exact, cancellable reads are independent of the visible table window. */
-function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[]) {
+export function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[], revision = "") {
   const scope = query?.scope;
   const executionChainId = query?.executionChainId ?? scope?.chainId;
   const [attempt, setAttempt] = useState(0);
-  const key = JSON.stringify([scope?.chainId, scope?.deploymentId, executionChainId, addresses]);
+  const key = JSON.stringify([scope?.chainId, scope?.deploymentId, executionChainId, addresses, revision]);
   const [read, setRead] = useState<SelectionRead>();
   useEffect(() => {
     if (!scope || !executionChainId || !addresses.length) return;

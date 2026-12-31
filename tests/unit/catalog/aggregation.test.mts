@@ -120,6 +120,9 @@ test("the vault checks the compiled preview, policy, factory, launch cap and bot
   const { provider, state, manifest, head } = vaultFixture();
   const valid = { ...state };
   await verifyVaultWiring(provider, manifest, head);
+  state.policy = 2n;
+  await verifyVaultWiring(provider, { ...manifest, routePolicyVersion: 2 }, head);
+  Object.assign(state, valid);
   for (const patch of [
     { code: "0x" }, { code: state.code + "00" }, { factoryVersion: 4n }, { launchCap: 5_000_001n },
     { implementation: address }, { executor: address }, { policy: 2n }, { verifier: ZeroAddress },

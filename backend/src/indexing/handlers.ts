@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { err, none, ok, some, type RouteStatus } from "@fusion/catalog-contracts";
+import { err, none, ok, some, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import listing from "../catalog/cstockListing.json" with { type: "json" };
 import type { FusionHandlers } from "../http/fusion.js";
 import type { ExpectedDeployment } from "./config.js";
@@ -23,6 +23,32 @@ export async function refreshVerifier(context: IndexedContext, client: ForkClien
     readiness.kind === "ok" ? some(readiness.value) : none(),
   );
   return result.kind === "ok" && readiness.kind === "ok";
+}
+
+export async function registerChecked(
+  context: IndexedContext,
+  expected: ExpectedDeployment,
+  launcher: ForkClient,
+  request: RouteRequest,
+  authorize: (digest: string, expiresAtMs: number) => Promise<boolean>,
+): Promise<RouteStatus> {
+  if (stocks.has(request.token.toLowerCase())) return { status: "unavailable", reason: "UNSUPPORTED_CURRENCY" };
+  const selected = await selectRoute(context.store, request);
+  if (selected.kind === "error") return selected.error;
+  const evidence = selected.value;
+  const latest = await verifiedHead(context.store, expected);
+  if (
+    latest.kind === "error" ||
+    !latest.value.capabilities.routeRegistration ||
+    !isDeepStrictEqual(context.fork, evidence.fork) ||
+    !isDeepStrictEqual(latest.value.context.fork, evidence.fork) ||
+    evidence.token !== request.token.toLowerCase() ||
+    evidence.expiresAtMs <= Date.now() ||
+    context.store.signal.aborted
+  )
+    return indexing;
+  if (!(await authorize(evidence.digest, evidence.expiresAtMs))) return { ...indexing, submission: "not_attempted" };
+  return launcher.register(evidence, context.store.signal);
 }
 
 export function indexedHandlers(
@@ -100,30 +126,16 @@ export function indexedHandlers(
       return reply;
     };
   }
-  if (expected.profile !== "demo") {
+  if (
+    expected.profile !== "demo" &&
+    !("routePolicyVersion" in expected.runtime.manifest && expected.runtime.manifest.routePolicyVersion === 2)
+  ) {
     handlers.registration = async (runtime, signal) => {
       const head = await current(signal);
       if (head.kind === "error" || head.value.runtime.generation !== runtime.generation) return none();
       const { context } = head.value;
       if (!(await refreshVerifier(context, launcher))) return none();
-      return some(async (request): Promise<RouteStatus> => {
-        if (stocks.has(request.token.toLowerCase())) return { status: "unavailable", reason: "UNSUPPORTED_CURRENCY" };
-        const selected = await selectRoute(context.store, request);
-        if (selected.kind === "error") return selected.error;
-        const evidence = selected.value;
-        const latest = await current(signal);
-        if (
-          latest.kind === "error" ||
-          !latest.value.capabilities.routeRegistration ||
-          !isDeepStrictEqual(context.fork, evidence.fork) ||
-          !isDeepStrictEqual(latest.value.context.fork, evidence.fork) ||
-          evidence.token !== request.token.toLowerCase() ||
-          evidence.expiresAtMs <= Date.now() ||
-          context.store.signal.aborted
-        )
-          return indexing;
-        return launcher.register(evidence, context.store.signal);
-      });
+      return some((request) => registerChecked(context, expected, launcher, request, async () => true));
     };
   }
   return handlers;

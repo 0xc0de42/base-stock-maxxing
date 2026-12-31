@@ -77,21 +77,43 @@ async function forwardRpc(
   }
 
   // A fork read never carries a service token or the browser's session.
-  const reply = await createHttpClient({ fetcher: fetch }).read(
-    {
-      url: config.APP_ENV === undefined ? config.RPC_URL : walletReadOrigin(config),
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: request.body,
-      signal: browser,
-      timeoutMs: config.RPC_REQUEST_TIMEOUT_MS,
-      maxBytes: RPC_UPSTREAM_MAX_BYTES,
-      cache: "no-store",
-      credentials: "omit",
-      redirect: "error",
-    },
-    replySchema(request),
-  );
+  const client = createHttpClient({ fetcher: fetch });
+  const read = (timeoutMs: number) =>
+    client.read(
+      {
+        url: config.APP_ENV === undefined ? config.RPC_URL : walletReadOrigin(config),
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: request.body,
+        signal: browser,
+        timeoutMs,
+        maxBytes: RPC_UPSTREAM_MAX_BYTES,
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+      },
+      replySchema(request),
+    );
+  // After a redemption the listener can fence several consecutive receipt
+  // reads while the new block is verified. Keep the original deadline.
+  const deadline = Date.now() + config.RPC_REQUEST_TIMEOUT_MS;
+  let reply = await read(config.RPC_REQUEST_TIMEOUT_MS);
+  for (const wait of [250, 750, 1_000, 1_500, 2_000]) {
+    if (
+      config.APP_ENV !== "dev" ||
+      reply.kind === "ok" ||
+      reply.error.code !== "STATUS" ||
+      reply.error.status !== 503 ||
+      browser.aborted ||
+      Date.now() + wait >= deadline
+    )
+      break;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return err("RPC_TIMEOUT");
+    if (browser.aborted) return err("RPC_UNAVAILABLE");
+    reply = await read(remaining);
+  }
   return reply.kind === "error" ? err(upstreamFailure(reply.error)) : reply;
 }
 

@@ -85,7 +85,7 @@ async function verifyRegistration(
     if (!code || keccak256(code) !== source.codeHash) return err({ code: "INVALID_ROUTE_PROOF" } as const);
     const stored = await storedPath(client, executor, event.asset, head, kind);
     if (stored.kind === "error") return stored;
-    const proof = proveRoute(event, stored.value, digest, market, direct);
+    const proof = proveRoute(event, stored.value, digest, market, direct, source.policy);
     if (proof.kind === "error") return proof;
     if (!(await canonical(client, head, { number: raw.blockNumber, hash: raw.blockHash })))
       return err({ code: "BINDING_HEAD_CHANGED" } as const);
@@ -96,7 +96,7 @@ async function verifyRegistration(
 }
 
 // Called only after matching the selected callbacks against the full successful
-// receipt. Policy 1 emits the native market immediately before RouteRegistered.
+// receipt. The executor emits the direct V5 market immediately before RouteRegistered.
 export async function applyRegistration(
   client: BindingClient,
   db: Db,
@@ -118,7 +118,7 @@ export async function applyRegistration(
     factory,
     executor,
     verifier,
-    routePolicyVersion: 1,
+    routePolicyVersion: source.policy,
     asset,
     issuer,
     positionId,

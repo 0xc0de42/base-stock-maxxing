@@ -1,110 +1,95 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AssetRow } from "@fusion/catalog-contracts";
 import { logger } from "../../config/logger";
-import type { IndexClient } from "./client";
+import { useAssetLookup } from "../assets/useAssetData";
+import type { AssetViewQuery } from "../assets/views";
 import type { Address, BlockRef } from "../live/types";
-import { checkIndexBasketEligibility, type BasketEligibility, type Eligibility } from "./basketEligibility";
-import { selectBasketAsset } from "./routeSelection";
+import { checkIndexBasketEligibility, type BasketEligibility } from "./basketEligibility";
+import type { IndexClient } from "./client";
 
-interface Selection {
-  controller: AbortController;
-  block: BlockRef;
-  count: number;
-  result: Promise<Eligibility>;
+function current(row: AssetRow, block: BlockRef | undefined) {
+  const caps = row.capabilities;
+  return (
+    row.classification === "fusion-portfolio" ||
+    (caps.status === "verified" &&
+      caps.funding &&
+      caps.redemption &&
+      (!block ||
+        (caps.block.number === String(block.number) && caps.block.hash.toLowerCase() === block.hash.toLowerCase())))
+  );
 }
 
-function defect(error: unknown): Eligibility {
-  logger.error("basket.eligibility.defect", { error });
-  return { status: "error", reason: "Contract read or simulation failed" };
-}
-
-/** Limit concurrent picker checks and discard responses for stale selections. */
+/** Ready token rows need no interaction with the wallet. Only nested shares
+ * and legacy deployments still require basket-specific admission here. */
 export function useIndexBasketEligibility(
-  client: IndexClient | undefined,
+  client: IndexClient,
   block: BlockRef | undefined,
   tokens: readonly Address[],
-  refresh = 0,
+  rows: readonly AssetRow[],
+  query: AssetViewQuery | undefined,
+  refresh: number,
 ) {
-  const scope = `${refresh}:${block?.number}:${block?.hash}:${tokens.map((t) => t.toLowerCase()).join(",")}`;
+  const indexed = "routePolicyVersion" in client.manifest && client.manifest.routePolicyVersion !== undefined;
+  const visible = new Map(
+    rows.filter((row) => current(row, block)).map((row) => [row.identity.address.toLowerCase(), row]),
+  );
+  const missing = indexed ? tokens.map((token) => token.toLowerCase()).filter((key) => !visible.has(key)) : [];
+  const { read } = useAssetLookup(query, missing, JSON.stringify([block?.hash, refresh]));
+  if (read?.status === "received")
+    for (const row of read.rows) if (current(row, block)) visible.set(row.identity.address.toLowerCase(), row);
+  const children = tokens.filter(
+    (token) => !indexed || visible.get(token.toLowerCase())?.classification === "fusion-portfolio",
+  );
+  const scope = JSON.stringify([refresh, block?.number, block?.hash, tokens.length, children]);
   const [state, setState] = useState<{
-    client?: IndexClient;
+    client: IndexClient;
     scope: string;
     results: Record<string, BasketEligibility>;
-  }>({ scope: "", results: {} });
-  const selections = useRef(new Map<string, Selection>());
+  }>();
   useEffect(() => {
-    const active = selections.current;
-    return () => {
-      for (const selection of active.values()) selection.controller.abort();
-      active.clear();
-    };
-  }, [client]);
-
-  const deselect = (token: Address) => {
-    const key = token.toLowerCase();
-    selections.current.get(key)?.controller.abort();
-    selections.current.delete(key);
-  };
-
-  // Start only from a picker event. The read effect below can join an in-flight result, never start one.
-  const select = (token: Address, row: AssetRow) => {
-    const key = token.toLowerCase();
-    if (!client || !block || selections.current.has(key) || row.classification !== "token") return;
+    if (!block || !children.length) return;
     const controller = new AbortController();
-    const count = tokens.length + 1;
-    const result = selectBasketAsset({ client, block, token, count, signal: controller.signal }, row)
-      .finally(() => {
-        if (selections.current.get(key)?.controller === controller) selections.current.delete(key);
-      })
-      .catch(defect);
-    selections.current.set(key, { controller, block, count, result });
-  };
-
-  useEffect(() => {
-    let active = true,
-      next = 0;
     const results: Record<string, BasketEligibility> = {};
-    setState({ client, scope, results });
-    if (!client || !block) return;
-    const controller = new AbortController();
-    const checkNext = () => {
-      if (!active || next >= tokens.length) return;
-      const token = tokens[next++];
-      const finish = (result: BasketEligibility) => {
-        if (!active) return;
+    let next = 0;
+    async function drain(at: BlockRef) {
+      while (next < children.length && !controller.signal.aborted) {
+        const token = children[next++];
+        const result = await checkIndexBasketEligibility({
+          client,
+          block: at,
+          token,
+          count: tokens.length,
+          signal: controller.signal,
+        }).catch((error: unknown) => {
+          logger.error("basket.eligibility.defect", { error });
+          return { status: "error", reason: "Contract read or simulation failed" } as const;
+        });
+        if (controller.signal.aborted) return;
         results[token.toLowerCase()] = result;
         setState({ client, scope, results: { ...results } });
-        checkNext();
-      };
-      const read = () =>
-        checkIndexBasketEligibility({ client, block, token, count: tokens.length, signal: controller.signal });
-      const selection = selections.current.get(token.toLowerCase());
-      const result = selection
-        ? selection.result.then((checked) =>
-            active &&
-            (selection.block.number !== block.number ||
-              selection.block.hash !== block.hash ||
-              selection.count !== tokens.length)
-              ? read()
-              : checked,
-          )
-        : read();
-      result.then(finish, (error: unknown) => finish(defect(error)));
-    };
-    // Two checks run at a time; each starts the next one when it ends.
-    checkNext();
-    checkNext();
-    return () => {
-      active = false;
-      controller.abort();
-    };
+      }
+    }
+    Promise.all([drain(block), drain(block)]).catch((error: unknown) =>
+      logger.error("basket.admission.defect", { error }),
+    );
+    return () => controller.abort();
   }, [client, scope]);
   const results: Record<string, BasketEligibility> = {};
   for (const token of tokens) {
     const key = token.toLowerCase();
-    const result = state.client === client && state.scope === scope ? state.results[key] : undefined;
-    results[key] = result ?? { status: "checking" };
+    const row = visible.get(key);
+    if (!indexed || row?.classification === "fusion-portfolio") {
+      results[key] = (state?.client === client && state.scope === scope ? state.results[key] : undefined) ?? {
+        status: "checking",
+      };
+    } else if (row) {
+      results[key] = { status: "available", description: row.metadata.symbol };
+    } else if (query && !read) {
+      results[key] = { status: "checking" };
+    } else {
+      results[key] = { status: "stale" };
+    }
   }
-  return { results, select, deselect };
+  return results;
 }

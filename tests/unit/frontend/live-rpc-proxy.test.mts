@@ -338,3 +338,31 @@ test("a stalled node exhausts capacity, times out before or after headers and re
       assert.deepEqual(await response.json(), success);
     }
   });
+
+test("receipt reads recover after consecutive local fork checks and leave capacity errors to the caller", async t => {
+  const handler = createRpcProxy(settingsFrom(splitEnvironment));
+  const receipt = { ...call, method: "eth_getTransactionReceipt", params: ["0x" + "a".repeat(64)] };
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (_target: unknown, options: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(options.body)), receipt);
+    attempts++;
+    if (attempts <= 3) return new Response(null, { status: 503 });
+    if (attempts === 4) return Response.json({ ...success, result: null });
+    return new Response(null, { status: 429 });
+  });
+  assert.equal((await post(receipt, splitEnvironment.PUBLIC_APP_ORIGIN, handler)).status, 200);
+  assert.equal(attempts, 4);
+  await expectFailure(await post(receipt, splitEnvironment.PUBLIC_APP_ORIGIN, handler), 429, "RPC_CAPACITY");
+  assert.equal(attempts, 5);
+});
+
+test("a short request deadline prevents even the first local retry", async t => {
+  const handler = createRpcProxy(settingsFrom({ ...splitEnvironment, RPC_REQUEST_TIMEOUT_MS: "200" }));
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    attempts++;
+    return new Response(null, { status: 503 });
+  });
+  await expectFailure(await post(call, splitEnvironment.PUBLIC_APP_ORIGIN, handler), 502, "RPC_UNAVAILABLE");
+  assert.equal(attempts, 1);
+});

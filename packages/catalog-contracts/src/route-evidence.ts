@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { key, v4Path } from "./route-schema.js";
+import { isNativeAssetKey, nativeCurrency } from "./native-route.js";
 import { fork, readiness } from "./fork-operations.js";
 import { addressSchema, hashSchema, uint256Schema } from "./primitives.js";
 
@@ -13,13 +15,6 @@ const hash = hashSchema
   .refine((value) => !/^0x0+$/.test(value));
 const positive = uint256Schema.refine((value) => value !== "0");
 const fee = z.int().nonnegative().max(0xffffff);
-const key = z.strictObject({
-  currency0: contract,
-  currency1: contract,
-  fee,
-  tickSpacing: z.int(),
-  hooks: address,
-});
 const pool = z.strictObject({
   address: contract,
   factory: contract,
@@ -32,7 +27,7 @@ export type V3Pool = z.output<typeof pool>;
 const pools = z.array(pool).min(1).max(2);
 export const path = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("v3"), tokens: z.array(contract).min(2).max(3), fees: z.array(fee).min(1).max(2) }),
-  z.strictObject({ kind: z.literal("v4"), pools: z.array(key).min(1).max(2) }),
+  v4Path,
 ]);
 const registration = z.strictObject({
   eventId: hash,
@@ -92,16 +87,20 @@ export const inputResult = z.discriminatedUnion("kind", [
     issuer: contract,
     positionId: uint256Schema,
     locker: contract,
-    key,
+    key: key.refine((pool) => pool.currency0 !== nativeCurrency),
   }),
-  z.strictObject({ kind: z.literal("v5"), token: contract, issuer: contract, poolId: hash, key }),
+  z.strictObject({ kind: z.literal("v5"), token: contract, issuer: contract, poolId: hash, key })
+    .refine((result) => result.key.currency0 !== nativeCurrency || isNativeAssetKey(result.key, result.token)),
   z.strictObject({ kind: z.literal("registered"), pools }),
   z.strictObject({ kind: z.literal("rejected"), reason: z.enum(structural) }),
   unknown,
 ]);
 export type InputResult = z.output<typeof inputResult>;
 
-const quotes = { buy: positive, sale: positive, liquidity: positive };
+const quotes = {
+  buy: positive, sale: positive, liquidity: positive,
+  spotUsdc: z.string().regex(/^(0|[1-9]\d{0,71})(\.\d{1,48})?$/).refine(value => /[1-9]/.test(value)).optional(),
+};
 export const checkResult = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("registered"), digest: hash, ...quotes }),
   z.strictObject({ kind: z.literal("simulated"), readiness, ...quotes }),

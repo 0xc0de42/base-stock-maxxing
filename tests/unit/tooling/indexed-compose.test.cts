@@ -90,8 +90,8 @@ test("root demo separates role credentials and can run stock-only with no Ponder
   }
   assert.deepEqual(owners("https://archive.invalid"), ["anvil"]);
   assert.deepEqual(owners("https://read-only-archive.invalid"), ["ponder"]);
-  assert.deepEqual(owners("CLANKER_BACKFILL_HOURS"), ["anvil", "ponder"]);
-  for (const role of ["anvil", "ponder"]) assert.equal(services[role].environment.CLANKER_BACKFILL_HOURS, "3");
+  assert.deepEqual(owners("CLANKER_BACKFILL_HOURS"), ["ponder"]);
+  assert.equal(services.ponder.environment.CLANKER_BACKFILL_HOURS, "3");
   assert.deepEqual(owners(secret(1)), ["db-bootstrap", "postgres"]);
   assert.deepEqual(owners(secret(2)), ["db-bootstrap", "migrate", "publish"]);
   assert.deepEqual(owners(secret(3)), ["db-bootstrap", "ponder", "publish"]);

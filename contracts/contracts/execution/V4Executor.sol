@@ -14,8 +14,8 @@ import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientSta
 import {IFusionExecution} from "../common/IFusionExecution.sol";
 import {ExactERC20} from "../common/ExactERC20.sol";
 
-/// @notice Typed ERC20-only Uniswap v4 execution. No arbitrary router calls,
-/// native currency, token custody, approvals, administrator, or rescue method.
+/// @notice Uniswap v4 execution with ERC20 settlement. Native ETH can only
+/// appear as an intermediate currency netted inside one PoolManager unlock.
 /// @dev The caller commits its route. Each deployment fixes its reviewed hooks.
 /// Hook fees must be reflected in PoolManager's returned deltas. A hook which
 /// does not support exact output cannot be used by an exact-output strategy.
@@ -56,7 +56,7 @@ contract V4Executor is IFusionExecution, IUnlockCallback, ReentrancyGuardTransie
 
     function validateRoute(PoolKey[] calldata route, address input, address output) public view {
         // A settlement-token basket leg needs no swap.
-        if (route.length == 0 && input == output && input.code.length != 0) return;
+        if (route.length == 0 && input == output && input != address(0) && input.code.length != 0) return;
         _currencies(route, input, output);
     }
 
@@ -110,15 +110,16 @@ contract V4Executor is IFusionExecution, IUnlockCallback, ReentrancyGuardTransie
     function _currencies(PoolKey[] calldata route, address input, address output)
         private view returns (address[] memory path)
     {
-        if (route.length == 0 || route.length > 3 || input == output || input.code.length == 0
-            || output.code.length == 0) revert InvalidRoute();
+        if (route.length == 0 || route.length > 3 || input == output || input == address(0)
+            || output == address(0) || input.code.length == 0 || output.code.length == 0) revert InvalidRoute();
         path = new address[](route.length + 1);
         path[0] = input;
         for (uint256 i; i < route.length; ++i) {
             PoolKey calldata key = route[i];
             address a = Currency.unwrap(key.currency0);
             address b = Currency.unwrap(key.currency1);
-            if (a == address(0) || a >= b || a.code.length == 0 || b.code.length == 0
+            // Sorted keys place native ETH at currency0. Every other currency needs code.
+            if (a >= b || (a != address(0) && a.code.length == 0) || b.code.length == 0
                 || key.tickSpacing <= 0 || key.tickSpacing > 32767
                 || (key.fee > 1_000_000 && key.fee != 0x800000)
                 || (address(key.hooks) != address(0) && !allowedHooks[address(key.hooks)])) {
