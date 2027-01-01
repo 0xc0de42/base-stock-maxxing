@@ -140,10 +140,11 @@ unsupported sort combinations with 400 `INVALID_QUERY`.
 | `limit` | 20 | Integer 1–100 |
 | `cursor` | absent | Opaque continuation, up to 4096 characters |
 
-The [catalog adapter](../../backend/src/indexing/catalog.ts) projects the
-same eligible inventory as the picker. Clanker ranking follows the newest
-eligible launches. Stock ranking uses ticker order. Unsupported stocks stay
-visible at the end. Missing creator, price, volume, change and supply-value
+The [catalog adapter](../../backend/src/indexing/catalog.ts) projects only the
+verified rows of the picker's inventory, because this contract has no capability
+field. The load protocols also carry [unavailable Clankers](CLANKER-INDEX.md#listing-and-eligibility).
+Clanker ranking follows the newest eligible launches. Stock ranking uses ticker
+order. Missing creator, price, volume, change and supply-value
 observations remain absent. Stock supply can be present when the reader
 verified it at the current block. No request expands launch coverage.
 

@@ -24,29 +24,36 @@ function row(id: number, classification: AssetRow["classification"], capabilitie
 }
 const blockedBy = { status: "unavailable", deploymentId: "test", reason: "route-unavailable" } as const;
 const unverified = { status: "unverified", deploymentId: "test" } as const;
+const verified = { status: "verified", deploymentId: "test", funding: true, redemption: true, block: { number: "1", hash: "0x" + "1".repeat(64) } } as const;
 
 /** The opening tag of each row, which carries what a click or key press may do. */
 function rowTags(language: "en" | "zh", selected: string[] = []) {
   const copy: Record<string, string> = messages[language];
-  const html = mod.exports.render({ rows: [row(1, "stock-token", unverified), row(2, "stock-token", blockedBy), row(3, "token", blockedBy)]
+  const html = mod.exports.render({ rows: [row(1, "stock-token", unverified), row(2, "stock-token", blockedBy), row(3, "token", blockedBy),
+    row(4, "token", verified)]
     .map(item => ({ kind: "row", row: item })), list: { kind: "local" }, label: "Assets", selected: new Set(selected), full: false,
     toggle: () => {}, blocked: () => undefined, loading: false, emptyLabel: "",
     ui: { t: (key: string) => copy[key] ?? key, zh: language === "zh", f: new Proxy({}, { get: () => String }) } });
   return html.match(/<tr[^>]*data-row-key[^>]*>/g) ?? [];
 }
 
-test("the picker disables only the stocks this deployment can't trade, and says why", () => {
-  for (const [language, reason] of [["en", "Can&#x27;t be bought yet"], ["zh", "暂不可购买"]] as const) {
-    const [open, blocked, token] = rowTags(language);
-    assert(open && blocked && token);
-    assert(!open.includes("aria-disabled") && open.includes('tabindex="0"'));
-    assert(blocked.includes('aria-disabled="true"') && !blocked.includes("tabindex") && blocked.includes(`title="${reason}"`));
-    assert(!token.includes("aria-disabled"));
+test("the picker lists unavailable stocks and tokens, disables them and says why", () => {
+  for (const [language, stockReason, tokenReason] of [
+    ["en", "Can&#x27;t be bought yet", "Not verified yet. Can&#x27;t be added to a basket"],
+    ["zh", "暂不可购买", "尚未验证，暂不可加入篮子"],
+  ] as const) {
+    const [open, stock, token, ready] = rowTags(language);
+    assert(open && stock && token && ready);
+    for (const tag of [open, ready]) assert(!tag.includes("aria-disabled") && tag.includes('tabindex="0"'));
+    for (const [tag, reason] of [[stock, stockReason], [token, tokenReason]] as const)
+      assert(tag.includes('aria-disabled="true"') && !tag.includes("tabindex") && tag.includes(`title="${reason}"`));
   }
 });
 
-test("a selected stock that can no longer be bought can still be removed", () => {
-  const [, blocked] = rowTags("en", ["0x" + "2".padStart(40, "0")]);
-  assert(blocked);
-  assert(!blocked.includes("aria-disabled") && blocked.includes('tabindex="0"'));
+test("a selected stock or token that became unavailable can still be removed", () => {
+  const rows = rowTags("en", ["2", "3"].map(id => "0x" + id.padStart(40, "0")));
+  for (const blocked of [rows[1], rows[2]]) {
+    assert(blocked);
+    assert(!blocked.includes("aria-disabled") && blocked.includes('tabindex="0"'));
+  }
 });

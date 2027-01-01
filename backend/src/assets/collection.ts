@@ -17,6 +17,8 @@ export interface LaunchHint {
 export interface AssetCollection {
   /** A change invalidates every continuation for this source set. */
   eligibilityRevision?: string;
+  /** False while an indexed Clanker still lacks a conclusive check. Source health describes the listing. */
+  eligibilityComplete?: boolean;
   launchHints?: LaunchHint[];
   clankerRanking?: string[];
   registrationPositions?: RegistrationPositions;

@@ -56,10 +56,12 @@ future fees must explicitly specify their unit rather than reuse return units.
 Query search is bounded to 200 characters, sources to a nonempty unique subset of
 Clanker/Stocks, page size to 1–100, and cursor to 1–4096 characters or none.
 The indexed API binds opaque cursors to the query, sort, execution snapshot,
-launch coverage, labels and eligibility revision. The GET endpoint and both load
-protocols admit Clankers only through `fusion_app.ready_clanker`. Exact lookup
-and text search share this rule. Missing labels use the token address. Without
-provider rank observations, Trending orders eligible launches newest first.
+launch coverage, labels and eligibility revision. Both load protocols list every
+indexed Clanker and the current stored ranking. Only `fusion_app.ready_clanker` gives
+a row verified capabilities. [Every other row is unavailable](CLANKER-INDEX.md#listing-and-eligibility).
+Exact lookup and text search share this rule. The GET contract cannot express
+capability and returns verified rows only. Missing labels use the token address. Without
+provider rank observations, Trending puts verified launches first, newest first.
 A picker stock requires a reviewed executor pool and a fresh two-way [stock check](CATALOG-SERVER.md#coinbase-cstocks). Missing evidence degrades coverage and leaves totals unknown. Unsupported entries are excluded before pagination.
 
 A continuation, watch or hydration request rechecks membership against the

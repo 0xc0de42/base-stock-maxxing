@@ -7,10 +7,10 @@ import {
   blockedText,
   creatorTitle,
   metricCell,
+  pickBlockedText,
   rowAddress,
   rowImage,
   shortAddress,
-  stockBlockedText,
   typeSourceText,
 } from "../assetTable/cells";
 import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
@@ -124,9 +124,9 @@ export function AssetPickerTable({
           {rows.slice(geometry.start, geometry.end).map((item, offset) => {
             const address = rowAddressOf(item),
               key = address.toLowerCase();
-            const stockBlocked = item.kind === "row" ? stockBlockedText(ui, item.row) : none();
+            const unavailable = item.kind === "row" ? pickBlockedText(ui, item.row) : none();
             const picked = selected.has(key),
-              reason = blocked(address) ?? (stockBlocked.kind === "some" ? stockBlocked.value : undefined),
+              reason = blocked(address) ?? (unavailable.kind === "some" ? unavailable.value : undefined),
               disabled = !picked && (full || !!reason);
             const activate = () => {
               if (!disabled) toggle(address);

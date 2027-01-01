@@ -269,14 +269,22 @@ async function fixture(t: TestContext) {
     );
     return requireOk(decodeCatalogResponse({ status: response.status, body: await response.json() }));
   };
-  return { ctx, pool, admin, reader, post, load, query, get, insert, ready, routes };
+  const rank = (tokens: unknown[]) =>
+    reader.query(
+      `INSERT INTO chain_ops.clanker_trending(scope_id,generation_id,tokens) VALUES ($1,$2,$3)
+       ON CONFLICT(scope_id,generation_id) DO UPDATE SET tokens=excluded.tokens,fetched_at=now()`,
+      [...ids, JSON.stringify(tokens)],
+    );
+  return { ctx, pool, admin, reader, post, load, query, get, insert, ready, routes, rank };
 }
 
 const id = (row: AssetRow) => row.identity.address.toLowerCase();
+const status = (row: AssetRow) => row.capabilities.status;
+const ranked = (i: number) => ({ address: token(i), symbol: "FEED" + i, name: "Feed " + i });
 
-test("indexed catalog serves only current route checks while preserving independent stock inventory", async (t) => {
+test("indexed catalog lists every launch, admits only current route checks and keeps stocks independent", async (t) => {
   const { ctx, pool, admin, reader, load, query, get, post, insert, routes, ready } = await fixture(t);
-  const status = async () => requireOk(await transaction(ctx.store, (db) => routeProgress(ctx, db)));
+  const progress = async () => requireOk(await transaction(ctx.store, (db) => routeProgress(ctx, db)));
   await t.test("only stocks with current two-way checks survive before pagination and search", async () => {
     assert.deepEqual((await query(clanker)).total, some(0));
     const initial = await query(stocks);
@@ -315,8 +323,8 @@ test("indexed catalog serves only current route checks while preserving independ
   });
   await insert(1, 162);
   await routes();
-  await t.test("failed and pending checks cannot appear through any query or suppress a stock", async () => {
-    assert.deepEqual(await status(), {
+  await t.test("failed and pending checks are listed as unavailable and cannot suppress a stock", async () => {
+    assert.deepEqual(await progress(), {
       fromBlock: 100,
       throughBlock: 500,
       indexed: 162,
@@ -326,11 +334,28 @@ test("indexed catalog serves only current route checks while preserving independ
       complete: false,
     });
     const page = await query(clanker);
-    assert.deepEqual(page.total, none());
+    // The listing is complete although one check is still pending.
+    assert.deepEqual(page.total, some(162));
+    assert.equal(page.sources[0].enumeration, "complete");
+    assert.equal(page.sources[0].refresh, "refreshing");
     assert.deepEqual(page.pages[0].rows.slice(0, 3).map(id), [token(162), token(161), token(160)]);
-    for (const search of [token(3), overlap, "Rejected", "outside"]) {
-      assert.deepEqual((await query({ ...clanker, filters: { ...clanker.filters, search } })).pages[0].rows, []);
+    const find = async (search: string) =>
+      (await query({ ...clanker, filters: { ...clanker.filters, search } })).pages[0].rows;
+    for (const [search, address] of [
+      [token(3), token(3)],
+      [overlap, overlap],
+      ["Rejected", overlap],
+    ]) {
+      const rows = await find(search);
+      assert.deepEqual(rows.map(id), [address]);
+      assert.deepEqual(rows[0].capabilities, {
+        status: "unavailable",
+        deploymentId: factory,
+        reason: "route-unavailable",
+      });
+      assert.equal(rows[0].valuation.primary.status, "unavailable");
     }
+    assert.deepEqual(await find("outside"), []);
     for (const search of [" äß ", "%", "_", "'", "äß", "CAT"]) {
       assert.deepEqual((await query({ ...clanker, filters: { ...clanker.filters, search } })).pages[0].rows.map(id), [
         token(1),
@@ -344,11 +369,14 @@ test("indexed catalog serves only current route checks while preserving independ
     });
     assert.equal(lookup.status, 200);
     assert.equal(lookup.body.kind, "lookup");
-    assert.deepEqual(lookup.body.rows.map(id), [overlap, token(2)]);
-    assert.deepEqual(lookup.body.rows[0].provenance, ["stocks"]);
-    assert.equal(lookup.body.rows[1].metadata.name, token(2));
-    assert.equal(lookup.body.rows[1].pairType, "USDC");
-    const unit = lookup.body.rows[1].valuation.primary;
+    assert.deepEqual(lookup.body.rows.map(id), [overlap, token(3), token(2)]);
+    // The failed launch adds its provenance without replacing the stock's own checks.
+    assert.deepEqual(lookup.body.rows[0].provenance, ["stocks", "clanker"]);
+    assert.equal(lookup.body.rows[0].classification, "stock-token");
+    assert.deepEqual(lookup.body.rows.map(status), ["verified", "unavailable", "verified"]);
+    assert.equal(lookup.body.rows[2].metadata.name, token(2));
+    assert.equal(lookup.body.rows[2].pairType, "USDC");
+    const unit = lookup.body.rows[2].valuation.primary;
     assert.equal(unit.status, "available");
     assert.equal(unit.value.amount, "0.000000012345");
     assert.equal(unit.value.currency, "USDC");
@@ -363,6 +391,10 @@ test("indexed catalog serves only current route checks while preserving independ
     assert.equal(partial.status, 200);
     assert.equal(partial.body.page.coverage, "partial");
     assert.equal(partial.body.page.rows[0].identity.address, token(1));
+    // The standalone contract cannot mark a row unavailable, so it omits them.
+    const hidden = await get({ sources: "clanker", q: token(3) });
+    assert.equal(hidden.status, 200);
+    assert.deepEqual(hidden.body.page.rows, []);
     const refresh = await load({ version: 2, kind: "refresh", query: clanker, anchors: [token(3), token(1)] });
     assert.equal(refresh.status, 200);
     assert.equal(refresh.body.kind, "refresh");
@@ -376,7 +408,7 @@ test("indexed catalog serves only current route checks while preserving independ
     const legacy = requireOk(decodeAssetLoadHttpResponse({ status: response.status, body: await response.json() }));
     assert.equal(legacy.status, 200);
     assert.equal(legacy.body.pages[0].rows[0].identity.address, token(162));
-    assert.deepEqual(legacy.body.total, none());
+    assert.deepEqual(legacy.body.total, some(202));
     assert.equal(legacy.body.nextCursor.kind, "some");
     const original = await post({ kind: "initial", query: clanker });
     const v1 = requireOk(decodeAssetLoadHttpResponse({ status: original.status, body: await original.json() }));
@@ -390,8 +422,13 @@ test("indexed catalog serves only current route checks while preserving independ
       discovery_number=501,discovery_hash=$1 WHERE token=$2`,
       [ctx.blockHash, token(3)],
     );
-    assert.deepEqual((await query(clanker)).total, some(160));
-    assert.deepEqual((await query(mixed)).total, some(201));
+    const checked = await query(clanker);
+    assert.deepEqual(checked.total, some(162));
+    assert.equal(checked.sources[0].refresh, "idle");
+    assert.deepEqual((await query(mixed)).total, some(202));
+    const settled = await get({ sources: "clanker", q: "Äß" });
+    assert.equal(settled.status, 200);
+    assert.equal(settled.body.page.coverage, "complete");
   });
   await t.test("mixed offsets, disabled rows, readiness, expiry and cursor revision checks", async () => {
     const page = await query(mixed);
@@ -409,8 +446,9 @@ test("indexed catalog serves only current route checks while preserving independ
     assert.equal(next.body.kind, "continue");
     const rows = [...page.pages, ...next.body.snapshot.pages].flatMap((page) => page.rows);
     assert.equal(new Set(rows.map(id)).size, 200);
-    assert.equal(id(rows[159]), token(1));
-    assert.equal(rows[160].classification, "stock-token");
+    assert.equal(id(rows[161]), token(1));
+    assert.deepEqual(rows.filter((row) => status(row) !== "verified").map(id), [token(3)]);
+    assert.equal(rows[162].classification, "stock-token");
     assert.equal(rows[199].capabilities.status, "verified");
     const legacy = await get({ limit: "10" });
     assert.equal(legacy.status, 200);
@@ -422,9 +460,9 @@ test("indexed catalog serves only current route checks while preserving independ
     );
     assert.equal((await load(request)).status, 409);
     assert.equal((await get({ limit: "10", cursor: legacy.body.page.nextCursor.value })).status, 409);
-    assert.equal(
-      (await query({ ...clanker, filters: { ...clanker.filters, search: token(1) } })).pages[0].rows.length,
-      0,
+    assert.deepEqual(
+      (await query({ ...clanker, filters: { ...clanker.filters, search: token(1) } })).pages[0].rows.map(status),
+      ["unavailable"],
     );
     await admin.query("UPDATE chain_v1.coverage_fixture SET complete=false");
     assert.deepEqual((await query(mixed)).total, none());
@@ -438,37 +476,114 @@ test("indexed catalog serves only current route checks while preserving independ
       ctx.fork.pinHash,
     ]);
   });
-  await t.test("100,000 historical launches are filtered before ranking or paging", async () => {
-    await insert(163, 100000);
+  await t.test("up to 100,000 launches are listed without promoting an unchecked one", async () => {
     await admin.query(
-      "CREATE INDEX ON chain_v1.launch_fixture(token);CREATE INDEX ON chain_v1.metadata_fixture(token);ANALYZE chain_v1.launch_fixture; ANALYZE chain_v1.metadata_fixture",
+      "CREATE INDEX ON chain_v1.launch_fixture(token);CREATE INDEX ON chain_v1.metadata_fixture(token)",
     );
-    await reader.query("UPDATE chain_ops.verified_head SET verified_at=now(),expires_at=now()+interval '5 minutes'");
-    await ready();
-    const start = performance.now();
-    const result = await query({ ...clanker, sort: "name" });
-    t.diagnostic("100k launches, first page " + Math.round(performance.now() - start) + " ms");
-    assert.equal(result.pages[0].rows.length, 50);
-    assert.ok(result.pages[0].rows.every((row) => BigInt(row.identity.address) <= BigInt(token(162))));
+    let from = 163;
+    // A one-week window holds a few thousand launches. The larger size is a stress case.
+    for (const size of [5000, 100000]) {
+      await insert(from, size);
+      from = size + 1;
+      await admin.query("ANALYZE chain_v1.launch_fixture; ANALYZE chain_v1.metadata_fixture");
+      await reader.query("UPDATE chain_ops.verified_head SET verified_at=now(),expires_at=now()+interval '5 minutes'");
+      await ready();
+      const start = performance.now();
+      const result = await query({ ...clanker, sort: "name" });
+      t.diagnostic(size + " launches, first page " + Math.round(performance.now() - start) + " ms");
+      assert.equal(result.pages[0].rows.length, 50);
+      assert.deepEqual(result.total, some(size));
+      const known = result.pages[0].rows.filter((row) => BigInt(row.identity.address) <= BigInt(token(162)));
+      assert.ok(result.pages[0].rows.filter((row) => status(row) === "verified").every((row) => known.includes(row)));
+      assert.ok(known.some((row) => status(row) === "verified"));
+    }
   });
 });
 
+test("the stored ranking lists tokens outside the launch window without making them selectable", async (t) => {
+  const { ctx, pool, reader, load, query, get, post, insert, routes, rank } = await fixture(t);
+  await insert(1, 6);
+  await routes();
+  const trending = assetDestinationQuery(scope, "trending");
+  const clankers = (rows: AssetRow[]) => rows.filter((row) => row.provenance.includes("clanker"));
+  const requests = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+
+  // 900 and 901 have no indexed launch. 3 is pending. 5 and 1 pass.
+  await rank([ranked(900), ranked(5), ranked(3), ranked(901), ranked(1)]);
+  const snapshot = await query(trending);
+  const { rows } = snapshot.pages[0];
+  assert.deepEqual(clankers(rows).map(id), [token(900), token(5), token(3), token(901), token(1), token(6), token(2), overlap]);
+  assert.equal(new Set(rows.map(id)).size, rows.length);
+  assert.deepEqual(
+    rows.slice(0, 6).map((row) => row.classification),
+    ["token", "stock-token", "token", "stock-token", "token", "stock-token"],
+  );
+  assert.deepEqual(
+    clankers(rows).filter((row) => status(row) === "verified").map(id),
+    [token(5), token(1), token(6), token(2), overlap],
+  );
+  const labels = new Map(rows.map((row) => [id(row), row.metadata]));
+  assert.equal(labels.get(token(900))?.symbol, "FEED900");
+  assert.equal(labels.get(token(900))?.name, "Feed 900");
+  // Indexed launches never take a provider label.
+  assert.equal(labels.get(token(5))?.symbol, "T5");
+  assert.equal(labels.get(token(2))?.symbol, token(2));
+
+  const response = await post({ kind: "initial", query: trending }, "trending");
+  const legacy = requireOk(decodeAssetLoadHttpResponse({ status: response.status, body: await response.json() }));
+  assert.equal(legacy.status, 200);
+  assert.deepEqual(legacy.body.pages[0].rows.map(id), rows.map(id));
+
+  const listed = await query(clanker);
+  assert.deepEqual(listed.total, some(8));
+  assert.deepEqual(listed.pages[0].rows.map(id), [token(6), token(5), overlap, token(3), token(2), token(1), token(900), token(901)]);
+  const lookup = await load({ version: 2, kind: "lookup", scope, addresses: [token(900), token(5)] });
+  assert.equal(lookup.status, 200);
+  assert.equal(lookup.body.kind, "lookup");
+  assert.deepEqual(lookup.body.rows.map(status), ["unavailable", "verified"]);
+  assert.deepEqual(lookup.body.launchHints?.map((hint) => hint.token), [token(5)]);
+  const standalone = await get({ sources: "clanker", q: token(900) });
+  assert.equal(standalone.status, 200);
+  assert.deepEqual(standalone.body.page.rows, []);
+
+  // A new ranking offers an update. It does not expire the rows being read.
+  await rank([ranked(1), ranked(902)]);
+  const check = await load({
+    version: 2,
+    kind: "check",
+    query: trending,
+    snapshotId: snapshot.snapshotId,
+    dataRevision: snapshot.dataRevision,
+    orderRevision: snapshot.orderRevision,
+    addresses: rows.map(id),
+  });
+  assert.equal(check.status, 200);
+  assert.equal(check.body.kind, "check");
+  assert.equal(check.body.status, "replacement");
+  assert.deepEqual(clankers((await query(trending)).pages[0].rows).slice(0, 2).map(id), [token(1), token(902)]);
+
+  // An expired sample adds nothing. An unreadable one also leaves the total unknown.
+  await reader.query("UPDATE chain_ops.clanker_trending SET fetched_at=now()-interval '6 minutes'");
+  assert.deepEqual((await query(clanker)).total, some(6));
+  await rank([{ address: "invalid" }]);
+  const unreadable = await query(clanker);
+  assert.deepEqual(unreadable.total, none());
+  assert.equal(unreadable.pages[0].rows.length, 6);
+
+  assert.equal(requests.mock.callCount(), 0);
+  for (const table of ["registration_queue", "registration_request"])
+    assert.equal((await pool.query("SELECT 1 FROM fusion_app." + table)).rowCount, 0, ctx.store.scopeId);
+});
+
 test("local registration requires current ranked or operator evidence and a bounded exclusive reservation", async (t) => {
-  const { ctx, admin, pool, reader, insert, routes, query, ready } = await fixture(t);
+  const { ctx, admin, pool, reader, insert, routes, query, ready, rank } = await fixture(t);
   await insert(1, 6);
   await routes(true);
-  assert.equal((await query(clanker)).pages[0].rows.length, 0);
-  const rank = async (values: number[]) =>
-    reader.query(
-      `INSERT INTO chain_ops.clanker_trending(scope_id,generation_id,tokens) VALUES ($1,$2,$3)
- ON CONFLICT(scope_id,generation_id) DO UPDATE SET tokens=excluded.tokens,fetched_at=now()`,
-      [
-        ctx.store.scopeId,
-        ctx.store.generationId,
-        JSON.stringify(values.map((i) => ({ address: token(i), symbol: "TEST", name: "Test" }))),
-      ],
-    );
-  await rank([5, 1, 3, 900]);
+  // A passing simulation is not a registration. Every row stays unavailable.
+  const simulated = (await query(clanker)).pages[0].rows;
+  assert.equal(simulated.length, 6);
+  assert.ok(simulated.every((row) => status(row) === "unavailable"));
+  await rank([5, 1, 3, 900].map(ranked));
   assert.equal((await pool.query("SELECT * FROM fusion_app.trending_disposition")).rowCount, 4);
   assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
   assert.equal((await pool.query("SELECT * FROM fusion_app.registration_queue")).rowCount, 2);
@@ -490,7 +605,7 @@ test("local registration requires current ranked or operator evidence and a boun
   assert.equal(explicit.value.token, token(2));
   for (const profile of ["stage", "demo"] as const)
     assert.deepEqual(requireOk(await nextRegistration({ ...ctx, fork: { ...ctx.fork, profile } })), none());
-  await rank([1, 5]);
+  await rank([1, 5].map(ranked));
   const attempts = await Promise.all([
     reserveRegistration(ctx, explicit.value, Date.now() + 10000),
     reserveRegistration(ctx, explicit.value, Date.now() + 10000),

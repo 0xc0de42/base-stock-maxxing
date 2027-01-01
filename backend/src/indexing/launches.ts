@@ -1,10 +1,11 @@
-import { err, nonnegativeDecimalSchema, ok } from "@fusion/catalog-contracts";
+import { err, nonnegativeDecimalSchema, ok, type TrendingToken } from "@fusion/catalog-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { registrationEvidence } from "../../../packages/catalog-contracts/src/fork-operations.js";
 import { transaction } from "./database.js";
 import type { IndexedContext } from "./features.js";
 import { address, hash, uint, type Outcome } from "./model.js";
+import { currentTrending } from "./trending.js";
 
 // The canonical views contain windowed deduplication. Repeated inner scans
 // of that window made a 100k-launch query exceed the statement deadline.
@@ -81,6 +82,7 @@ const label = (limit: number) =>
     .regex(/^[^\p{Cc}]+$/u)
     .nullable()
     .catch(null);
+const pairType = z.enum(["USDC", "WETH", "ETH", "OTHER"]).nullable().catch(null);
 const launch = z.object({
   token: address,
   issuer: address,
@@ -94,20 +96,61 @@ const launch = z.object({
   symbol: label(64),
   enriched_name: label(256),
   enriched_symbol: label(64),
-  pair_type: z.enum(["USDC", "WETH", "ETH", "OTHER"]).nullable().catch(null),
+  pair_type: pairType,
   block_timestamp: count.nullable(),
 });
 
 export type Launch = z.output<typeof launch>;
 
+const index = z.int().nonnegative();
+const indexedLaunch = z.object({
+  token: address,
+  name: label(256),
+  symbol: label(64),
+  pair_type: pairType,
+  block_timestamp: count.nullable(),
+  position: z.object({ blockNumber: index, transactionIndex: index, logIndex: index }).nullable(),
+});
+/** An authenticated launch, whatever the state of its route. Listing it grants nothing. */
+export type IndexedLaunch = z.output<typeof indexedLaunch>;
+
+/** Newest launch first. A repeated token keeps the event that route checks use. */
+async function readIndexed({ store }: IndexedContext, db: PoolClient): Promise<Outcome<IndexedLaunch[]>> {
+  const result = await db.query(
+    `SELECT * FROM (
+       SELECT DISTINCT ON (m.token) m.token,m.name,m.symbol,m.pair_type,m.block_timestamp,
+         CASE WHEN l.event_id IS NOT NULL THEN jsonb_build_object('blockNumber',l.block_number,
+           'transactionIndex',l.transaction_index,'logIndex',l.log_index) END AS position
+       FROM chain_v1.launch_metadata m
+       LEFT JOIN fusion_app.covered_launch l ON l.scope_id=m.scope_id AND l.generation_id=m.generation_id
+         AND l.stream_id=m.stream_id AND l.event_id=m.event_id AND l.token=m.token
+       WHERE m.scope_id=$1 AND m.generation_id=$2 AND m.stream_id='base'
+       ORDER BY m.token, l.event_id IS NULL, m.block_timestamp, m.event_id
+     ) listed
+     ORDER BY (position->>'blockNumber')::bigint DESC NULLS LAST, (position->>'transactionIndex')::int DESC,
+       (position->>'logIndex')::int DESC, block_timestamp DESC NULLS LAST, token ASC`,
+    [store.scopeId, store.generationId],
+  );
+  const parsed = z.array(indexedLaunch).safeParse(result.rows);
+  return parsed.success ? ok(parsed.data) : err({ code: "INVALID_PAGE" });
+}
+
 interface LaunchInventory {
-  progress: Pick<RouteProgress, "fromBlock" | "throughBlock" | "complete">;
+  progress: Pick<RouteProgress, "fromBlock" | "throughBlock">;
+  /** The whole launch window and a usable ranking were read. Says nothing about route checks. */
+  listingComplete: boolean;
+  /** Every indexed launch has a conclusive route outcome. */
+  checksComplete: boolean;
+  /** Launches with current evidence for both trade directions and a matching registration. */
   launches: Launch[];
+  /** Every other indexed launch. */
+  unready: IndexedLaunch[];
+  trending: readonly TrendingToken[];
   epochs: string[];
 }
 
-/** Only the eligible subset crosses the database boundary. Labels are
- * optional, and a metadata join can never create a candidate. */
+/** Discovery and eligibility are separate reads of one database snapshot. Only
+ * `ready_clanker` admits a launch. Labels are optional and never admit one. */
 export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInventory>> {
   return transaction(ctx.store, async (db) => {
     const { store, fork } = ctx;
@@ -177,9 +220,17 @@ export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInvento
       if (state.kind === "error") return state;
       known = state.value.complete && state.value.tradable === parsed.data.length;
     }
+    const listed = await readIndexed(ctx, db);
+    if (listed.kind === "error") return listed;
+    const trending = await currentTrending(store, db);
+    const ready = new Set(parsed.data.map((item) => item.token));
     return ok({
-      progress: { fromBlock: from_block, throughBlock: through_block, complete: known },
+      progress: { fromBlock: from_block, throughBlock: through_block },
+      listingComplete: complete && trending.kind === "ok",
+      checksComplete: known,
       launches: parsed.data,
+      unready: listed.value.filter((item) => !ready.has(item.token)),
+      trending: trending.kind === "ok" ? trending.value : [],
       epochs: epochs.data.map((row) => String(row.epoch)),
     });
   });
