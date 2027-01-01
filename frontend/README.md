@@ -118,4 +118,4 @@ From the repository root, `npm run format:check:frontend` checks the formatting 
 
 From the repository root, `npm run test:index-chain` runs the transaction journal on a local test chain. The root `npm run validate` runs the contract suite, frontend checks and production build together.
 
-From the repository root, `npx playwright install chromium` and then `npm run test:faults`, `test:loading`, `test:shell`, `test:recovery` or `test:discover-rpc` run the browser checks that need no running app.
+From the repository root, `npx playwright install chromium` and then `npm run test:faults`, `test:loading`, `test:shell`, `test:recovery`, `test:discover-rpc` or `test:picker-geometry` run the browser checks that need no running app.
