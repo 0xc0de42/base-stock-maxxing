@@ -3,67 +3,16 @@ import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-c
 import type { Event } from "ponder:registry";
 import { feeEscrow, portfolio, vaultState } from "ponder:schema";
 import { getAddress, type Address } from "viem";
-import { z } from "zod";
-import { log, position } from "./creation.js";
 import type { BindingClient } from "./deployment.js";
 import { creationTopic, decodeLocalLog, escrowTopics, executorTopics, launchTopic, vaultTopics } from "./events.js";
 import { verifyFills, type FillError, type VaultActivity } from "./fills.js";
 import { rawEvent, type Db, type RawEvent, type Stream } from "./project.js";
+import { blockReceipts, type ReceiptFailure } from "./receipts.js";
 import { applyRegistration, type MarketEvidence, type RegistrationError } from "./registration.js";
 import { activeExecutor, type LocalSource } from "./sources.js";
 
 type Block = Event<"Local:block">["block"];
-const retained = position.extend({
-  status: z.enum(["success", "reverted"]),
-  from: log.shape.address,
-  to: log.shape.address.nullable(),
-  logs: z.array(log.extend(position.shape)),
-  cumulativeGasUsed: z.bigint().nonnegative(),
-});
-type Failure = { code: "RECEIPT_UNAVAILABLE" | "INVALID_RECEIPT" | "INVALID_EVENT_LOG" | "INCOMPLETE_BLOCK" };
-
-// Local forks retain transactions and receipts even after state is pruned.
-// Check every nonempty block against this independent evidence. This catches a
-// truncated getLogs result, a dropped callback and a missing discovery log.
-async function evidence(client: BindingClient, block: Block): Promise<Result<z.output<typeof retained>[], Failure>> {
-  if (block.gasUsed === 0n) return ok([]);
-  const invalid = err({ code: "INVALID_RECEIPT" } as const);
-  try {
-    const header = await client.getBlock({ blockNumber: block.number });
-    if (header.hash !== block.hash || !header.transactions.length || header.gasUsed !== block.gasUsed) return invalid;
-    const receipts: z.output<typeof retained>[] = [];
-    let cursor = 0;
-    for (const [i, hash] of header.transactions.entries()) {
-      const response: unknown = await client.getTransactionReceipt({ hash });
-      const parsed = retained.safeParse(response);
-      if (!parsed.success) return invalid;
-      const tx = parsed.data;
-      if (
-        tx.blockHash !== block.hash ||
-        tx.blockNumber !== block.number ||
-        tx.transactionHash !== hash ||
-        tx.transactionIndex !== i ||
-        (tx.status !== "success" && tx.logs.length)
-      )
-        return invalid;
-      for (const entry of tx.logs) {
-        if (
-          entry.blockHash !== block.hash ||
-          entry.blockNumber !== block.number ||
-          entry.transactionHash !== hash ||
-          entry.transactionIndex !== i ||
-          entry.logIndex !== cursor++
-        )
-          return invalid;
-      }
-      receipts.push(tx);
-    }
-    if (receipts.at(-1)?.cumulativeGasUsed !== block.gasUsed) return invalid;
-    return ok(receipts);
-  } catch {
-    return err({ code: "RECEIPT_UNAVAILABLE" });
-  }
-}
+type Failure = ReceiptFailure | { code: "INVALID_EVENT_LOG" | "INCOMPLETE_BLOCK" };
 
 export async function verifyBlock(
   client: BindingClient,
@@ -73,7 +22,7 @@ export async function verifyBlock(
   block: Block,
   rows: RawEvent[],
 ): Promise<Result<void, Failure | FillError | RegistrationError>> {
-  const result = await evidence(client, block);
+  const result = await blockReceipts(client, block);
   if (result.kind === "error") return result;
   let next = 0;
   const launches = new Map<string, (typeof portfolio.$inferSelect)["vault"]>();

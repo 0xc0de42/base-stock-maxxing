@@ -15,6 +15,8 @@ Ponder 0.18.10 disables live-query triggers during rollback. The HTTP cache can 
 
 Ponder applies each verified raw event once in the same transaction as its projections. The block proof checks mint or burn, ordered credits, fee, settlement and closure within the same transaction per vault before checkpointing. V2 emits closure before its final redemption. V5 emits closure afterward and retains no accumulation on final exit. A failed proof prevents coverage from advancing. Ponder rewinds the projections with the raw logs on a replacement branch.
 
+The block proof and the vault creation check read [blocks and receipts](../../packages/indexer/src/receipts.ts) from the local fork. A read that fails or finds nothing is repeated after 250 ms and again after 1 second. Each attempt keeps the 10-second timeout. Only the read is repeated, inside the same Ponder transaction, so no database work runs twice. A third failure stops Ponder with `RECEIPT_UNAVAILABLE`. A reply that arrives but contradicts the block is never requested again and fails the proof at once.
+
 ## Checking a disposable chain
 
 After the [local setup](INDEXER-RUNTIME.md), run `npm run test:indexer:replay`. The [independent harness](../../scripts/indexer/balance-evidence.mts) pins state reads to one canonical hash and rechecks it after querying Ponder. It checks every holder discovered in share logs, the sum of positions, constituent order, collateral, cash, closure, charges, recipient changes, individual debts and total escrow debt. The pruned restart and clean rebuild record totals in `test-results/indexer-migration/replay.json`.
