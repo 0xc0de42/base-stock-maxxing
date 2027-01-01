@@ -1,7 +1,11 @@
-/** The HTTP half of the release smoke with a mocked fetch. Nothing here reaches staging. */
+/** The release smoke with a mocked fetch and, for the browser half, a loopback server. Nothing here reaches staging. */
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
-import { probeStagingHttp, temporaryApiResponse, verifyAfterReplay, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/staging-smoke.mjs";
+import { chromium, type Browser } from "@playwright/test";
+import { probeBrowser, probeStagingHttp, temporaryApiResponse, verifyAfterReplay, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/staging-smoke.mjs";
 
 const ORIGIN = "https://stage.example.com", WALLET = "https://rpc-stage.example.com/";
 const configured = { configured: true, manifest: { chainId: 31337 }, localWalletRpc: "https://rpc-stage.example.com" };
@@ -73,4 +77,72 @@ test("the full release check must succeed within four attempts and never retries
   assert.deepEqual(waits, []);
   assert.deepEqual(await verifyAfterReplay(async () => pending, wait), pending);
   assert.deepEqual(waits, [10000, 20000, 30000]);
+});
+
+/** Reads another route first, then the configuration, reports what it read and shows the navigation. */
+const PAGE = `<!doctype html><div data-fusion-root></div><script type="module">
+  const send = window.fetch;
+  await (await send("/api/other")).text();
+  const answer = await send("/api/config", { cache: "no-store", headers: { "x-probe": "kept" } });
+  await send("/read", { method: "POST", body: await answer.text() });
+  document.querySelector("[data-fusion-root]").innerHTML = "<nav>Markets</nav>";
+</script>`;
+
+async function serveApplication(context: TestContext, config: string, other: string) {
+  const configRequests: unknown[] = [], read: string[] = [];
+  const server = createServer(async (request, response) => {
+    const json = { "content-type": "application/json" };
+    if (request.url === "/") response.writeHead(200, { "content-type": "text/html" }).end(PAGE);
+    else if (request.url === "/api/other") response.writeHead(200, json).end(other);
+    else if (request.url === "/api/config") {
+      configRequests.push(request.headers["x-probe"]);
+      response.writeHead(200, json).end(config);
+    } else {
+      if (request.url === "/read") read.push(Buffer.concat(await request.toArray()).toString());
+      response.writeHead(204).end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => { server.close(); server.closeAllConnections(); });
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, configRequests, read };
+}
+
+/** DevTools loses every response body here, as it does for the configuration on staging. */
+function loseResponseBodies(context: TestContext, browser: Browser): void {
+  const newContext = browser.newContext.bind(browser);
+  context.mock.method(browser, "newContext", async (options: Parameters<Browser["newContext"]>[0]) => {
+    const opened = await newContext(options);
+    opened.on("response", response => { response.body = async () => { throw new Error("net::ERR_ABORTED"); }; });
+    return opened;
+  });
+}
+
+test("the browser smoke checks the configuration body that the application reads", async context => {
+  let browser: Browser;
+  try { browser = await chromium.launch({ headless: true }); } catch (error) {
+    if (!String(error).includes("Executable doesn't exist")) throw error;
+    context.skip("Playwright's Chromium is not installed");
+    return;
+  }
+  context.after(() => browser.close());
+  loseResponseBodies(context, browser);
+  const viewport = { name: "desktop", width: 1440, height: 900 } as const;
+  const valid = JSON.stringify(configured);
+  const wrongChain = JSON.stringify({ ...configured, manifest: { chainId: 8453 } });
+
+  const application = await serveApplication(context, valid, wrongChain);
+  assert.deepEqual(await probeBrowser(browser, application.origin, viewport), { kind: "ok", value: undefined });
+  assert.deepEqual(application.configRequests, ["kept"]);
+  assert.deepEqual(application.read, [valid]);
+
+  // The other route answers with a valid configuration, which must not stand in for the real one.
+  for (const [config, code] of [[wrongChain, "STAGING_CONFIGURATION_INVALID"], ["{}", "STAGING_CONFIGURATION_INVALID"],
+    ["not json", "STAGING_BROWSER_PROBE_FAILED"]] as const) {
+    const { origin, configRequests } = await serveApplication(context, config, valid);
+    const result = await probeBrowser(browser, origin, viewport);
+    assert.equal(result.kind, "error");
+    if (result.kind === "error") assert.deepEqual([result.error.stage, result.error.code], ["browser-config", code]);
+    assert.deepEqual(configRequests, ["kept"]);
+  }
 });
