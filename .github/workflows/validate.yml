@@ -270,6 +270,7 @@ jobs:
           npm run test:faults 2>&1 | tee "$RUNNER_TEMP/fusion-ci/ui-faults.log"
           npm run test:discover-rpc 2>&1 | tee "$RUNNER_TEMP/fusion-ci/discover-rpc.log"
           npm run test:route-selection 2>&1 | tee "$RUNNER_TEMP/fusion-ci/route-selection.log"
+          npm run test:picker-geometry 2>&1 | tee "$RUNNER_TEMP/fusion-ci/picker-geometry.log"
       - name: Record step outcomes for the CI report
         if: always()
         env:

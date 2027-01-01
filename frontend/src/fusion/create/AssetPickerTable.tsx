@@ -81,10 +81,11 @@ export function AssetPickerTable({
     resetKey: infinite ? list.resetKey : "local",
   });
   const firstRank = infinite ? data.startRow + 1 : 1;
+  // One cell only: spanning the columns a phone hides would bring them back as empty fixed-width columns.
   const spacer = (height: number) =>
     height ? (
       <tr aria-hidden="true">
-        <td colSpan={COLUMNS.length + 1} style={{ height, padding: 0, border: 0 }} />
+        <td style={{ height, padding: 0, border: 0 }} />
       </tr>
     ) : null;
   return (
@@ -97,11 +98,13 @@ export function AssetPickerTable({
       {infinite && rows.length ? (
         <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} />
       ) : null}
-      {/* Phones stack the figures under the asset; from `sm` up every column has room. */}
-      <table className="w-full text-left text-xs sm:min-w-[720px]">
+      {/* Phones stack the figures under the asset; from `sm` up every column has room. Phone columns are fixed:
+          sized by content, they would change with the rendered rows, re-wrap the others and never settle. */}
+      <table className="w-full table-fixed text-left text-xs sm:min-w-[720px] sm:table-auto">
         <thead ref={headRef} className="sticky top-0 z-10 bg-panel text-muted">
           <tr>
-            <th scope="col" className="whitespace-nowrap px-3 py-3 font-medium">
+            {/* Room for a five-digit rank. */}
+            <th scope="col" className="w-[60px] whitespace-nowrap px-3 py-3 font-medium sm:w-auto">
               #
             </th>
             {COLUMNS.map((column) => (
@@ -195,6 +198,22 @@ export function AssetPickerTable({
   );
 }
 
+/** Symbol and name on one line. On a phone both are cut to the fixed column; the symbol keeps most of it. */
+function AssetName({ symbol, name }: { symbol: string; name?: string }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <span className="font-bold text-white max-sm:max-w-[60%] max-sm:shrink-0 max-sm:truncate" title={symbol}>
+        {symbol}
+      </span>
+      {name && (
+        <span className="max-w-40 truncate text-muted" title={name}>
+          {name}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Identity with type/source beside it. Creator and date stay in the row's details (title); only an
  * actual blocked capability is spelled out per row. */
 function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
@@ -218,13 +237,8 @@ function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
               />
             )}
           </span>
-          <div className="min-w-0">
-            <div className="flex items-baseline gap-2">
-              <span className="font-bold text-white">{row.metadata.symbol}</span>
-              <span className="max-w-40 truncate text-muted" title={row.metadata.name}>
-                {row.metadata.name}
-              </span>
-            </div>
+          <div className="min-w-0 max-sm:flex-1">
+            <AssetName symbol={row.metadata.symbol} name={row.metadata.name} />
             <div className="text-micro text-dim">
               {type} · <span title={row.identity.address}>{shortAddress(row.identity.address)}</span>
             </div>
@@ -233,10 +247,10 @@ function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
         </div>
         <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 sm:hidden">
           {METRIC_COLUMNS.map((column) => (
-            <div key={column} className="flex items-baseline gap-1.5">
+            <div key={column} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
               <dt className="text-micro text-dim">{ui.t(columnLabelKey(column))}</dt>
-              <dd>
-                <MetricValue ui={ui} cell={metricCell(ui, row, column)} layout="inline" />
+              <dd className="min-w-0">
+                <MetricValue ui={ui} cell={metricCell(ui, row, column)} layout="inline" className="flex-wrap" />
               </dd>
             </div>
           ))}
@@ -256,19 +270,13 @@ function RetainedCells({ ui, asset }: { ui: Ui; asset: AssetInfo }) {
   return (
     <>
       <td className="px-3 py-3">
-        <div className="flex items-baseline gap-2">
-          <span className="font-bold text-white">{asset.symbol}</span>
-          {asset.name && (
-            <span className="max-w-40 truncate text-muted" title={asset.name}>
-              {asset.name}
-            </span>
-          )}
-        </div>
+        <AssetName symbol={asset.symbol} name={asset.name} />
         <div className="text-micro text-dim">
           {ui.t("table.picker.retainedType")} · <span title={asset.address}>{shortAddress(asset.address)}</span>
         </div>
+        <p className="mt-2 text-muted sm:hidden">{ui.t("table.picker.retainedMetrics")}</p>
       </td>
-      <td colSpan={METRIC_COLUMNS.length} className="px-3 py-3 text-muted">
+      <td colSpan={METRIC_COLUMNS.length} className="hidden px-3 py-3 text-muted sm:table-cell">
         {ui.t("table.picker.retainedMetrics")}
       </td>
     </>

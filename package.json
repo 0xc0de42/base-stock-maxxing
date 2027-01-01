@@ -70,6 +70,7 @@
     "test:shell": "node --import ./scripts/register.mjs tests/browser/shell-snapshot.browser.mts",
     "test:discover-rpc": "node --import ./scripts/register.mjs tests/browser/discover-rpc.browser.mts",
     "test:route-selection": "node --import ./scripts/register.mjs tests/browser/route-selection.browser.mts",
+    "test:picker-geometry": "node --import ./scripts/register.mjs tests/browser/picker-geometry.browser.mts",
     "test:faults": "node --import ./scripts/register.mjs tests/browser/ui-faults.browser.mts",
     "test:loading": "node --import ./scripts/register.mjs tests/browser/loading-states.browser.mts",
     "test:discovery": "node --import ./scripts/register.mjs tests/browser/asset-discovery.browser.mts",
