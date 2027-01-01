@@ -380,6 +380,12 @@ gateway failure, unavailable configuration or stale load snapshot triggers a
 fresh HTTP, desktop and mobile run after 10, 20 and 30 seconds. One complete
 run must pass. The gate rejects wrong-chain replies and persistent failures.
 
+Chromium's DevTools can lose the `/api/config` body once the page has read it. The
+browser check therefore validates a copy of the response that the application
+received. It sends no request of its own and never logs the body. If no copy arrives
+within 15 seconds after the page and the response, the check fails with
+`STAGING_BROWSER_CONFIG_UNREADABLE`.
+
 ## Transaction and rollback evidence
 
 Each run/attempt owns `/opt/base-stock/deployment.active` and a unique

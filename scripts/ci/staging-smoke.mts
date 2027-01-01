@@ -77,7 +77,30 @@ function sameOrigin(input: string, origin: string): boolean {
   try { return new URL(input).origin === origin; } catch { return false; }
 }
 
-async function probeBrowser(browser: Browser, origin: string, viewport: Viewport): Promise<Result<void, SmokeError>> {
+const CONFIG_BODY_TIMEOUT_MS = 15_000;
+
+/** Chromium can lose a body that the page has already read, so this copies the answer the application receives.
+ * The application keeps its own request, promise and response. Literal source avoids tsx's function-name helper. */
+const configCapture = (origin: string): string => `(() => {
+  "use strict";
+  const original = window.fetch;
+  const isConfig = input => {
+    try {
+      const url = new URL(input instanceof Request ? input.url : input, document.baseURI);
+      return url.origin === ${JSON.stringify(origin)} && url.pathname === "/api/config";
+    } catch { return false; }
+  };
+  window.fetch = function (...args) {
+    const answer = Reflect.apply(original, this, args);
+    // Registered before the application's own handler, so the body is still unread when it is cloned.
+    if (isConfig(args[0])) answer.then(async response => {
+      if (response.ok) await window.stagingConfigBody(await response.clone().text());
+    }).catch(() => { /* Without a copy the probe fails at its deadline. */ });
+    return answer;
+  };
+})();`;
+
+export async function probeBrowser(browser: Browser, origin: string, viewport: Viewport): Promise<Result<void, SmokeError>> {
   let stage: SmokeStage = "browser-context";
   const counts: BrowserCounts = { failedRequests: 0, failedResponses: 0, pageErrors: 0, consoleErrors: 0 };
   const failure = (error: CheckError): Result<void, SmokeError> => err({ ...error, stage, viewport: viewport.name, counts: { ...counts } });
@@ -104,6 +127,11 @@ async function probeBrowser(browser: Browser, origin: string, viewport: Viewport
       if (temporaryApiResponse(path, response.status())) temporaryStatus = response.status();
       else permanentFailure = true;
     });
+    const captured = Promise.withResolvers<unknown>();
+    await page.exposeBinding("stagingConfigBody", (source, body: unknown) => {
+      if (source.frame === page.mainFrame()) captured.resolve(body);
+    });
+    await page.addInitScript({ content: configCapture(origin) });
     stage = "browser-navigation";
     const [configResponse, navigation] = await Promise.all([
       page.waitForResponse(response => sameOrigin(response.url(), origin) && new URL(response.url()).pathname === "/api/config", { timeout: 45_000 }),
@@ -113,7 +141,9 @@ async function probeBrowser(browser: Browser, origin: string, viewport: Viewport
       return failure({ code: "STAGING_BROWSER_NAVIGATION_FAILED", ...(navigation ? { status: navigation.status() } : {}) });
     stage = "browser-config";
     if (!configResponse.ok()) return failure({ code: "STAGING_BROWSER_CONFIG_FAILED", status: configResponse.status() });
-    const configuration: unknown = await configResponse.json();
+    const body = await Promise.race([captured.promise, delay(CONFIG_BODY_TIMEOUT_MS, undefined, { ref: false })]);
+    if (typeof body !== "string") return failure({ code: "STAGING_BROWSER_CONFIG_UNREADABLE" });
+    const configuration: unknown = JSON.parse(body);
     const valid = stagingConfiguration(configuration);
     if (valid.kind === "error") return failure(valid.error);
     // Both loading and application screens have a root; navigation exists only after hydration.
