@@ -422,7 +422,7 @@ test("the indexed API values current, prior, nested and out-of-window collateral
       "UPDATE ponder_g4.checkpoint SET source_counts=source_counts || $1::jsonb WHERE through_block>=2",
       [{ [executor]: 0 }],
     );
-    const reply = await indexedNested(context(3), "catalog", {
+    const reply = await indexedNested({ ...context(3), catalog: store }, "catalog", {
       kind: "picker",
       factory: active,
       search: "missing",

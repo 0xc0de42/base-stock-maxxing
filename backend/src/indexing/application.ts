@@ -6,7 +6,7 @@ import { openPool } from "./database.js";
 import type { IndexedFeatures } from "./features.js";
 import { forkClient } from "./fork-client.js";
 import { indexedHandlers } from "./handlers.js";
-import type { Outcome } from "./model.js";
+import type { ConsumerError, Outcome } from "./model.js";
 import { withDeadline } from "./ponder.js";
 import { startWorkers } from "./workers.js";
 
@@ -25,13 +25,16 @@ export async function startApplication(
 ): Promise<Result<RunningApplication, StartError>> {
   const { http, consumer, expected } = settings;
   const controller = new AbortController();
-  const pool = openPool(consumer.databaseUrl, (error) => logger.warn("fusion.index.pool", { code: error.code }));
+  const report = (error: ConsumerError) => logger.warn("fusion.index.pool", { code: error.code });
+  const pool = openPool(consumer.databaseUrl, report);
+  const catalogPool = openPool(consumer.databaseUrl, report, "catalog");
+  const closePools = () => Promise.all([pool.end(), catalogPool.end()]);
   const store = { pool, signal: controller.signal, scopeId: consumer.scopeId, generationId: consumer.generationId };
   const client = forkClient(http.APP_ENV, options.socketRoot);
-  const handlers = indexedHandlers(store, expected, features, client);
+  const handlers = indexedHandlers(store, { ...store, pool: catalogPool }, expected, features, client);
   const opened = await startFusion(http, handlers, logger, options);
   if (opened.kind === "error") {
-    await pool.end();
+    await closePools();
     return opened;
   }
   const api = opened.value;
@@ -44,7 +47,7 @@ export async function startApplication(
       const [result] = await Promise.all([workers(), stopped]);
       return result;
     } finally {
-      await pool.end();
+      await closePools();
     }
   }
   return ok({

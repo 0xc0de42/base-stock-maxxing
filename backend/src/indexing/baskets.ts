@@ -10,7 +10,7 @@ import { readFees } from "./basketFees.js";
 import { transaction } from "./database.js";
 import { indexedExecution, type IndexedContext } from "./features.js";
 import { label, readHoldings, type Spot } from "./holdings.js";
-import { readMarks } from "./marks.js";
+import { readSamples } from "./marks.js";
 import type { Outcome } from "./model.js";
 import { snapshot, type Registry } from "./registry.js";
 import { launchHistory, readVolume } from "./volume.js";
@@ -173,7 +173,7 @@ export function indexedBaskets(ctx: IndexedContext): Promise<Outcome<FusionColle
       collection.enumeration = "partial";
 
     const ledger = await readVolume(db, store, target, selected.value);
-    const marks = await readMarks(
+    const marks = await readSamples(
       db,
       store,
       target,
