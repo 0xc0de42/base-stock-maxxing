@@ -31,14 +31,15 @@ export async function startApplication(
   const closePools = () => Promise.all([pool.end(), catalogPool.end()]);
   const store = { pool, signal: controller.signal, scopeId: consumer.scopeId, generationId: consumer.generationId };
   const client = forkClient(http.APP_ENV, options.socketRoot);
-  const handlers = indexedHandlers(store, { ...store, pool: catalogPool }, expected, features, client);
+  const catalog = { ...store, pool: catalogPool };
+  const handlers = indexedHandlers(store, catalog, expected, features, client);
   const opened = await startFusion(http, handlers, logger, options);
   if (opened.kind === "error") {
     await closePools();
     return opened;
   }
   const api = opened.value;
-  const workers = startWorkers(store, settings, client, logger);
+  const workers = startWorkers(store, catalog, settings, client, logger);
   let closing: Promise<Outcome<void>> | undefined;
   async function shutdown(): Promise<Outcome<void>> {
     const stopped = api.stop();

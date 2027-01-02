@@ -1,6 +1,7 @@
 import { registerNext } from "./routes/registration.js";
 import type { Logger } from "../config/logger.js";
 import type { ApplicationSettings } from "./config.js";
+import { refreshCatalogSummary } from "./catalogSummary.js";
 import { startConsumer } from "./consumer.js";
 import type { Store } from "./database.js";
 import type { ForkClient } from "./fork-client.js";
@@ -13,6 +14,7 @@ import { valueSample } from "./valuation.js";
 
 export function startWorkers(
   store: Store,
+  catalog: Store,
   settings: ApplicationSettings,
   launcher: ForkClient,
   logger: Logger,
@@ -70,6 +72,16 @@ export function startWorkers(
     const sampled = await valueSample(context);
     if (sampled.kind === "error") report(sampled.error);
     else if (sampled.value) pending = true;
+    else {
+      // Drain observations before spending a catalog connection on projections.
+      const refreshed = await refreshCatalogSummary(catalog, {
+        number: context.blockNumber,
+        hash: context.blockHash,
+        timestamp: context.blockTimestamp,
+      });
+      if (refreshed.kind === "error") report(refreshed.error);
+      else if (refreshed.value > 0) pending = true;
+    }
   }
 
   // Renewal observes a short-lived launcher lease independently of wallet
