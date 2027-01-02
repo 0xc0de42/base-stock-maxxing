@@ -80,7 +80,7 @@ together because existing clients validate exact bootstrap query bindings.
 | Entry point | Current consumers and compatibility |
 | --- | --- |
 | `POST /api/v1/load` | Unified asset data modules and Clanker launch hints; supports unversioned rollback callers and v2 callers concurrently. |
-| `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker and provider-trending sort are required. Clanker-only requests use [provider order](CLANKER-INDEX.md#trending-discovery) for all listed Clankers and mark unverified ones unavailable. Mixed requests alternate them with cStocks in ticker order and leave disabled stocks last. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
+| `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker and provider-trending sort are required. Indexed requests put [provider-ranked Clankers](CLANKER-INDEX.md#trending-discovery) first and mark unverified ones unavailable. Mixed requests alternate the remaining launches with cStocks in ticker order and leave disabled stocks last. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
 | `GET /api/v1/assets` | Documented standalone catalog API and proxy/contract tests; retained. |
 | `POST /api/v1/assets/route-check` | Read-only status, including `registration_required`. |
 | `POST /api/v1/assets/route-register` | Legacy policy 1 only. Policy 2 uses the [local queue](CLANKER-INDEX.md#local-registration). |

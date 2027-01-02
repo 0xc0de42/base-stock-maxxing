@@ -69,6 +69,8 @@ The clanker source reports complete enumeration once the launch window reaches t
 
 Migration 013 adds an observation-only queue. The [worker](../../backend/src/indexing/routes/registration.ts) runs on policy 2, chain 31337, for `dev` and `stage` only. Staging requires its own operator budget for the exact deployment. No budget is created by migration or deployment. Every ten seconds Fusion renews the verifier lease independently of route reconciliation. The worker admits fresh ranked simulations and explicit operator requests. An unranked registration remains eligible as long as its checks pass. Browsing, lookup, selection and restored drafts never request registration.
 
+The staging signer runs inside the Anvil container. When upgrading from a launcher that only reports a nonce for `dev`, finish the application release and demo batch, then use the [Anvil version restart](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart) to load the matching application image with the pinned binary. The restart preserves the fork and creates a new index generation. Confirm fresh nonce evidence for that generation in `fusion_app.verifier_readiness` before authorizing a batch. A normal application release leaves the running launcher unchanged.
+
 Inspect the current sample and proposed work as an operator with database access. A missing control row or a zero budget disables submissions. The runtime database role cannot authorize a batch or create an operator request.
 
 ```sql
