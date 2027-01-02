@@ -53,6 +53,7 @@ export async function registerChecked(
 
 export function indexedHandlers(
   store: Store,
+  catalog: Store,
   expected: ExpectedDeployment,
   features: IndexedFeatures,
   launcher: ForkClient,
@@ -64,7 +65,7 @@ export function indexedHandlers(
     return async (request: Request) => {
       const head = await current(request.signal);
       if (head.kind === "error") return Response.json({ code: head.error.code }, { status: 503 });
-      return features.assets(head.value.context, operation, request);
+      return features.assets({ ...head.value.context, catalog }, operation, request);
     };
   }
 
@@ -103,7 +104,7 @@ export function indexedHandlers(
     async nested(operation, input, signal) {
       const head = await current(signal);
       if (head.kind === "error") return { status: 503, body: { code: head.error.code } };
-      return features.nested(head.value.context, operation, input);
+      return features.nested({ ...head.value.context, catalog }, operation, input);
     },
     async check(request, signal) {
       const head = await current(signal);

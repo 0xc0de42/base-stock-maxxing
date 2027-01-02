@@ -32,7 +32,8 @@ snapshot and uses `STALE_CURSOR` for expired baselines. Clients keep the accepte
 order until the user chooses to refresh. Refresh selects a page from ordered client anchors.
 The process retains at most 32 snapshots and sixteen hydration jobs. Bootstrap
 waits at most two seconds for readiness; pending sources can hydrate during the
-35-second work deadline. A dictionary shares rows only within matching scope,
+35-second work deadline. Closing the bootstrap response does not cancel that
+work. Each hydration rereads eligibility at its own checkpoint. A dictionary shares rows only within matching scope,
 execution and revision; runtime decoding validates references and page chains.
 
 When a continuation fails, the client keeps the loaded rows and a retry action.

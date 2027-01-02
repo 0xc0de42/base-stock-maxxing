@@ -4,7 +4,7 @@ import { decodeNestedResult, nestedActionSchema, none, type NestedAction } from 
 import { keccak256, toBeHex, toQuantity } from "ethers";
 import { Client, Pool } from "pg";
 import { z } from "zod";
-import type { IndexedContext } from "../../backend/src/indexing/features.js";
+import type { CatalogContext } from "../../backend/src/indexing/features.js";
 import { indexedNested } from "../../backend/src/indexing/nested.js";
 import { currentReviewBlock, purgeReviews, requestReview } from "../../backend/src/indexing/review.js";
 import { reviewPayload, reviewDigest } from "../../packages/catalog-contracts/src/nested-review.js";
@@ -89,13 +89,15 @@ test("private read-only reviews bind recorded traces and child admissions to cur
       }),
     }),
   );
-  const ctx: IndexedContext = {
+  const store = { ...scope, pool: fusion, signal: stop.signal };
+  const ctx: CatalogContext = {
     runtime,
+    store,
+    catalog: store,
     manifestHash: config.manifestHash,
     blockNumber: head,
     blockHash: state.headHash,
     blockTimestamp: 1800000000,
-    store: { ...scope, pool: fusion, signal: stop.signal },
     fork: {
       ...scope,
       profile: "dev",

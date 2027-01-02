@@ -38,6 +38,10 @@ export interface PerformanceSample {
   mark: { backing: Mark["backing"]; basket: Pick<Mark["basket"], "block" | "supply"> };
   atMs: number;
 }
+/** What basket history needs from a stored mark. A `TimedMark` also satisfies it. */
+export interface TimedSample extends PerformanceSample {
+  mark: PerformanceSample["mark"] & Pick<Mark, "address" | "factory">;
+}
 function nav(mark: PerformanceSample["mark"]): Fraction | undefined {
   const { supply } = mark.basket;
   if (mark.backing.kind === "none" || supply.kind === "none" || !BigInt(supply.value)) return;
@@ -144,7 +148,7 @@ export function sampleMarks(collection: FusionCollection): Mark[] {
 export function applyBasketHistory(
   collection: FusionCollection,
   ledger: Ledger | { launches: Ledger["launches"]; platform?: never; baskets?: never },
-  samples: readonly TimedMark[],
+  samples: readonly TimedSample[],
 ): Result<FusionCollection, { code: "COVERAGE_GAP" }> {
   const head = collection.checkpoint;
   if (!head) return err({ code: "COVERAGE_GAP" });
@@ -160,7 +164,7 @@ export function applyBasketHistory(
     )
   )
     return err({ code: "COVERAGE_GAP" });
-  const history = new Map<string, TimedMark[]>();
+  const history = new Map<string, TimedSample[]>();
   for (const { mark, atMs } of samples) {
     const launch = launches.get(mark.address);
     if (!launch || launch.factory !== mark.factory || BigInt(mark.basket.block.number) < BigInt(launch.block)) continue;

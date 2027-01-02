@@ -4,18 +4,20 @@ import { createAssetLoadServiceV2, createLoadSession } from "../assets/loadV2.js
 import type { Logger } from "../config/logger.js";
 import { createIndexedCatalog } from "./catalog.js";
 import type { IndexedFeatures } from "./features.js";
-import { inventory } from "./inventory.js";
+import { inventory, sharedSources } from "./inventory.js";
 import { currentReviewBlock } from "./review.js";
 
-/** One set of opaque cursor capabilities per API instance. No request
- * inherits a previous request's database connection or cancellation signal. */
+/** One set of opaque cursor capabilities per API instance. Overlapping requests
+ * share running source reads, and each one rechecks its own verified checkpoint
+ * before it replies. No request inherits another's cancellation signal. */
 export function indexedAssets(logger: Logger): IndexedFeatures["assets"] {
   const catalog = createIndexedCatalog();
   const load = new Map<string, Snapshot>();
   const trending = new Map<string, Snapshot>();
   const session = createLoadSession();
+  const sources = sharedSources();
   return async (ctx, operation, request) => {
-    const source = inventory(ctx);
+    const source = inventory(ctx, sources);
     const response =
       operation === "catalog"
         ? await catalog(ctx, source, request)

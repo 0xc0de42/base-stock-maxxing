@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   err,
@@ -14,8 +15,9 @@ import { mergeAssets, missing } from "../assets/normalize.js";
 import type { RegistrationPosition } from "../assets/registry.js";
 import { unavailableSource } from "../assets/sourceHealth.js";
 import { indexedBaskets } from "./baskets.js";
-import { indexedExecution, type IndexedContext } from "./features.js";
+import { indexedExecution, type CatalogContext, type IndexedContext } from "./features.js";
 import { readLaunches, type Launch } from "./launches.js";
+import { shareOverlapping } from "./overlap.js";
 import { readStocks } from "./stocks.js";
 import { rankListed } from "./trending.js";
 
@@ -87,23 +89,36 @@ function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
   };
 }
 
-/** Share source reads only within this request, including bootstrap's six views.
- * The next lookup, hydration or continuation obtains new, independently verified evidence. */
-export function inventory(ctx: IndexedContext) {
+/** One per API instance. Requests that overlap at one checkpoint run each source read once. */
+export function sharedSources() {
+  return {
+    stocks: shareOverlapping(readStocks),
+    launches: shareOverlapping(readLaunches),
+    baskets: shareOverlapping(indexedBaskets),
+  };
+}
+
+/** Reuse source reads and merged views within this request, including bootstrap's six views.
+ * A later lookup, hydration or continuation reads again at its own verified checkpoint. */
+export function inventory(context: CatalogContext, shared: ReturnType<typeof sharedSources>) {
+  const ctx: IndexedContext = { ...context, store: context.catalog };
   let stocks: ReturnType<typeof readStocks> | undefined;
   let launches: ReturnType<typeof readLaunches> | undefined;
   let baskets: ReturnType<typeof indexedBaskets> | undefined;
   let expiresAt = Infinity;
+  const views = new Map<string, ReturnType<CollectionRead>>();
   const execution = indexedExecution(ctx);
 
-  const read: CollectionRead = async ({ scope, sources = all, addresses, includeTrending }) => {
+  const collect: CollectionRead = async ({ scope, sources = all, addresses, includeTrending }) => {
     if (scope.chainId !== 8453 || scope.deploymentId !== ctx.fork.factory)
       return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const [stock, base, fusion] = await Promise.all([
-      sources.includes("stocks") ? (stocks ??= readStocks(ctx)) : undefined,
-      sources.includes("clanker") ? (launches ??= readLaunches(ctx)) : undefined,
-      sources.includes("fusion") ? (baskets ??= indexedBaskets(ctx)) : undefined,
+      sources.includes("stocks") ? (stocks ??= shared.stocks(ctx)) : undefined,
+      sources.includes("clanker") ? (launches ??= shared.launches(ctx)) : undefined,
+      sources.includes("fusion") ? (baskets ??= shared.baskets(ctx)) : undefined,
     ]);
+    // Merging and hashing one view is synchronous. Let readiness checks run between views.
+    await nextTurn();
     const health: AssetSourceHealth[] = [];
     const rows: AssetRow[] = [];
     const positions = new Map<string, RegistrationPosition>();
@@ -201,6 +216,18 @@ export function inventory(ctx: IndexedContext) {
       eligibilityRevision,
       dataRevision: digest([eligibilityRevision, merged, clankerRanking]),
     });
+  };
+  // The source reads are fixed for this request, so the same view always has the
+  // same rows and revisions. Eligibility checks reuse it instead of hashing again.
+  const read: CollectionRead = (request) => {
+    const { scope, sources = all, addresses, includeTrending = false } = request;
+    if (addresses) return collect(request);
+    const key = JSON.stringify([scope.chainId, scope.deploymentId, sources, includeTrending]);
+    const known = views.get(key);
+    if (known) return known;
+    const view = collect(request);
+    views.set(key, view);
+    return view;
   };
   return {
     read,

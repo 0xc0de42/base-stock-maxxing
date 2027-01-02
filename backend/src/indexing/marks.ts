@@ -1,8 +1,9 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { BlockRef } from "../../../packages/fusion-read/src/types.js";
-import { markSchema, type Mark, type TimedMark } from "../assets/basketPerformance.js";
+import { markSchema, type Mark, type TimedMark, type TimedSample } from "../assets/basketPerformance.js";
 import { transaction, type Store } from "./database.js";
 import { address, hash, uint, type Outcome, type Scope } from "./model.js";
 
@@ -101,6 +102,60 @@ const stored = z.object({
   denominator: z.string().nullable(),
 });
 
+// A mark counts only at a canonical launch and checkpoint of the selected generation.
+const canonicalMarks = `FROM fusion_app.valuation_mark m
+     JOIN chain_v1.portfolio p ON p.scope_id=m.scope_id AND p.vault=m.vault AND p.factory=m.factory
+       AND p.generation_id=$2 AND p.stream_id='local' AND p.launch_block<=m.block_number
+     JOIN chain_v1.checkpoint c ON c.scope_id=p.scope_id AND c.generation_id=p.generation_id AND c.stream_id=p.stream_id
+       AND c.through_block=m.block_number AND c.through_hash=m.block_hash AND c.through_timestamp=m.block_timestamp
+     WHERE m.scope_id=$1 AND m.block_number <= $3 AND m.vault=ANY($4::text[])
+     ORDER BY m.block_number,m.vault`;
+
+const fraction = markSchema.shape.backing;
+const storedSample = stored.omit({ basket: true }).extend({ supply: markSchema.shape.basket.shape.supply });
+const SAMPLE_BATCH = 500;
+
+/**
+ * Every mark that `readMarks` selects, reduced to what charts and returns use.
+ * The holdings, exposure and parents of each basket stay in the database: every
+ * writer validates them, and history never reads them. A table constraint keeps
+ * the basket's own block equal to the columns read here.
+ */
+export async function readSamples(
+  db: PoolClient,
+  scope: Scope,
+  block: bigint,
+  vaults: readonly string[],
+): Promise<Outcome<TimedSample[]>> {
+  if (!vaults.length) return ok([]);
+  const result = await db.query(
+    `SELECT m.vault,m.factory,m.block_number,m.block_hash,m.block_timestamp,m.method,m.complete,
+       m.numerator,m.denominator,m.basket->'supply' AS supply ${canonicalMarks}`,
+    [scope.scopeId, scope.generationId, block, vaults],
+  );
+  const samples: TimedSample[] = [];
+  for (const [index, input] of result.rows.entries()) {
+    // History grows with every observed block. Do not hold up other requests.
+    if (index && index % SAMPLE_BATCH === 0) await nextTurn();
+    const row = storedSample.safeParse(input);
+    if (!row.success) return invalid;
+    const { vault, factory, complete, supply, numerator: n, denominator: d } = row.data;
+    const backing = fraction.safeParse(complete ? some({ n, d }) : none());
+    if (!backing.success || complete !== (n !== null) || complete !== (d !== null)) return invalid;
+    samples.push({
+      mark: {
+        address: vault,
+        factory,
+        basket: { block: { number: String(row.data.block_number), hash: row.data.block_hash }, supply },
+        backing: backing.data,
+      },
+      atMs: row.data.block_timestamp * 1000,
+    });
+  }
+  return ok(samples);
+}
+
+/** Complete marks with their baskets. Use `readSamples` to serve charts and returns. */
 export async function readMarks(
   db: PoolClient,
   scope: Scope,
@@ -108,16 +163,7 @@ export async function readMarks(
   vaults: readonly string[],
 ): Promise<Outcome<TimedMark[]>> {
   if (!vaults.length) return ok([]);
-  const result = await db.query(
-    `SELECT m.* FROM fusion_app.valuation_mark m
-     JOIN chain_v1.portfolio p ON p.scope_id=m.scope_id AND p.vault=m.vault AND p.factory=m.factory
-       AND p.generation_id=$2 AND p.stream_id='local' AND p.launch_block<=m.block_number
-     JOIN chain_v1.checkpoint c ON c.scope_id=p.scope_id AND c.generation_id=p.generation_id AND c.stream_id=p.stream_id
-       AND c.through_block=m.block_number AND c.through_hash=m.block_hash AND c.through_timestamp=m.block_timestamp
-     WHERE m.scope_id=$1 AND m.block_number <= $3 AND m.vault=ANY($4::text[])
-     ORDER BY m.block_number,m.vault`,
-    [scope.scopeId, scope.generationId, block, vaults],
-  );
+  const result = await db.query(`SELECT m.* ${canonicalMarks}`, [scope.scopeId, scope.generationId, block, vaults]);
   const rows = z.array(stored).safeParse(result.rows);
   if (!rows.success) return invalid;
   const marks: TimedMark[] = [];

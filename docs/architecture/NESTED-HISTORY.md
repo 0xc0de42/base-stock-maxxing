@@ -57,6 +57,12 @@ mark to the canonical factory, vault, launch, height, hash and timestamp.
 A complete sample at the current head can be shown before the background
 writer commits it. Requests do not write valuation marks.
 
+The API [reads every matching mark](../../backend/src/indexing/marks.ts) but
+only its identity, block, time, supply and backing fraction. It validates those
+fields and rejects the whole history if one is invalid. Holdings, exposure and
+parents are validated when a mark is written. Serving a chart does not read or
+revalidate them. The read yields to other requests every 500 marks.
+
 - [Performance](../../backend/src/assets/basketPerformance.ts) uses USDC NAV
   per share. Keep exact fractions until decimal serialization. Missing or
   zero supply, incomplete valuation and a zero starting NAV cannot produce

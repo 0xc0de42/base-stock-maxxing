@@ -37,12 +37,28 @@ consumer invalidates orphan work and resumes from a common checkpoint or
 replays the stream. A late job completion cannot restore an orphan.
 
 The [inventory](../../backend/src/indexing/inventory.ts) shares requested
-source reads within a request, including bootstrap destinations. Later
-requests use fresh database reads. The API uses repeatable-read transactions
-for joined projections and checks the execution checkpoint before returning
-successful asset data. Each [store pool](../../backend/src/indexing/database.ts)
-allows two connections with a three-second connection timeout, a five-second
+source reads and merged views within a request, including bootstrap
+destinations. Requests that [overlap](../../backend/src/indexing/overlap.ts) at
+the same verified checkpoint join a source read that is still running. A joined
+result can therefore be older than the request by at most the time that read has
+been running. Finished reads are never reused. The API uses repeatable-read
+transactions for joined projections. Each request checks its own execution
+checkpoint and evidence expiry before returning successful asset data.
+
+The API process opens separate [pools](../../backend/src/indexing/database.ts)
+for separate work. All use a three-second connection timeout, a five-second
 statement timeout and a two-second lock timeout.
+
+| Pool | Connections | Work |
+| --- | --- | --- |
+| Consumer | 2 | Event reconciliation and jobs |
+| Control | 2 | Readiness, status, checkpoint rechecks and workers |
+| Catalog | 3 | Stock, launch and basket reads, with a ten-second client query timeout |
+
+A slow catalog read can delay other catalog reads but cannot take a connection
+from a readiness check. Catalog reads stop with the application, not with the
+request that started them, so bootstrap can reply first and hydrate later.
+Review waiters and route notifications use their own connections.
 
 - The [stock directory](CATALOG-SERVER.md#coinbase-cstocks) changes on manual
   refresh and rebuild. Missing current executor evidence disables buying and
