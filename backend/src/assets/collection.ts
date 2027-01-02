@@ -21,6 +21,8 @@ export interface AssetCollection {
   eligibilityComplete?: boolean;
   launchHints?: LaunchHint[];
   clankerRanking?: string[];
+  /** Number of provider-ranked entries before the unranked catalog tail. */
+  rankedCount?: number;
   registrationPositions?: RegistrationPositions;
   dataRevision: string;
   rows: AssetRow[];
@@ -33,6 +35,8 @@ interface CollectionRequest {
   /** Every source when absent. */
   sources?: AssetSource[];
   includeTrending?: boolean;
+  /** A continuation only compares the eligibility revision of its immutable rows. */
+  eligibilityOnly?: true;
   /** Return only these tokens, in this order. */
   addresses?: string[];
 }

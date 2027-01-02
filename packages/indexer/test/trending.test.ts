@@ -65,3 +65,27 @@ await test("deployment dates are optional diagnostics and malformed dates cannot
     );
   }
 });
+
+await test("market values preserve decimal strings and a bad optional field does not suppress a ranked token", () => {
+  const [result] = trendingFeed.parse({
+    trending: [
+      {
+        ...entry(pool, a),
+        attributes: {
+          address: pool,
+          base_token_price_usd: "1.23456e-11",
+          market_cap_usd: "250000",
+          h24_volume_usd: "0",
+          price_change_percentage: { h1: "invalid", h24: "-1.25" },
+        },
+      },
+    ],
+    tokens: { [pool]: { ...token(a), img_url: "javascript:void(0)", admin: b } },
+  });
+  assert.equal(result.market?.admin, b);
+  assert.equal(result.market?.image, undefined);
+  assert.equal(result.market?.priceUsd, "0.0000000000123456");
+  assert.equal(result.market?.volume24hUsd, "0");
+  assert.equal(result.market?.change24h, "-1.25");
+  assert.equal(result.market?.change1h, undefined);
+});

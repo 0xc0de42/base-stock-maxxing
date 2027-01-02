@@ -164,7 +164,7 @@ CREATE OR REPLACE VIEW fusion_app.checked_route AS
 SELECT p.*,c.request_id,c.attempt,c.status,c.reason,c.checked_at,c.expires_at,c.buy,c.sale,c.liquidity,
        (c.expires_at>now() AND c.checked_at<=now() AND c.buy>0 AND c.sale>0 AND c.liquidity>0 AND
          ((c.status='registered' AND p.registration_id IS NOT NULL)
-          OR (c.status='simulated' AND p.registration_id IS NULL AND p.readiness IS NOT NULL))) AS passing,c.spot_usdc
+          OR (c.status='simulated' AND p.registration_id IS NULL AND p.readiness IS NOT NULL))) AS passing,c.spot_usdc,c.token_decimals
 FROM fusion_app.saved_route p
 LEFT JOIN chain_ops.route_check c
   ON c.job_id=p.id AND c.revision=p.revision AND c.route_digest=p.route_digest
@@ -177,7 +177,7 @@ SELECT p.scope_id,p.generation_id,p.stream_id,p.launch_stream_id,p.token,p.issue
        p.block_number,p.block_hash,p.registration_id,p.registration_id IS NULL AS registration_required,
        p.checked_at,least(p.expires_at,p.head_expires_at,
          CASE WHEN p.registration_id IS NULL THEN p.verifier_expires_at END) AS expires_at,
-       e.name,e.symbol,p.spot_usdc
+       e.name,e.symbol,p.spot_usdc,p.token_decimals
 FROM fusion_app.checked_route p
 LEFT JOIN fusion_app.token_enrichment e ON e.scope_id=p.scope_id AND e.generation_id=p.generation_id
   AND e.stream_id=p.launch_stream_id AND e.source_event_id=p.event_id AND e.token=p.token AND e.enrichment_version=1
@@ -240,18 +240,21 @@ WHERE q.sender IS NULL AND q.payload->>'draftDigest'=r.result->>'draftDigest'
 GRANT SELECT ON chain_ops.child_probe TO chain_reader;
 
 -- No page request can add a token to the signing queue.
+-- Ranking changes scheduling only. It never substitutes for an indexed launch or evidence.
+CREATE OR REPLACE VIEW chain_ops.clanker_rank AS
+SELECT scope_id,generation_id,item->>'address' AS token,rank
+FROM chain_ops.clanker_trending, jsonb_array_elements(tokens) WITH ORDINALITY AS feed(item,rank)
+WHERE fetched_at BETWEEN statement_timestamp()-interval '5 minutes' AND statement_timestamp();
+GRANT SELECT ON chain_ops.clanker_rank TO chain_reader,fusion;
+
 CREATE OR REPLACE VIEW fusion_app.registration_candidate AS
 SELECT c.scope_id,c.generation_id,c.instance_id,c.deployment_hash,c.executor,c.policy_version,
  c.token,c.route_digest,c.block_hash,CASE WHEN r.token IS NOT NULL THEN 'operator' ELSE 'ranking' END AS origin,
  t.rank
 FROM fusion_app.checked_route c
 LEFT JOIN fusion_app.registration_request r USING(scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,token,route_digest)
-LEFT JOIN (
- SELECT scope_id,generation_id,item->>'address' AS token,rank
- FROM chain_ops.clanker_trending, jsonb_array_elements(tokens) WITH ORDINALITY AS feed(item,rank)
- WHERE fetched_at BETWEEN clock_timestamp()-interval '5 minutes' AND clock_timestamp()
-) t USING(scope_id,generation_id,token)
-WHERE c.passing AND c.registration_id IS NULL AND c.policy_version=2 AND c.fork->>'profile'='dev'
+LEFT JOIN chain_ops.clanker_rank t USING(scope_id,generation_id,token)
+WHERE c.passing AND c.registration_id IS NULL AND c.policy_version=2 AND c.fork->>'profile' IN ('dev','stage') AND c.fork->>'chainId'='31337'
  AND (r.token IS NOT NULL OR t.token IS NOT NULL)
  AND least(c.head_expires_at,c.expires_at,c.verifier_expires_at)>clock_timestamp();
 

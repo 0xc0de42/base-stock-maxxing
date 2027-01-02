@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { key, v4Path } from "./route-schema.js";
+import { key, clankerPath } from "./route-schema.js";
 import { isNativeAssetKey, nativeCurrency } from "./native-route.js";
 import { fork, readiness } from "./fork-operations.js";
 import { addressSchema, hashSchema, uint256Schema } from "./primitives.js";
@@ -25,10 +25,7 @@ const pool = z.strictObject({
 });
 export type V3Pool = z.output<typeof pool>;
 const pools = z.array(pool).min(1).max(2);
-export const path = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("v3"), tokens: z.array(contract).min(2).max(3), fees: z.array(fee).min(1).max(2) }),
-  v4Path,
-]);
+export const path = clankerPath;
 const registration = z.strictObject({
   eventId: hash,
   route: path,
@@ -99,6 +96,7 @@ export type InputResult = z.output<typeof inputResult>;
 
 const quotes = {
   buy: positive, sale: positive, liquidity: positive,
+  tokenDecimals: z.int().min(0).max(18).optional(),
   spotUsdc: z.string().regex(/^(0|[1-9]\d{0,71})(\.\d{1,48})?$/).refine(value => /[1-9]/.test(value)).optional(),
 };
 export const checkResult = z.discriminatedUnion("kind", [

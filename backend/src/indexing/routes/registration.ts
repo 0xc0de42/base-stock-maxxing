@@ -22,9 +22,15 @@ function binding({ fork }: IndexedContext) {
 // operator budget allow it to cross the submission boundary.
 export function nextRegistration(ctx: IndexedContext): Promise<Outcome<Option<Candidate>>> {
   const { fork, store } = ctx;
-  if (fork.profile !== "dev" || fork.policy !== 2 || fork.chainId !== 31337) return Promise.resolve(ok(none()));
+  if ((fork.profile !== "dev" && fork.profile !== "stage") || fork.policy !== 2 || fork.chainId !== 31337)
+    return Promise.resolve(ok(none()));
   return transaction<Option<Candidate>>(store, async (db) => {
     const params = binding(ctx);
+    const head = await db.query(`SELECT 1 FROM fusion_app.route_execution WHERE ${deployment} AND fork=$6::jsonb`, [
+      ...params,
+      JSON.stringify(fork),
+    ]);
+    if (head.rowCount !== 1) return ok(none());
     // Readiness is issued under the signer's exclusive barrier only after
     // journal reconciliation and matching pending and mined nonces. Require a
     // new observation after the launcher can no longer send the old request.
@@ -81,7 +87,8 @@ export async function reserveRegistration(
   expiresAtMs: number,
 ): Promise<Outcome<boolean>> {
   const { fork, store } = ctx;
-  if (fork.profile !== "dev" || fork.policy !== 2 || fork.chainId !== 31337) return ok(false);
+  if ((fork.profile !== "dev" && fork.profile !== "stage") || fork.policy !== 2 || fork.chainId !== 31337)
+    return ok(false);
   return transaction(store, async (db) => {
     // The guarded update and the unique in-flight index fence competing workers.
     const result = await db.query(

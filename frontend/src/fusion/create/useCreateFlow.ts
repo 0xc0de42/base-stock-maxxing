@@ -88,7 +88,7 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   const [enteredTotal, setTotal] = useState(saved?.total ?? DEFAULT_TOTAL);
   const total = feeVault ? VAULT_FIRST_PURCHASE.budgetUsdc : enteredTotal;
   const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
-  const basketEligibility = useIndexBasketEligibility(
+  const { results: basketEligibility, clankerTokens } = useIndexBasketEligibility(
     ctx.indexClient,
     live?.block,
     form.picks.map((item) => item.asset),
@@ -250,6 +250,7 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
     settlementBlocked,
     hasFusionPick,
     basketEligibility,
+    clankerTokens,
     setEligibilityRefresh,
     pickValues,
     setPickValues,

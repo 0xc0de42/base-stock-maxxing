@@ -22,7 +22,8 @@ function row(asset: string, symbol: string, stock = false): AssetRow {
     valuation: { primary: missing, alternatives: [] },
     returns: { "1h": missing, "4h": missing, "12h": missing, "24h": missing },
     supplyValue: missing, volume24h: missing, holders: missing,
-    capabilities: { status: "verified", deploymentId: identity.factory,funding:true,redemption:true,block:{number:"10",hash} }, extension: { kind: "none" },
+    capabilities: { status: "verified", deploymentId: identity.factory, funding: true, redemption: true, block: { number: "10", hash },
+      ...(!stock && { clankerRoute: { kind: "v3" as const, tokens: ["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" as const, `0x${asset.slice(2)}` as const], fees: [3000] } }) }, extension: { kind: "none" },
   };
 }
 const unavailable: AssetRow = { ...row(address(5), "PENDING"),
@@ -51,12 +52,14 @@ const bundle = await build({
       manifest, validate: async () => {}, unchanged: async () => {}, block: async () => block,
       route: unexpectedRead, cost: unexpectedRead, provider: { getBlock: async () => block, call: unexpectedRead },
     };
-    const data = { ...emptyAssetView, state: { status: "ready" }, pages: [{ rows }] };
-    const picker = { data, lookupQuery: none(), queryKey: "fixture", sort: "interleaved-discovery" };
+
     const ui = { zh: false, t: (key, params) => Object.entries(params ?? {}).reduce((text, [name, value]) =>
       text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) };
     function App() {
       const [height, setHeight] = useState(10);
+      const latest = height < 12 ? rows : [{ ...rows[0], capabilities: rows[2].capabilities }, ...rows.slice(1)];
+      const data = { ...emptyAssetView, state: { status: "ready" }, pages: [{ rows: latest }] };
+      const picker = { data, lookupQuery: none(), queryKey: "fixture", sort: "interleaved-discovery" };
       useEffect(() => {
         const advance = () => setHeight(value => value + 1);
         window.addEventListener("advance", advance);
@@ -68,7 +71,7 @@ const bundle = await build({
       const [query, setQuery] = useState("");
       const [pickScope, setPickScope] = useState("all");
       const flow = useCreateFlow(ctx, picker, setPickScope);
-      return <div className="mx-auto max-w-5xl" data-blocked={flow.stepBlocked(2)}>
+      return <div className="mx-auto max-w-5xl" data-blocked={flow.stepBlocked(2)} data-clanker={flow.clankerTokens.join(",")}>
         <LaunchBasketStep flow={flow} controls={{ picker, query, setQuery, pickScope, setPickScope }} />
       </div>;
     }
@@ -130,6 +133,14 @@ try {
     await expect(pending).toHaveAttribute("aria-selected", "false");
     await expect(routes).toHaveCount(0);
     await blocked(true);
+    for (const tab of ["Trending", "Clanker"]) {
+      await page.locator("#launch-assets").getByRole("button", { name: tab, exact: true }).click();
+      await pick.click();
+      await expect(routes).toContainText("SPRING: Ready");
+      await blocked(false);
+      await capture(tab.toLowerCase());
+      await pick.click();
+    }
     await pick.click();
     await expect(routes).toContainText("SPRING: Ready");
     await stock.click();
@@ -143,6 +154,10 @@ try {
     await capture("restored");
     await stock.click();
     await advance();
+    await blocked(false);
+    await expect(page.locator("[data-blocked]")).toHaveAttribute("data-clanker", identity.token);
+    await expect(routes).toContainText("SPRING: Ready");
+    await advance();
     await expect(routes).toContainText("no longer verified");
     await blocked(true);
     await capture("stale");
@@ -152,7 +167,7 @@ try {
     assert.equal(await page.evaluate(()=>Reflect.get(window,"routeCalls")??0),0);
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("PASS", name, "picker restore, immediate selection, stock, stale block and removal without route requests.");
+    console.log("PASS", name, "picker restore, immediate selection, stock, new block, revoked route and removal without route requests.");
   }
 } finally {
   await browser.close();

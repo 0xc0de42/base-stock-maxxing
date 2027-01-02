@@ -332,6 +332,7 @@ test(
     assert.deepEqual(await stage.register(staged), { status: "unavailable", reason: "REGISTRATION_DISABLED" });
     assert.equal(count(), 0);
     enableSigner();
+    assert.equal(requireOk(await stage.readiness(staged.fork)).nonce, 0);
     assert.deepEqual(await stage.register(staged), { status: "retry", reason: "RPC_FAILURE" });
     assert.equal(count(), 1);
     const mined = await provider.getBlock("latest");

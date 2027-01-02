@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { clankerPath } from "./route-schema.js";
 import { assetImageSchema } from "./image.js";
 import { addressSchema, assetIdentitySchema, blockSchema, executionContextSchema, intervalSchema, optionSchema, rawAmountSchema, timestampSchema, uint256Schema } from "./primitives.js";
 
@@ -105,7 +106,8 @@ export const assetRowSchema = z.strictObject({
   volume24h: assetObservationSchema(z.strictObject({ amount: nonnegativeDecimalSchema, currency: currencySchema, interval: intervalSchema, venues: z.array(z.string().min(1).max(128)).min(1) })),
   holders: assetObservationSchema(z.strictObject({ count: z.string().regex(/^(0|[1-9][0-9]*)$/), methodology: z.literal("positive-balance-addresses") })),
   capabilities: z.discriminatedUnion("status", [
-    z.strictObject({ status: z.literal("verified"), deploymentId: z.string().min(1).max(128), block: blockSchema, funding: z.boolean(), redemption: z.boolean() }),
+    z.strictObject({ status: z.literal("verified"), deploymentId: z.string().min(1).max(128), block: blockSchema, funding: z.boolean(), redemption: z.boolean(),
+      clankerRoute: clankerPath.optional(), tokenDecimals: z.int().min(0).max(18).optional() }),
     z.strictObject({ status: z.literal("unverified"), deploymentId: z.string().min(1).max(128) }),
     z.strictObject({ status: z.literal("unavailable"), deploymentId: z.string().min(1).max(128), reason: z.enum(["unsupported-deployment", "unsupported-asset", "route-unavailable"]) }),
   ]),
@@ -118,6 +120,12 @@ export const assetRowSchema = z.strictObject({
   })]),
 }).superRefine((row, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+  const caps = row.capabilities;
+  if (caps.status === "verified" && caps.tokenDecimals !== undefined && !caps.clankerRoute)
+    issue("Clanker precision requires a registered path");
+  if (caps.status === "verified" && caps.clankerRoute &&
+    (!caps.funding || !caps.redemption || row.classification !== "token" || !row.provenance.includes("clanker")))
+    issue("A registered path requires a verified two-way Clanker token");
   if ((row.classification === "fusion-portfolio") !== (row.extension.kind === "fusion")) issue("Fusion classification requires its extension exclusively");
   if (row.classification === "fusion-portfolio" && !row.provenance.includes("fusion")) issue("Fusion identity requires registry provenance");
   if (row.execution.kind === "fork" && row.execution.sourceChainId !== row.identity.chainId) issue("Fork must retain source identity");

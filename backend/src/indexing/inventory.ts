@@ -19,6 +19,7 @@ import { indexedExecution, type CatalogContext, type IndexedContext } from "./fe
 import { readLaunches, type Launch } from "./launches.js";
 import { shareOverlapping } from "./overlap.js";
 import { readStocks } from "./stocks.js";
+import { withMarket } from "./clankerMarket.js";
 import { rankListed } from "./trending.js";
 
 const digest = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -84,6 +85,8 @@ function launchRow(ctx: IndexedContext, item: Launch): AssetRow {
       deploymentId: ctx.fork.factory,
       funding: true,
       redemption: true,
+      clankerRoute: item.route,
+      ...(item.token_decimals !== null && { tokenDecimals: item.token_decimals }),
       block: { number: String(ctx.blockNumber), hash: ctx.blockHash },
     },
   };
@@ -94,6 +97,7 @@ export function sharedSources() {
   return {
     stocks: shareOverlapping(readStocks),
     launches: shareOverlapping(readLaunches),
+    eligibility: shareOverlapping((ctx) => readLaunches(ctx, "eligibility")),
     baskets: shareOverlapping(indexedBaskets),
   };
 }
@@ -109,12 +113,21 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
   const views = new Map<string, ReturnType<CollectionRead>>();
   const execution = indexedExecution(ctx);
 
-  const collect: CollectionRead = async ({ scope, sources = all, addresses, includeTrending }) => {
+  const collect: CollectionRead = async ({ scope, sources = all, addresses, includeTrending, eligibilityOnly }) => {
     if (scope.chainId !== 8453 || scope.deploymentId !== ctx.fork.factory)
       return err({ code: "UNSUPPORTED_DEPLOYMENT" });
+    // A restored selection or final review needs at most ten addresses. Do
+    // not transfer the entire indexed launch history for that read.
+    const keys = addresses && new Set(addresses.map((key) => key.toLowerCase()));
+    function launchInventory() {
+      if (!sources.includes("clanker")) return undefined;
+      if (keys) return readLaunches(ctx, [...keys]);
+      if (eligibilityOnly) return launches ?? shared.eligibility(ctx);
+      return (launches ??= shared.launches(ctx));
+    }
     const [stock, base, fusion] = await Promise.all([
       sources.includes("stocks") ? (stocks ??= shared.stocks(ctx)) : undefined,
-      sources.includes("clanker") ? (launches ??= shared.launches(ctx)) : undefined,
+      launchInventory(),
       sources.includes("fusion") ? (baskets ??= shared.baskets(ctx)) : undefined,
     ]);
     // Merging and hashing one view is synchronous. Let readiness checks run between views.
@@ -124,6 +137,7 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
     const positions = new Map<string, RegistrationPosition>();
     const launchHints: NonNullable<AssetCollection["launchHints"]> = [];
     let clankerRanking: string[] = [];
+    let rankedCount = 0;
     let eligibilityComplete = true;
     const binding: unknown[] = [ctx.fork, ctx.blockNumber, ctx.manifestHash, ctx.runtime.manifest];
     if (fusion) {
@@ -165,9 +179,10 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
           refresh: checksComplete ? "idle" : "refreshing",
         });
         binding.push(epochs, progress.fromBlock, progress.throughBlock);
+        const feed = new Map(trending.map((item) => [item.address, item]));
         for (const item of tokens) {
           const row = launchRow(ctx, item);
-          rows.push(row);
+          rows.push(withMarket(row, feed.get(item.token)));
           expiresAt = Math.min(expiresAt, item.expires_at.getTime());
           if (!positions.has(item.token)) positions.set(item.token, item.launch);
           launchHints.push({ token: item.token, factory: item.issuer, txHash: item.launch.transactionHash });
@@ -175,6 +190,7 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
             item.launch,
             item.token,
             item.route_digest,
+            item.token_decimals,
             item.registration_required,
             row.metadata,
             item.pair_type,
@@ -183,7 +199,7 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
         // The remaining rows grant nothing, so they stay out of the eligibility
         // revision. A new ranking must not expire a list someone is scrolling.
         for (const item of unready) {
-          rows.push(listedRow(ctx, item));
+          rows.push(withMarket(listedRow(ctx, item), feed.get(item.token)));
           if (item.position && !positions.has(item.token)) positions.set(item.token, item.position);
         }
         const indexed = [...tokens, ...unready].map(({ token }): string => token);
@@ -192,15 +208,26 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
         const unindexed = trending
           .filter(({ address }) => !known.has(address))
           .sort((a, b) => (a.address < b.address ? -1 : 1));
-        for (const { address, name, symbol } of unindexed)
-          rows.push(listedRow(ctx, { token: address, name, symbol, pair_type: null, block_timestamp: null }));
+        for (const item of unindexed)
+          rows.push(
+            withMarket(
+              listedRow(ctx, {
+                token: item.address,
+                name: item.name,
+                symbol: item.symbol,
+                pair_type: null,
+                block_timestamp: null,
+              }),
+              item,
+            ),
+          );
         const listed = [...indexed, ...unindexed.map(({ address }) => address)];
+        rankedCount = includeTrending ? trending.length : 0;
         clankerRanking = includeTrending ? rankListed(listed, trending) : listed;
       }
     }
     if (ctx.store.signal.aborted || health.every((source) => source.status === "unavailable"))
       return err({ code: "ASSETS_UNAVAILABLE", sources: health });
-    const keys = addresses && new Set(addresses.map((key) => key.toLowerCase()));
     const merged = mergeAssets(keys ? rows.filter((row) => keys.has(row.identity.address.toLowerCase())) : rows);
     binding.push(health.map(({ fetchedAtMs, ...state }) => state));
     const eligibilityRevision = digest(binding);
@@ -211,10 +238,11 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
       createdAtMs: Date.now(),
       registrationPositions: positions,
       clankerRanking,
+      rankedCount,
       eligibilityComplete,
       launchHints: launchHints.filter(({ token }) => !keys || keys.has(token)),
       eligibilityRevision,
-      dataRevision: digest([eligibilityRevision, merged, clankerRanking]),
+      dataRevision: digest([eligibilityRevision, merged, clankerRanking, rankedCount]),
     });
   };
   // The source reads are fixed for this request, so the same view always has the
@@ -222,7 +250,7 @@ export function inventory(context: CatalogContext, shared: ReturnType<typeof sha
   const read: CollectionRead = (request) => {
     const { scope, sources = all, addresses, includeTrending = false } = request;
     if (addresses) return collect(request);
-    const key = JSON.stringify([scope.chainId, scope.deploymentId, sources, includeTrending]);
+    const key = JSON.stringify([scope.chainId, scope.deploymentId, sources, includeTrending, request.eligibilityOnly]);
     const known = views.get(key);
     if (known) return known;
     const view = collect(request);

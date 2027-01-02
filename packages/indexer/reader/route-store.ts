@@ -60,11 +60,12 @@ export function claimRouteInput(store: RouteStore): Promise<Stored<Option<InputT
     const result = await store.pool.query(
       `WITH due AS (
         SELECT t.*,i.attempt AS previous FROM chain_ops.pending_route_input t
+        LEFT JOIN chain_ops.clanker_rank r ON r.scope_id=t.scope_id AND r.generation_id=t.generation_id AND r.token=t.task->>'token'
         LEFT JOIN chain_ops.route_input i ON i.job_id=t.id
         WHERE t.scope_id=$1 AND t.generation_id=$2 AND
           (i.revision IS DISTINCT FROM t.revision OR i.registration_id IS DISTINCT FROM t.registration_id
            OR i.block_hash<>t.block_hash OR coalesce(i.lease_expires_at,i.retry_at,now())<=now())
-        ORDER BY i.attempt NULLS FIRST,t.id LIMIT 1
+        ORDER BY (i.attempt IS NOT NULL),r.rank NULLS LAST,i.attempt,t.id LIMIT 1
       ), leased AS (
         INSERT INTO chain_ops.route_input AS i
           (job_id,revision,registration_id,block_number,block_hash,attempt,lease_expires_at)
@@ -121,6 +122,7 @@ export function claimRouteCheck(store: RouteStore, token?: string): Promise<Stor
     const result = await store.pool.query(
       `WITH due AS (
         SELECT t.*,c.attempt AS previous FROM chain_ops.saved_route t
+        LEFT JOIN chain_ops.clanker_rank r USING(scope_id,generation_id,token)
         LEFT JOIN chain_ops.route_check c ON c.job_id=t.id AND c.route_digest=t.route_digest AND c.block_hash=t.block_hash
         WHERE t.scope_id=$1 AND t.generation_id=$2 AND ($3::text IS NULL OR t.token=$3)
           AND (t.revision IS DISTINCT FROM c.revision OR t.registration_id IS DISTINCT FROM c.registration_id
@@ -129,7 +131,7 @@ export function claimRouteCheck(store: RouteStore, token?: string): Promise<Stor
               OR c.retry_at<=now() OR c.expires_at<=now()+interval '30 seconds'
               OR (c.reason='REGISTRATION_DISABLED' AND t.task->>'readiness' IS NOT NULL
                   AND c.checked_at<now()-interval '5 seconds'))))
-        ORDER BY t.requested_at NULLS LAST,(t.registration_id IS NULL),c.expires_at NULLS LAST,c.attempt NULLS FIRST,t.id LIMIT 1
+        ORDER BY t.requested_at NULLS LAST,(t.registration_id IS NULL),r.rank NULLS LAST,c.expires_at NULLS LAST,c.attempt NULLS FIRST,t.id LIMIT 1
       ), leased AS (
         INSERT INTO chain_ops.route_check AS c
           (job_id,revision,route_digest,registration_id,block_number,block_hash,attempt,started_at,lease_expires_at,request_id)
@@ -139,7 +141,7 @@ export function claimRouteCheck(store: RouteStore, token?: string): Promise<Stor
           revision=excluded.revision,registration_id=excluded.registration_id,
           attempt=excluded.attempt,started_at=excluded.started_at,lease_expires_at=excluded.lease_expires_at,
           request_id=excluded.request_id,checked_at=NULL,expires_at=NULL,retry_at=NULL,status=NULL,reason=NULL,
-          buy=NULL,sale=NULL,liquidity=NULL,spot_usdc=NULL
+          buy=NULL,sale=NULL,liquidity=NULL,spot_usdc=NULL,token_decimals=NULL
         WHERE c.attempt=(SELECT previous FROM due) AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now()
           OR c.revision<>excluded.revision OR c.registration_id IS DISTINCT FROM excluded.registration_id)
         RETURNING attempt
@@ -179,7 +181,7 @@ export function completeRouteCheck(
       `UPDATE chain_ops.route_check c SET lease_expires_at=NULL,checked_at=statement_timestamp(),
         status=$8::jsonb->>'kind',reason=$8::jsonb->>'reason',
         buy=($8::jsonb->>'buy')::numeric,sale=($8::jsonb->>'sale')::numeric,liquidity=($8::jsonb->>'liquidity')::numeric,
-        spot_usdc=($8::jsonb->>'spotUsdc')::numeric,
+        spot_usdc=($8::jsonb->>'spotUsdc')::numeric,token_decimals=($8::jsonb->>'tokenDecimals')::smallint,
         expires_at=CASE WHEN $8::jsonb->>'kind' IN ('registered','simulated')
           THEN c.started_at+interval '120 seconds' END,
         retry_at=CASE WHEN $8::jsonb->>'kind'='unknown' THEN clock_timestamp()+interval '5 seconds' END

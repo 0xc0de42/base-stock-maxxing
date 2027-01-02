@@ -15,6 +15,7 @@ import type { ChildSettlement, IndexCreateInput, IndexQuote, IndexRoute, VaultSe
 
 import type { AssetFailure } from "./assetPricing";
 import { invalidProof, quoteChildren, type BackingFailure } from "./basketBacking";
+import type { ClankerPaths } from "./clankerPaths";
 import type { QuoteContext } from "./quoteContext";
 import type { LaunchFailure } from "./quoteTerms";
 import { BPS, checkLaunchTerms, launchFees } from "./quoteTerms";
@@ -55,6 +56,7 @@ export async function quoteLaunch(
   ctx: QuoteContext,
   account: Address,
   input: IndexCreateInput,
+  clankerPaths?: ClankerPaths,
 ): Promise<Result<IndexQuote, LaunchQuoteFailure>> {
   const { indexed } = ctx;
   if (indexed) input = structuredClone(input);
@@ -89,9 +91,18 @@ export async function quoteLaunch(
   const principalCap = indexed && picks.length > 1 ? (available * (BPS - 1n)) / BPS : available;
   const priced = allAccepted(
     await ctx.independent(picks, async (pick): Promise<Result<BasketLeg, LaunchQuoteFailure>> => {
-      const token = await ctx.client.token(pick.address, block),
-        { route, ratio } = await ctx.client.route(pick.address, block);
-      if (ratio.numerator <= 0n || ratio.denominator <= 0n)
+      const path = indexed && clankerPaths?.get(pick.address.toLowerCase());
+      if (
+        path &&
+        (path.block.number !== String(block.number) || path.block.hash.toLowerCase() !== block.hash.toLowerCase())
+      )
+        return err({ code: "NO_ROUTE", message: "The chain advanced during route review. Retry for a current quote." });
+      const saved = path?.route;
+      const token = await ctx.client.token(pick.address, block, path?.metadata);
+      const { route, ratio } = saved
+        ? { route: saved, ratio: await ctx.client.ratio(pick.address, saved, block) }
+        : await ctx.client.route(pick.address, block);
+      if (!ratio || ratio.numerator <= 0n || ratio.denominator <= 0n)
         return err({ code: "NO_PRICE", message: `No active price for ${pick.address}.` });
       const allocated = (((principalCap * pick.weight) / BPS) * BPS) / (BPS + slip);
       const amount = (allocated * ratio.numerator) / ratio.denominator;

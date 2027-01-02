@@ -1,11 +1,12 @@
-import { err, nonnegativeDecimalSchema, ok, type TrendingToken } from "@fusion/catalog-contracts";
+import { err, nonnegativeDecimalSchema, ok } from "@fusion/catalog-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { registrationEvidence } from "../../../packages/catalog-contracts/src/fork-operations.js";
+import { clankerPath } from "../../../packages/catalog-contracts/src/route-schema.js";
 import { transaction } from "./database.js";
 import type { IndexedContext } from "./features.js";
 import { address, hash, uint, type Outcome } from "./model.js";
-import { currentTrending } from "./trending.js";
+import { currentTrending, type RankedToken } from "./trending.js";
 
 // The canonical views contain windowed deduplication. Repeated inner scans
 // of that window made a 100k-launch query exceed the statement deadline.
@@ -87,6 +88,8 @@ const launch = z.object({
   token: address,
   issuer: address,
   launch: registrationEvidence.shape.launch,
+  route: clankerPath,
+  token_decimals: z.int().min(0).max(18).nullable(),
   route_digest: hash,
   registration_required: z.literal(false),
   expires_at: z.date(),
@@ -115,7 +118,11 @@ const indexedLaunch = z.object({
 export type IndexedLaunch = z.output<typeof indexedLaunch>;
 
 /** Newest launch first. A repeated token keeps the event that route checks use. */
-async function readIndexed({ store }: IndexedContext, db: PoolClient): Promise<Outcome<IndexedLaunch[]>> {
+async function readIndexed(
+  { store }: IndexedContext,
+  db: PoolClient,
+  addresses: string[] | null,
+): Promise<Outcome<IndexedLaunch[]>> {
   const result = await db.query(
     `SELECT * FROM (
        SELECT DISTINCT ON (m.token) m.token,m.name,m.symbol,m.pair_type,m.block_timestamp,
@@ -125,11 +132,12 @@ async function readIndexed({ store }: IndexedContext, db: PoolClient): Promise<O
        LEFT JOIN fusion_app.covered_launch l ON l.scope_id=m.scope_id AND l.generation_id=m.generation_id
          AND l.stream_id=m.stream_id AND l.event_id=m.event_id AND l.token=m.token
        WHERE m.scope_id=$1 AND m.generation_id=$2 AND m.stream_id='base'
+         AND ($3::text[] IS NULL OR m.token=ANY($3))
        ORDER BY m.token, l.event_id IS NULL, m.block_timestamp, m.event_id
      ) listed
      ORDER BY (position->>'blockNumber')::bigint DESC NULLS LAST, (position->>'transactionIndex')::int DESC,
        (position->>'logIndex')::int DESC, block_timestamp DESC NULLS LAST, token ASC`,
-    [store.scopeId, store.generationId],
+    [store.scopeId, store.generationId, addresses],
   );
   const parsed = z.array(indexedLaunch).safeParse(result.rows);
   return parsed.success ? ok(parsed.data) : err({ code: "INVALID_PAGE" });
@@ -145,13 +153,17 @@ interface LaunchInventory {
   launches: Launch[];
   /** Every other indexed launch. */
   unready: IndexedLaunch[];
-  trending: readonly TrendingToken[];
+  trending: readonly RankedToken[];
   epochs: string[];
 }
 
 /** Discovery and eligibility are separate reads of one database snapshot. Only
  * `ready_clanker` admits a launch. Labels are optional and never admit one. */
-export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInventory>> {
+export function readLaunches(
+  ctx: IndexedContext,
+  selection: "all" | "eligibility" | string[] = "all",
+): Promise<Outcome<LaunchInventory>> {
+  const addresses = Array.isArray(selection) ? selection : null;
   return transaction(ctx.store, async (db) => {
     const { store, fork } = ctx;
     await planCatalog(db);
@@ -187,14 +199,14 @@ export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInvento
       .safeParse(cursors.rows);
     if (!epochs.success) return err({ code: "INVALID_CHECKPOINT" });
     const rows = await db.query(
-      `SELECT t.token,t.issuer,t.launch,t.route_digest,t.registration_required,t.expires_at,t.checked_at,t.spot_usdc::text,
+      `SELECT t.token,t.issuer,t.launch,t.route,t.token_decimals,t.route_digest,t.registration_required,t.expires_at,t.checked_at,t.spot_usdc::text,
         m.name,m.symbol,m.pair_type,m.block_timestamp,t.name AS enriched_name,t.symbol AS enriched_symbol
        FROM fusion_app.ready_clanker t
        LEFT JOIN chain_v1.launch_metadata m ON m.scope_id=t.scope_id AND m.generation_id=t.generation_id
          AND m.stream_id=t.launch_stream_id AND m.event_id=t.event_id AND m.token=t.token
        WHERE t.scope_id=$1 AND t.generation_id=$2 AND t.stream_id='local' AND t.launch_stream_id='base'
          AND t.block_number=$3 AND t.block_hash=$4 AND t.factory=$5 AND t.executor=$6 AND t.policy_version=$7
-         AND t.expires_at>clock_timestamp()
+         AND t.expires_at>clock_timestamp() AND ($8::text[] IS NULL OR t.token=ANY($8))
        ORDER BY (t.launch->>'blockNumber')::bigint DESC, (t.launch->>'transactionIndex')::int DESC,
          (t.launch->>'logIndex')::int DESC, t.token ASC`,
       [
@@ -205,6 +217,7 @@ export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInvento
         fork.factory,
         fork.executor,
         fork.policy ?? 1,
+        addresses,
       ],
     );
     const parsed = z.array(launch).safeParse(rows.rows);
@@ -215,12 +228,14 @@ export function readLaunches(ctx: IndexedContext): Promise<Outcome<LaunchInvento
     )
       return err({ code: "INVALID_PAGE" });
     let known = complete && parsed.data.length === indexed;
-    if (complete && !known && candidates >= indexed) {
+    if (!addresses && complete && !known && candidates >= indexed) {
       const state = await routeProgress(ctx, db);
       if (state.kind === "error") return state;
       known = state.value.complete && state.value.tradable === parsed.data.length;
     }
-    const listed = await readIndexed(ctx, db);
+    // An immutable page already owns its labels and order. Only ready
+    // routes, coverage and the cursor epochs contribute to eligibility.
+    const listed = selection === "eligibility" ? ok([]) : await readIndexed(ctx, db, addresses);
     if (listed.kind === "error") return listed;
     const trending = await currentTrending(store, db);
     const ready = new Set(parsed.data.map((item) => item.token));

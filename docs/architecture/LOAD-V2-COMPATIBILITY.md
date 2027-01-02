@@ -1,9 +1,15 @@
 # Public asset loading and compatibility
 
 Discover, All, Clanker and Fusion open in newest-first order. Stocks opens
-in name order. Trending alternates ranked Clankers with stocks and Selected follows draft
-order. The v2 bootstrap and interactive reads use the same query keys.
+in name order. Indexed Trending shows all ranked Clankers in provider order, then alternates
+unranked launches with stocks. Selected follows draft order. The v2 bootstrap and interactive reads use the same query keys.
 Explicit `interleaved-discovery` queries remain supported for existing clients.
+
+Verified Clanker rows include the saved path in `capabilities.clankerRoute` and
+the checked token precision in `capabilities.tokenDecimals` when available.
+Release both ends together because the previous browser schema rejects new
+fields. Selection is local. Final purchase review fetches up to ten addresses
+in one scoped lookup and requires fresh registered paths at the quote block.
 
 
 `POST /api/v1/load` accepts the existing unversioned request union and the new
