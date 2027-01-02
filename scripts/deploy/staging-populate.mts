@@ -8,13 +8,17 @@ import { manifestReportSchema, type ManifestReport } from "../demo/batch/summary
 /** Releases keep the running Anvil. Without a history limit a batch would run it out of memory.
  * `docker exec` inherits the setting the container was started with. */
 export const historyBoundedBody = (anvil: string) =>
-  `docker exec ${q(anvil)} node -e ${q('process.stdout.write(process.env.ANVIL_PRUNE_HISTORY ? "bounded" : "unbounded")')}`;
-export function historyBounded(output: string): Result<void, DeployError> {
-  switch (output.trim()) {
-    case "bounded": return ok(undefined);
-    case "unbounded": return err({ code: "ANVIL_HISTORY_UNBOUNDED" });
-    default: return err({ code: "ANVIL_HISTORY_UNREADABLE" });
-  }
+  `docker exec ${q(anvil)} node -e ${q(
+    'const state = require("node:fs").statSync("/demo/chain/state.json", { throwIfNoEntry: false });' +
+    'process.stdout.write(process.env.ANVIL_PRUNE_HISTORY ? "bounded" + (state ? " " + state.size : "") : "unbounded")'
+  )}`;
+export function historyBounded(output: string): Result<{ snapshotBytes?: number }, DeployError> {
+  const text = output.trim();
+  if (text === "unbounded") return err({ code: "ANVIL_HISTORY_UNBOUNDED" });
+  if (text === "bounded") return ok({}); // Before the first scheduled save.
+  const bytes = /^bounded ([0-9]+)$/.exec(text)?.[1];
+  return bytes && Number.isSafeInteger(Number(bytes))
+    ? ok({ snapshotBytes: Number(bytes) }) : err({ code: "ANVIL_HISTORY_UNREADABLE" });
 }
 
 /** Bounded below the workflow step timeout; the journal resumes an interrupted batch on the next release of this SHA. */

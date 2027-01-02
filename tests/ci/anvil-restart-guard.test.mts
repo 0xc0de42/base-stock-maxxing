@@ -74,8 +74,8 @@ test("the manual restart script is exempt because it does change Anvil's lifecyc
 test("an Anvil command injected into the real release script is caught", () => {
   const source = readFileSync("scripts/deploy/staging-release.mts", "utf8");
   for (const [from, to] of [["stop --timeout 90 frontend backend reader ponder", "stop --timeout 90 frontend backend reader ponder anvil"],
-    ["--force-recreate --wait --wait-timeout 300 reader ponder\\n", "--force-recreate --wait --wait-timeout 300 reader ponder anvil\\n"],
-    ["up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder", "up -d --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder"]] as const) {
+    ["--force-recreate --wait --wait-timeout 300 ponder\\n", "--force-recreate --wait --wait-timeout 300 ponder anvil\\n"],
+    ["up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 ponder", "up -d --no-build --pull never --force-recreate --wait --wait-timeout 300 ponder"]] as const) {
     assert.ok(source.includes(from), from);
     assert.notDeepEqual(anvilLifecycleViolations(source.replace(from, to), "typescript"), [], to);
   }

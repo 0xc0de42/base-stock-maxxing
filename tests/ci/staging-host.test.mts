@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { proof, withHealth, type Host } from "../../scripts/deploy/staging-host.mts";
+import { localHost, proof, withHealth, type Host } from "../../scripts/deploy/staging-host.mts";
 import { fixture, observations } from "./staging-fixture.mjs";
 import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { parseContainer, runtimeProof } from "../../scripts/deploy/staging-policy.mts";
+
+test("publication exposes only known failure codes to the release coordinator", async () => {
+  const run = (message: string, operation = "start-applications") =>
+    localHost(`echo 'private detail' >&2; echo 'FUSION_PUBLISH_FAILURE ${message}' >&2; exit 1`, operation);
+  assert.deepEqual(await run("LOCAL_HEAD_TIMEOUT"), err({ code: "LOCAL_HEAD_TIMEOUT", operation: "start-applications" }));
+  for (const input of ["PRIVATE_KEY", "LOCAL_HEAD_TIMEOUT /private", "UNPROVEN_PUBLICATION?key=example"])
+    assert.deepEqual(await run(input), err({ code: "DEPLOY_COMMAND_FAILED", operation: "start-applications" }));
+  assert.deepEqual(await run("LOCAL_HEAD_TIMEOUT", "other"), err({ code: "DEPLOY_COMMAND_FAILED", operation: "other" }));
+});
 
 const base = {
   id: "a".repeat(64), imageId: "sha256:" + "b".repeat(64), imageRef: "fusion-staging:d1adc1a", project: "fusion-lightsail",

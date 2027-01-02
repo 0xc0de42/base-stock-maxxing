@@ -118,6 +118,33 @@ function fakeHost(t: test.TestContext, overrides: Overrides = {}, scenario: Scen
   return { host, commands, output, body, directory, phase: () => phase, operations: () => commands.map(command => command.operation) };
 }
 
+test("manual compaction keeps the same image and verifies the stopped snapshot before publication", async t => {
+  const run = request("compact");
+  const fake = fakeHost(t, {
+    "host-identity": async () => ok([fixture().before.current, "a".repeat(64), sha256(run.env.secretContents)].join("\n")),
+    "verify-compaction": async () => ok(JSON.stringify({ check: "chain-state", status: "trimmed",
+      transactions: 1579, before: 8905378794, after: 30538018 })),
+  });
+  assert.deepEqual(await restartAnvil(fake.host, run), ok(undefined));
+  const order = fake.operations();
+  assert.ok(order.indexOf("backup-anvil-state") < order.indexOf("verify-compaction"));
+  assert.ok(order.indexOf("verify-compaction") < order.indexOf("start-applications"));
+  assert.ok(fake.output.some(line => line.includes('"transactions":1579')));
+  assert.ok(!fake.output.join("").includes(KEY));
+});
+
+test("invalid compaction evidence cannot reopen ingress", async t => {
+  const run = request("compact");
+  const fake = fakeHost(t, {
+    "host-identity": async () => ok([fixture().before.current, "a".repeat(64), sha256(run.env.secretContents)].join("\n")),
+    "verify-compaction": async () => ok(JSON.stringify({ check: "chain-state", status: "trimmed",
+      transactions: 1, before: 900, after: 901 })),
+  });
+  assert.deepEqual(await restartAnvil(fake.host, run), err({ code: "COMPACTION_EVIDENCE_INVALID" }));
+  assert.ok(!fake.operations().includes("start-ingress"));
+  assert.equal(fake.phase(), "failed");
+});
+
 test("manual restart closes ingress, verifies the chain, rebuilds in a fresh generation and opens HTTPS last", async t => {
   const fake = fakeHost(t);
   const result = await restartAnvil(fake.host, request());
@@ -142,7 +169,7 @@ test("manual restart closes ingress, verifies the chain, rebuilds in a fresh gen
   assert.match(anvil, /--no-deps -T permissions[\s\S]*--no-deps -T migrate[\s\S]*--wait --wait-timeout 600 anvil\n/);
   assert.doesNotMatch(anvil, /up -d[^\n]*(?:backend|frontend|reader|ponder|caddy)\n/);
   assert.match(fake.body("start-applications"),
-    /--no-deps -T provision[\s\S]* reader\n[\s\S]* ponder\n[\s\S]*--no-deps -T publish[\s\S]*openssl rand -hex 32[\s\S]* backend\n[\s\S]* frontend\n/);
+    /--no-deps -T provision[\s\S]* ponder\n[\s\S]*--no-deps -T publish\n[\s\S]* reader\n[\s\S]*openssl rand -hex 32[\s\S]* backend\n[\s\S]* frontend\n/);
   assert.equal(issuedRelease(fake.body("start-applications")), "4".repeat(40) + "-anvil-77-1");
   assert.ok(operations.lastIndexOf("anvil-state") < operations.indexOf("start-applications"));
   assert.ok(operations.indexOf("chain-proof", operations.indexOf("start-applications")) < operations.indexOf("start-ingress"));

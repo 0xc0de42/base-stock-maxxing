@@ -29,8 +29,9 @@ manual maintenance using the non-cancelling `fusion-staging-release` group.
    with the job's short-lived registry credential, verify the image revision
    and remove the credential. Copy the boot coordinator out of the image.
 4. Stop `frontend`, `backend`, `reader` and `ponder` with a 90-second grace
-   period. Run `migrate`, recreate the reader and Ponder from the candidate and
-   run `publish`. Issue a new [service credential](#service-credential), then
+   period. Run `migrate`, recreate Ponder and publish the verified views.
+   Recreate the reader only after publication commits so its queries cannot
+   deadlock with view replacement. Issue a new [service credential](#service-credential), then
    recreate Fusion and Next.js. This single-host replacement briefly interrupts
    service. Only migrations and view changes compatible with the existing
    generation **and** previous application may use this path.
@@ -272,9 +273,10 @@ before dispatch.
 | `upstream` | The rendered Anvil environment has changed and the binary is unchanged. |
 | `config` | Apply reviewed configuration or ingress changes with the existing Anvil image and binary. |
 | `version` | The mounted binary or image differs. Install any reviewed replacement binary on the host first. Anvil uses the current application image. |
+| `compact` | Trim accumulated traces with the existing Anvil image, binary and environment. See [compaction](#reason-compact). |
 | `recover` | Anvil stopped or private chain clients detached. See [recovery](#reason-recover). |
 
-For `upstream`, `config` and `version`, begin with healthy indexed services.
+For `upstream`, `config`, `version` and `compact`, begin with healthy indexed services.
 
 1. Check the lease, release pointer, existing mounts, settings, binary,
    runtime and origins. Verify 31337, pin, factory code and funded accounts.
@@ -299,8 +301,8 @@ For `upstream`, `config` and `version`, begin with healthy indexed services.
    matching Ponder schema, run permissions and migrations and start Anvil
    alone. Compare the canonical checkpoint, pin, factory code and all
    20 test account balances with the quiet evidence.
-6. Provision the new binding, start the reader and Ponder, publish verified
-   views, issue a new credential and start Fusion and Next.js. Verify runtime,
+6. Provision the new binding, start Ponder, publish verified views and start
+   the reader. Issue a new credential and start Fusion and Next.js. Verify runtime,
    index generation and checkpoint before opening Caddy. Recheck PostgreSQL
    identity, topology, the credential and HTTPS on both origins. Verification allows up to ten minutes
    for certificate issuance. On success advance `previous` and `current`
@@ -348,6 +350,33 @@ and nothing is rolled back.
 Do not reboot or stop the host until the unit is enabled and active. Without it nothing
 stops the fork in order or starts it again. On a host without the setup the
 [service credential](#service-credential) is not renewed either and expires after seven days.
+
+### Reason `compact`
+
+A release reports the latest saved state size before starting its batch. At
+3 GiB it warns that the next periodic save could exceed the reader's RPC
+deadline. This is an advisory threshold based on the local replay. File size
+alone cannot predict the duration of the next save. The batch still runs.
+
+The wallet listener and queue live inside the Anvil container. To pick up
+changes to that launcher, deploy the application image first, then schedule
+the manual `version` workflow. This also loads the reviewed stage settings
+and trims existing traces. Future `compact` runs refuse a changed binary or
+Anvil environment. If only settings changed, review them and use `config`.
+
+Schedule maintenance between **completed** batches. Check the active journal
+and required historical reads first. Restarting loses in-memory historical
+state and removes debug traces from transactions already mined. Keep the
+verified backup. During the window the workflow closes ingress, captures the
+quiet checkpoint and backs up the stopped fork. The launcher streams a compact
+copy before loading it. The workflow checks the launcher's transaction count
+and before/after sizes, proves chain continuity and rebuilds the index under a
+fresh generation before reopening ingress. Zero removed traces with unchanged
+size is a successful no-op. Missing or inconsistent evidence stops recovery
+before ingress opens. Never edit the live snapshot.
+
+Traces accumulate again after new writes. The 300-second save interval,
+32-block history setting and manual-only restart policy remain in place.
 
 ### Reason `recover`
 

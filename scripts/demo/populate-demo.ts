@@ -6,7 +6,7 @@ import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfigur
 import { demoPortfolio } from "./portfolio";
 import { hashValue } from "../../frontend/src/fusion/live/units";
 import { describeAppConfigError, networkCause, readAppConfig, waitingForIndex } from "./batch/app-config";
-import { failureExit } from "./batch/interruption";
+import { failureExit, reportBlockFailure } from "./batch/interruption";
 import { populateRequest } from "./populate-request";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -71,7 +71,7 @@ async function main() {
       const remote = parseIndexDeployment(demoIndexDeployment(config));
       if (hashValue(local) !== hashValue(remote)) throw new Error("Split deployment mismatch.");
     }
-    await populateIndexDemo(config, origin, rpcUrl, {
+    const result = await populateIndexDemo(config, origin, rpcUrl, {
       workflow,
       readConcurrency: setting(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16),
       batchStallMs: setting(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000),
@@ -81,6 +81,7 @@ async function main() {
       images,
       batch,
     });
+    if (result.kind === "error") process.exitCode = reportBlockFailure(result.error);
     return;
   }
   throw new Error("Demo population requires a configured index deployment.");

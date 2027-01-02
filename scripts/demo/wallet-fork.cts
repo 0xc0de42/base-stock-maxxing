@@ -4,7 +4,7 @@ import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog
 import { z } from "zod";
 import { parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
 import { decodeRuntime, publicRuntime, type PublicRuntime } from "../../packages/fusion-read/src/publicRuntime";
-import { queuedRpc, readRuntime } from "./wallet-transport.cts";
+import { queuedRpc, readRuntime, type RuntimeFailure } from "./wallet-transport.cts";
 
 export interface WalletFork {
   pin: BasePin;
@@ -41,9 +41,9 @@ const unavailable = err("FORK_UNAVAILABLE" as const);
 export async function walletDeployment(
   fork: WalletFork,
   signal: AbortSignal,
-): Promise<Result<Deployment, "FORK_UNAVAILABLE">> {
+): Promise<Result<Deployment, RuntimeFailure>> {
   const response = await readRuntime(fork.runtimeSocket, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
-  if (response.kind === "error") return unavailable;
+  if (response.kind === "error") return response;
   const runtime = decodeRuntime(response.value);
   if (runtime.kind === "error" || !isDeepStrictEqual(fork.pin, runtime.value.pin)) return unavailable;
   let raw: unknown;

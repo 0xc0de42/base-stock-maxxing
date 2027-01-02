@@ -155,6 +155,13 @@ A runner exits with status 75 when a new attempt can succeed. `scripts/demo/batc
 
 Before each retry the batch checks the fork. If its start block is no longer canonical, it reports `BATCH_FORK_CHANGED`. If Anvil restarted since the step began, it stops with the step's own code, because the latest blocks may be lost. A stopped batch doesn't retry. A new run for the same commit gets three new attempts.
 
+For the public block comparison, the runner reads the same height up to 30
+times when a block or hash is missing or the gateway returns 502, 503 or 504.
+Exit 76 preserves `APP_BLOCK_UNAVAILABLE`. A new attempt uses the same journal
+and the existing instance and fork checks. Exit 77 preserves
+`APP_FORK_MISMATCH` and stops on a conflicting hash immediately. Both codes
+reach the final batch summary even when child stderr remains on the host.
+
 ### Stopping a run, and its locks
 
 Three lock files keep a second writer off the fork: `batches/active.lock` (the batch), `batches/<sha>/runner.lock` (its curated runner) and `runner.lock` in the population directory (the originals, and the curated runner of a fresh preset). `scripts/demo/run-lock.ts` owns all three.

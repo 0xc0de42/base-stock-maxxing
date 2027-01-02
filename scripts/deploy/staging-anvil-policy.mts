@@ -8,14 +8,14 @@ import { HOST_ROOT, APPLICATIONS, applicationOverrides, externalVolumes, imageDi
   type Container, type DeployError, type JsonObject } from "./staging-policy.mjs";
 
 /** `recover` starts a stopped Anvil or re-attaches detached dependents; staging-anvil-recover-policy.mts decides which. */
-export const RESTART_REASONS = ["upstream", "config", "version", "recover", "cutover"] as const;
+export const RESTART_REASONS = ["upstream", "config", "version", "recover", "compact", "cutover"] as const;
 export type RestartReason = typeof RESTART_REASONS[number];
 /** Matches stop_grace_period in deploy/compose.yaml: Anvil writes its state file on SIGTERM. */
 export const ANVIL_STOP_GRACE_SECONDS = 120;
 export const APPLICATION_STOP_GRACE_SECONDS = 90;
 export const INGRESS_STOP_GRACE_SECONDS = 30;
 /** Public HTTPS opens only on a verified chain with a ready application. */
-export const START_ORDER = ["anvil", ...APPLICATIONS, "caddy"] as const;
+export const START_ORDER = ["anvil", "ponder", "reader", "backend", "frontend", "caddy"] as const;
 export const CUTOVER_ROOT = `${HOST_ROOT}/cutover`;
 export const BACKUP_ROOT = `${HOST_ROOT}/backups`;
 /** Same rule as canFundFirstPurchase in scripts/demo/funding.cts: 5 USDC (6 decimals) and some gas. */
@@ -107,6 +107,10 @@ export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> 
     case "upstream":
       if (changes.anvilBinary) return err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" });
       if (!changes.anvilEnv) return err({ code: "RESTART_REASON_NOT_APPLICABLE" });
+      break;
+    case "compact":
+      if (changes.anvilBinary) return err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" });
+      if (changes.anvilEnv) return err({ code: "COMPACTION_REQUIRES_UNCHANGED_ENV" });
       break;
     case "config":
       if (changes.anvilBinary) return err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" });

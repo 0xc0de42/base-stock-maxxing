@@ -176,6 +176,15 @@ closed log range can overlap. Writes, mixed batches, mutable block tags,
 unknown methods and mining commands are ordered barriers. A slow upload
 keeps its position. Each POST is forwarded intact at most once.
 
+Staging allows two concurrent pinned reads at the node. The population job
+keeps a width of one. For a pinned wallet read the first read-only fork proof
+can overlap a private pinned read. The second proof still runs at dispatch.
+Only a private runtime response reporting `INDEXING` permits a read to wait
+outside the queue before admission. A submission, invalid binding or failed
+proof never enters this retry path. Wallet failure logs include the method,
+phase, queue wait, elapsed time and a fixed reason code. They omit arguments
+and signed payloads.
+
 DEMO_RPC_POST_WRITE_DELAY_MS is required from 0 through 10000. Zero removes
 the fixed pause after forwarding a transaction. The demo still tracks the
 submitted hash, checks the mined receipt and verifies canonical blocks. A

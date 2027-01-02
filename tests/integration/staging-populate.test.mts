@@ -84,6 +84,15 @@ test("a batch that cannot pause public submissions says how to get an Anvil that
   assert.match(lines.at(-1) ?? "", /^::error title=Demo batch failed::.*Restart staging Anvil with reason version/);
 });
 
+test("large snapshots recommend compaction without restarting the fork or suppressing the batch", async t => {
+  const lines = captureLog(t);
+  const { host, operations } = recorder(async () => ok(complete + "\n0\n"), ok("bounded 8905378794"));
+  assert.deepEqual(await appendBatch(host, plan), ok(undefined));
+  assert.ok(lines.some(line => line.startsWith("::warning") && line.includes("compact")));
+  assert.ok(lines.some(line => line.includes('"snapshotBytes":8905378794')));
+  assert.deepEqual(operations.map(item => item.operation), batchOperations);
+});
+
 test("a completed batch passes its step", async t => {
   const lines = captureLog(t);
   const { host } = recorder(async () => ok(complete + "\n0\n"));

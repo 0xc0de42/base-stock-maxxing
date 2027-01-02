@@ -73,5 +73,6 @@ export function up(deployed: string, service: (typeof START_ORDER)[number]): str
 /** Binds the new generation, indexes it, publishes its verified views and only then starts the API and the
  * application, which share a credential issued for this release. */
 export const indexedApplications = (deployed: string, release: string) =>
-  `${deployed} --profile jobs run --rm --no-deps -T provision\n` + up(deployed, "reader") + up(deployed, "ponder") +
-  `${deployed} --profile jobs run --rm --no-deps -T publish\n` + issueCredential(release) + up(deployed, "backend") + up(deployed, "frontend");
+  `${deployed} --profile jobs run --rm --no-deps -T provision\n` + up(deployed, "ponder") +
+  `${deployed} --profile jobs run --rm --no-deps -T publish\n` + up(deployed, "reader") +
+  issueCredential(release) + up(deployed, "backend") + up(deployed, "frontend");

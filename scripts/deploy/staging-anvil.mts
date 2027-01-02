@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /** Manual staging Anvil restart (workflow staging-anvil.yml). The only writer of the host's anvil.env.
  * Sequence: inspect -> prepare -> quiesce ingress/applications -> stop Anvil -> back up -> write anvil.env ->
- * start Anvil, reader, Ponder, Fusion and Caddy -> verify -> commit. Decisions live in staging-anvil-policy.mts.
+ * start Anvil, Ponder, publish views, reader, Fusion and Caddy -> verify -> commit. Decisions live in staging-anvil-policy.mts.
  * Reason `recover` records a stopped Anvil's exit evidence and then takes this path from the stopped state,
  * or re-attaches detached dependents to a serving Anvil (staging-anvil-recover.mts). */
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -249,6 +250,22 @@ async function startVerified(host: Host, request: RestartRequest, found: Transit
   if (ready.kind === "error") return ready;
   const preserved = chainPreserved(baseline, after.value);
   if (preserved.kind === "error") return preserved;
+  if (context.reason === "compact") {
+    // The launcher trims while stopped. Consume only its structured startup
+    // record from this newly created container, never raw node diagnostics.
+    const record = await jsonCommand(host,
+      `docker logs ${q(started.value.id)} 2>/dev/null | grep -F '{"check":"chain-state","status":"trimmed",' | tail -1`,
+      "verify-compaction");
+    if (record.kind === "error") return err({ code: "COMPACTION_EVIDENCE_MISSING" });
+    const result = z.strictObject({
+      check: z.literal("chain-state"), status: z.literal("trimmed"),
+      before: z.int().positive(), after: z.int().positive(), transactions: z.int().nonnegative(),
+    }).safeParse(record.value);
+    if (!result.success || (result.data.transactions ? result.data.after >= result.data.before : result.data.after !== result.data.before))
+      return err({ code: "COMPACTION_EVIDENCE_INVALID" });
+    const { before, after, transactions } = result.data;
+    report("compaction", "verified", { before, after, transactions });
+  }
   report("anvil", "verified", { head: after.value.head.number, pin: after.value.pinHash });
   const applications = await startApplications(host, request, found);
   if (applications.kind === "error") return applications;

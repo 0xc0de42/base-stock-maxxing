@@ -210,7 +210,7 @@ test("an unhealthy-stack refusal names the manual recover restart, and only that
   const workflow = readFileSync(".github/workflows/staging-anvil.yml", "utf8");
   const name = workflow.match(/^name: (.+)$/m)?.[1];
   assert.ok(name && hint.value.includes(`"${name}"`));
-  assert.match(workflow, /upstream\|config\|version\|recover\|cutover\)/);
+  assert.match(workflow, /upstream\|config\|version\|recover\|compact\|cutover\)/);
   assert.match(hint.value, /reason recover/);
   assert.match(readFileSync("docs/architecture/LIGHTSAIL-DEPLOYMENT.md", "utf8"), /^### Reason `recover`$/m);
   assert.match(hint.value, /LIGHTSAIL-DEPLOYMENT\.md#reason-recover/);

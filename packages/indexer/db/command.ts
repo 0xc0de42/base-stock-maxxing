@@ -4,22 +4,29 @@ import { runDatabaseCommand } from "./activation.js";
 const args = process.argv.slice(2);
 const operation = args.length === 1 ? args[0] : "";
 try {
-  // /ready can precede the first scoped stream_head. Retry that read-only
-  // precondition alone, never a failed DDL transaction or invalid credentials.
-  const deadline = performance.now() + 30_000;
-  let result = await runDatabaseCommand(operation, process.env);
-  while (
-    operation === "publish" &&
-    result.kind === "error" &&
-    result.error.code === "LOCAL_HEAD_UNAVAILABLE" &&
-    performance.now() < deadline
-  ) {
+  // Compose readiness can precede the first local checkpoint. Wait only for
+  // the read-only prerequisite. Never retry a failed proof or DDL transaction.
+  const started = performance.now();
+  let reportAt = started;
+  for (;;) {
+    const result = await runDatabaseCommand(operation, process.env);
+    if (result.kind === "ok") break;
+    const { code } = result.error;
+    const now = performance.now();
+    if (
+      operation !== "publish" ||
+      !["LOCAL_HEAD_UNAVAILABLE", "PONDER_NOT_READY", "LOCAL_HEAD_READ_FAILED", "LOCAL_HEAD_TIMEOUT"].includes(code) ||
+      now - started >= 120_000
+    ) {
+      console.error(operation === "publish" ? `FUSION_PUBLISH_FAILURE ${code}` : code);
+      process.exitCode = 1;
+      break;
+    }
+    if (now >= reportAt) {
+      console.error(JSON.stringify({ check: "local-head", code, elapsedMs: Math.round(now - started) }));
+      reportAt = now + 10_000;
+    }
     await delay(1000);
-    result = await runDatabaseCommand(operation, process.env);
-  }
-  if (result.kind === "error") {
-    console.error(result.error.code);
-    process.exitCode = 1;
   }
 } catch {
   console.error("UNEXPECTED_DATABASE_COMMAND_FAILURE");

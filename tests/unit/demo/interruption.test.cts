@@ -65,14 +65,17 @@ test("a step reports how its runner ended", async t => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "runner.cjs");
   writeFileSync(file, `
-    const { failureExit } = require(${JSON.stringify(resolve(__dirname, "../../../scripts/demo/batch/interruption.ts"))});
+    const { failureExit, reportBlockFailure } = require(${JSON.stringify(resolve(__dirname, "../../../scripts/demo/batch/interruption.ts"))});
     const how = process.argv[2];
     if (how.startsWith("SIG")) process.kill(process.pid, how);
+    else if (how.startsWith("APP_")) process.exitCode = reportBlockFailure({code: how, height: 10});
     else if (how !== "completes") process.exitCode = failureExit(new Error(how));
     setTimeout(() => {}, how.startsWith("SIG") ? 10_000 : 0);`);
   const step = (how: string, signal = new AbortController().signal) => runStep(file, [how], { signal });
   assert.deepEqual(await Promise.all(["completes", "Batch quote changed", "Completed seed changed", "SIGKILL", "SIGTERM"].map(how => step(how))), [
     { kind: "ok", value: undefined }, { kind: "error", error: "interrupted" }, { kind: "error", error: "failed" },
     { kind: "error", error: "interrupted" }, { kind: "error", error: "failed" }]);
+  for (const code of ["APP_BLOCK_UNAVAILABLE", "APP_FORK_MISMATCH"])
+    assert.deepEqual(await step(code), { kind: "error", error: code });
   assert.deepEqual(await step("completes", AbortSignal.abort()), { kind: "error", error: "stopped" });
 });
