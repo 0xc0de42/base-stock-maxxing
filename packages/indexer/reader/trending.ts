@@ -151,10 +151,11 @@ export async function runTrending(config: ReaderConfig, pool: Pool, signal: Abor
             config.scopeId,
             config.generationId,
             JSON.stringify(
-              result.value.map(({ address, name, symbol }) => ({
+              result.value.map(({ address, name, symbol, market }) => ({
                 address,
                 name,
                 symbol,
+                market,
               })),
             ),
           ],

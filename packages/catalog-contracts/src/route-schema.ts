@@ -18,3 +18,11 @@ export const v4Path = z.strictObject({
   kind: z.literal("v4"),
   pools: z.array(key).min(1).max(2).refine((pools) => hasValidNativeCurrencies(pools), "Invalid ETH route"),
 });
+
+/** The registered path used for an indexed Clanker purchase and redemption. */
+export const clankerPath = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("v3"), tokens: z.array(contract).min(2).max(3),
+    fees: z.array(z.int().nonnegative().max(0xffffff)).min(1).max(2) })
+    .refine(route => route.tokens.length === route.fees.length + 1, "Inconsistent V3 path"),
+  v4Path,
+]);

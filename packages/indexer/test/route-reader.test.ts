@@ -510,6 +510,7 @@ await test("V5 native quotes cross ETH both ways at the same spot size before re
     sale: "969158",
     liquidity: "21",
     spotUsdc: "360000000000",
+    tokenDecimals: 18,
   });
   assert.equal(worker.metrics.quotes, 2);
   assert.equal(worker.metrics.simulations, 1);
@@ -528,6 +529,7 @@ await test("V5 native quotes cross ETH both ways at the same spot size before re
     sale: "969158",
     liquidity: "21",
     spotUsdc: "360000000000",
+    tokenDecimals: 18,
   });
   assert.equal(refresh.metrics.quotes, 2);
   assert.equal(refresh.metrics.simulations, 0);

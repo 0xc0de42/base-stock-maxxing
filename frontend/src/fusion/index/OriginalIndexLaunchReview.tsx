@@ -4,6 +4,8 @@ import type { Signer } from "ethers";
 import { err, ok } from "@fusion/catalog-contracts";
 import { Alert } from "@/src/ui";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
+import { assetSession } from "../assets/useAssetData";
+import { readClankerPaths } from "./clankerPaths";
 import { bpsText } from "../create/bps";
 import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
@@ -37,6 +39,7 @@ interface Props {
   ui: Ui;
   onEditBasket(): void;
   client: IndexClient;
+  clankerTokens: string[];
   form: CreateForm;
   total: string;
   account?: Address;
@@ -64,6 +67,7 @@ function Review({
   ui,
   onEditBasket,
   client,
+  clankerTokens,
   form,
   total,
   account,
@@ -86,6 +90,9 @@ function Review({
     [retry, setRetry] = useState(0);
   const alive = useRef(false),
     locked = useRef(false);
+  // Freeze the selected identities for this draft, including across retries.
+  // A catalog refresh cannot drop a required database path during review.
+  const [tokens] = useState(clankerTokens);
   const currentClient = useRef(client);
   currentClient.current = client;
   const activeReview = () => alive.current && currentClient.current === client;
@@ -134,7 +141,14 @@ function Review({
       const resolved = await resolveIndexIdentity(input, client.manifest.chainId, controller.signal);
       if (resolved.kind === "error") return resolved;
       if (!active) return err({ code: "REVIEW_CHANGED", message: "Launch review changed." });
-      return ok(await client.prepareCreate(account, fees ? { ...resolved.value, fees: fees.value } : resolved.value));
+      const terms = fees ? { ...resolved.value, fees: fees.value } : resolved.value;
+      if (!tokens.length) return ok(await client.prepareCreate(account, terms));
+      const scope = { chainId: BASE_CHAIN_ID, deploymentId: client.manifest.contracts.factory.toLowerCase() };
+      const catalog = assetSession(scope, client.manifest.chainId);
+      const paths = await readClankerPaths(catalog.client, scope, tokens, controller.signal);
+      if (paths.kind === "error") return paths;
+      if (!active) return err({ code: "REVIEW_CHANGED", message: "Launch review changed." });
+      return ok(await client.prepareCreate(account, terms, paths.value));
     };
     void prepare()
       .then((prepared) => {
@@ -155,7 +169,7 @@ function Review({
       active = false;
       controller.abort();
     };
-  }, [client, account, wrongNetwork, input, fees, retry, form.image]);
+  }, [client, account, wrongNetwork, input, fees, retry, form.image, tokens]);
   // A fee vault launch is signed only after its actual fees have been shown. Under the indexed policy the launch is
   // simulated exactly, so its fees must also match the form.
   const feesMatch =

@@ -34,7 +34,7 @@ try {
     Fusion: ["Fusion portfolio"],
     // Newest is ordered across sources. Stocks without a timestamp can be many pages later.
     All: [],
-    Trending: ["Token · Clanker", "Stock token"],
+    Trending: ["Token · Clanker"],
     Clanker: ["Token · Clanker"],
   };
   for (const [name, labels] of Object.entries(tabs)) {
@@ -54,6 +54,13 @@ try {
     }
     for (const label of labels) await expect(table.locator("tbody")).toContainText(label, { timeout: 30_000 });
     await capture(name);
+    if (name === "Trending") {
+      // Up to 100 ranked launches can precede the mixed catalog tail.
+      for (let rank = 1; rank <= 106 && !(await table.locator("tbody").getByText(/Stock token/).count()); rank += 5) {
+        await rows.locator("td:first-child").filter({ hasText: new RegExp(`^${rank}$`) }).scrollIntoViewIfNeeded();
+      }
+      await expect(table.locator("tbody")).toContainText("Stock token");
+    }
   }
 
   // The table virtualizes rows. Collect each rank across overlapping viewports.

@@ -273,6 +273,7 @@ function CreateFlow({ ctx, onBack, ...controls }: { ctx: Ctx; onBack: () => void
                     ui={ui}
                     onEditBasket={editBasket}
                     client={ctx.indexClient}
+                    clankerTokens={flow.clankerTokens}
                     form={form}
                     total={total}
                     account={wallet.address}

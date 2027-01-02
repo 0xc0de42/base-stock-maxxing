@@ -96,6 +96,25 @@ function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, 
   return { client, calls, costs };
 }
 
+test("indexed Clanker review prices the database path, runs the purchase simulation and rejects an old block", async () => {
+  const { client, calls } = fixture(() => 4_950_495n);
+  const route = { kind: "v3" as const, tokens: [client.manifest.settlementToken, asAddress(first)], fees: [3000] };
+  const paths = new Map([[first, { route, block: { number: String(block.number), hash: block.hash } }]]);
+  client.route = async () => assert.fail("a registered token should not trigger discovery");
+  client.ratio = async (address, used, snapshot) => {
+    assert.equal(address, first);
+    assert.deepEqual(used, route);
+    assert.deepEqual(snapshot, block);
+    return { numerator: 1n, denominator: 1n };
+  };
+  const quote = await client.prepareCreate(account, input, paths);
+  assert.deepEqual(quote.rows[0].route, route);
+  assert.equal(calls.length, 1);
+  paths.set(first, { route, block: { number: String(block.number), hash: keccak256("0xff") } });
+  await assert.rejects(client.prepareCreate(account, input, paths), /Retry for a current quote/);
+  assert.equal(calls.length, 1);
+});
+
 test("TST spends three micro-USDC too much, then fits exactly with the final fees and calldata", async () => {
   const { client, calls, costs } = fixture(attempt => attempt === 1 ? 4_950_498n : 4_950_495n);
   const quote = await client.prepareCreate(account, input);

@@ -57,15 +57,19 @@ PostgreSQL is the only source of the Clanker list. A page request reads these re
 | `chain_v1.launch_metadata` | Every other indexed launch, including pending, failed, expired and unregistered routes | Unavailable |
 | `chain_ops.clanker_trending` | Tokens in the current ranking without an indexed launch, including launches beyond the pin | Unavailable |
 
-An unavailable row carries the generic reason `route-unavailable`, no price and no launch hint. The API does not expose route, registration or proof states. Operators read those in `fusion_app.trending_disposition`. The picker shows the row, states that it isn't verified and disables selection. A selected token that becomes unavailable stays in the draft, blocks the next step and can be removed.
+Only a verified Clanker row carries the registered V3 or V4 path in `capabilities.clankerRoute`. Migration 018 stores token decimals with each successful check. Complete records supply token name, symbol and precision to review. Older observations use the existing contract metadata read until refreshed.
 
-Listing a token never queues a check or a registration. Transaction review and the registration signer still verify their own evidence.
+An unavailable row carries `route-unavailable` and no path or launch hint. A reported market price can still be displayed. The picker disables selection and lets users remove an existing choice that lost eligibility. Operators can inspect registration and proof failures in `fusion_app.trending_disposition`.
+
+A click on a verified row needs no user wallet, RPC discovery or registration request. At review the scoped client fetches the selected Clanker addresses together in one `lookup` request. Missing paths, a replaced fork or a mismatched quote block stop review. Pricing uses the registered path with fresh pool state. Code existence, account, network, amount, fees, slippage, purchase simulation and user approval checks still run. Saved drafts carry no executable path.
 
 The clanker source reports complete enumeration once the launch window reaches the pin, even while checks are pending. `refresh` stays `refreshing` until every indexed launch has a conclusive check. An unreadable ranking makes enumeration partial. Missing or invalid launch coverage makes the source unavailable and also withholds ranked tokens.
 
 ## Local registration
 
-Migration 013 adds an observation-only queue. The [worker](../../backend/src/indexing/routes/registration.ts) runs only on policy 2, chain 31337, profile `dev`. Every ten seconds Fusion renews the verifier lease independently of route reconciliation. The worker admits fresh ranked simulations and explicit operator requests. An unranked registration remains eligible as long as its checks pass. Browsing, lookup, selection and restored drafts never request registration.
+Migration 013 adds an observation-only queue. The [worker](../../backend/src/indexing/routes/registration.ts) runs on policy 2, chain 31337, for `dev` and `stage` only. Staging requires its own operator budget for the exact deployment. No budget is created by migration or deployment. Every ten seconds Fusion renews the verifier lease independently of route reconciliation. The worker admits fresh ranked simulations and explicit operator requests. An unranked registration remains eligible as long as its checks pass. Browsing, lookup, selection and restored drafts never request registration.
+
+The staging signer runs inside the Anvil container. When upgrading from a launcher that only reports a nonce for `dev`, finish the application release and demo batch, then use the [Anvil version restart](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart) to load the matching application image with the pinned binary. The restart preserves the fork and creates a new index generation. Confirm fresh nonce evidence for that generation in `fusion_app.verifier_readiness` before authorizing a batch. A normal application release leaves the running launcher unchanged.
 
 Inspect the current sample and proposed work as an operator with database access. A missing control row or a zero budget disables submissions. The runtime database role cannot authorize a batch or create an operator request.
 
@@ -74,15 +78,17 @@ SELECT rank,token,symbol,disposition,reason FROM fusion_app.trending_disposition
 SELECT token,origin,route_digest,state,reserved_nonce,attempt_deadline FROM fusion_app.registration_queue;
 ```
 
-After comparing the proposals with launch and route evidence, a local operator can authorize one submission for the current deployment. Run this only after seed activity finishes. Incrementing the batch starts a new budget. Restarting Fusion preserves the current one.
+After comparing the proposals with launch and route evidence, a fork operator can authorize one submission for the current deployment. Run this only after seed activity finishes. Incrementing the batch starts a new budget. Restarting Fusion preserves the current one.
 
 ```sql
 INSERT INTO fusion_app.registration_control AS b
 SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,1,1
-FROM fusion_app.route_execution WHERE profile='dev' AND chain_id=31337 AND policy_version=2
+FROM fusion_app.route_execution WHERE profile='dev' AND chain_id=31337 AND policy_version=2 AND instance_id=:'instance'
 ON CONFLICT (scope_id,generation_id,instance_id,deployment_hash,executor,policy_version)
 DO UPDATE SET batch=b.batch+1,max_submissions=1;
 ```
+
+This example targets a development instance named by the psql variable `instance`. For an approved staging batch, use its instance ID and the `stage` profile. The submission limit is per batch and can range from zero to 100. Each successful registration changes the head and requires fresh observations before selection.
 
 For an explicit off-ranking request use the independently reviewed token and digest as psql variables. This authorizes the specific path only within the same limited batch.
 
@@ -90,7 +96,7 @@ For an explicit off-ranking request use the independently reviewed token and dig
 INSERT INTO fusion_app.registration_request
 SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,token,route_digest
 FROM fusion_app.checked_route
-WHERE fork->>'profile'='dev' AND policy_version=2 AND passing AND registration_id IS NULL
+WHERE fork->>'profile'='dev' AND instance_id=:'instance' AND policy_version=2 AND passing AND registration_id IS NULL
 AND token=:'token' AND route_digest=:'digest' ON CONFLICT DO NOTHING;
 ```
 
@@ -102,8 +108,9 @@ On non-fixture forks the [reader](../../packages/indexer/reader/trending.ts) req
 [Clanker's public Trending list](https://docs.clanker.world/api-reference/public)
 once per minute. The [adapter](../../backend/src/catalog/clankerTrending.ts)
 matches ranked pool IDs to Base token records, verifies their chain and base token
-addresses, and keeps the first occurrence of each contract. It stores only the
-ordered addresses, names and symbols in `chain_ops.clanker_trending` for the
+addresses, and keeps the first occurrence of each contract. It stores the
+ordered addresses, names, symbols and available display observations in
+`chain_ops.clanker_trending` for the
 active scope and generation. Network errors and invalid responses leave the last
 successful sample in place. New requests ignore samples older than five minutes, so tokens
 known only from the ranking leave the list until the next successful sample.
@@ -160,19 +167,28 @@ block while the check is valid. Execution previews use separate quotes that
 account for fees, trade size and slippage. An older check without a price
 shows an unavailable value until the next verification.
 
-Both picker load versions keep the observed ranking and alternate it with stocks.
-Ranked tokens keep their place whether or not they are selectable. Unranked verified
-launches follow, then the remaining indexed launches, each newest first. A token appears
+Trending starts with the full provider ranking in order. After those rows, stocks alternate with the remaining launches, verified first and newest first within each group. The Clanker tab keeps launch order. The reader and resolution worker prioritize current ranks while preserving active review priority and checks for registered assets. A token appears
 once. A stock that is also ranked takes its Clanker place and keeps its own checks.
 The feed's name and symbol label only tokens without an indexed launch.
-Provider records never grant eligibility, registration or a transaction.
+Provider records never grant eligibility, registration or a transaction. When present, the provider's USD price, price changes, volume and reported market cap describe the same pool. A checked USDC spot remains a separate observation. Images and administrator addresses are optional. Missing values stay unavailable.
 
 ## Indexed load requests
 
-Both load versions, search, exact lookup, hydration and trending use the same listing before counting or paging. Missing provider ranking data leaves verified launches first. An incomplete launch window has unknown totals. A continuation must still match the execution head and the set of verified launches. Expired or replaced evidence can return `409 STALE_CURSOR`. A new ranking alone leaves open pages valid and offers an update.
+Both load versions, search, exact lookup, hydration and trending use the same listing before counting or paging. Missing provider ranking data leaves verified launches first. An incomplete launch window has unknown totals. A continuation must still match the execution head and the set of verified launches. Expired or replaced evidence can return `409 STALE_CURSOR`. The active picker polls every ten seconds. A new order refreshes automatically at the top. Further down, the picker retains the leading row and offers an update. Replaying a continuation checks the verified rows and coverage without transferring all pending launch metadata again. Exact lookups filter by address in PostgreSQL.
 
 The standalone `GET /api/v1/assets` has no capability field. It returns verified rows only and reports partial coverage while checks are pending.
 
 Stocks are independently filtered before merging. A stock failure leaves a verified Clanker identity intact. Portfolio accounting reads holdings independently of new-purchase eligibility.
 
 Run `npm run test:indexer:launches` for [boundary and replay fixtures](../../tests/integration/indexer-launches.test.mts) and [catalog regressions](../../tests/integration/indexed-assets.test.mts), including the full stock baseline and the 100,000-launch query fixture. The large fixture measures query behavior only.
+
+### Local paging measurements
+
+The January 2, 2027 PostgreSQL integration run used the name-sorted Clanker fixture, with a small set of registered, currently checked routes and a much larger unverified tail. The first request built the ordered snapshot. The continuation rechecked eligibility and read three more pages.
+
+| Indexed launches | First 50 rows | Next 150 rows |
+| ---: | ---: | ---: |
+| 5,000 | 408 ms | 142 ms |
+| 100,000 | 6,024 ms | 1,648 ms |
+
+These timings come from one local run. The initial sort still reads the full listing. AWS performance and a catalog with 100,000 active routes remain unmeasured.

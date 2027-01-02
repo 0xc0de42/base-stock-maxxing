@@ -43,7 +43,7 @@ assert.ok(apple);
 const overlap = apple.address;
 const usdc = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, profile: "dev" | "stage" = "dev") {
   const pg = requireOk(await startPostgres({ sizeMb: 1024 }));
   const admin = new Client({ connectionString: pg.urls.migrator });
   const ponder = new Client({ connectionString: pg.urls.ponder });
@@ -89,7 +89,7 @@ async function fixture(t: TestContext) {
       factory,
       executor,
       chainId: 31337,
-      profile: "dev",
+      profile,
       policy: 2,
       pinNumber: 500,
       pinHash: hex(500),
@@ -137,7 +137,7 @@ async function fixture(t: TestContext) {
     `INSERT INTO chain_ops.verified_head
     (scope_id,generation_id,profile,chain_id,runtime_generation,manifest_hash,instance_id,pin_number,pin_hash,
       deployment_hash,factory,executor,block_number,block_hash,block_timestamp,verified_at,expires_at)
-    VALUES($1,$2,'dev',31337,$3,$4,$5,500,$6,$7,$8,$9,501,$7,1000,now(),now()+interval '5 minutes')`,
+    VALUES($1,$2,$10,31337,$3,$4,$5,500,$6,$7,$8,$9,501,$7,1000,now(),now()+interval '5 minutes')`,
     [
       ...ids,
       runtime.generation,
@@ -147,6 +147,7 @@ async function fixture(t: TestContext) {
       ctx.blockHash,
       factory,
       executor,
+      profile,
     ],
   );
   await pool.query(
@@ -217,8 +218,11 @@ async function fixture(t: TestContext) {
       WHERE token<>$2`,
       [ctx.blockHash, token(3)],
     );
+    const path = (asset: string) => `jsonb_build_object('kind','v4','pools',jsonb_build_array(jsonb_build_object(
+      'currency0',least(${asset},'${usdc}'),'currency1',greatest(${asset},'${usdc}'),
+      'fee',0,'tickSpacing',60,'hooks','${issuer}')))`;
     await pool.query(`INSERT INTO fusion_app.token_route
-      SELECT id,revision,issuer,'{"kind":"v4"}',event_id,0,ARRAY['market'],'discovery',501,discovery_hash
+      SELECT id,revision,issuer,${path("token")},event_id,0,ARRAY['market'],'discovery',501,discovery_hash
       FROM fusion_app.resolve_route WHERE state='completed'`);
     if (!simulated) {
       await ponder.query(
@@ -232,19 +236,19 @@ async function fixture(t: TestContext) {
       (scope_id,generation_id,stream_id,event_id,executor,asset,factory,verifier,route_policy_version,
        issuer,route_digest,position_id,attestation_position_id,route,evidence,binding_block,binding_hash)
       SELECT $1,$2,'local','0x'||lpad(to_hex(i+5000),64,'0'),$3,'0x'||lpad(to_hex(10000+i),40,'0'),$4,$5,2,$6,
-      '0x'||lpad(to_hex(i),64,'0'),0,NULL,'{"kind":"v4"}','state',501,$7
+      '0x'||lpad(to_hex(i),64,'0'),0,NULL,${path("'0x'||lpad(to_hex(10000+i),40,'0')")},'state',501,$7
       FROM generate_series(1,162) i WHERE i NOT IN (3,4)`,
         [...ids, executor, factory, localVerifier, issuer, ctx.blockHash],
       );
     }
     await reader.query(
       `INSERT INTO chain_ops.route_check
-      (job_id,revision,route_digest,block_number,block_hash,attempt,started_at,checked_at,expires_at,status,reason,buy,sale,liquidity,spot_usdc,registration_id)
+      (job_id,revision,route_digest,block_number,block_hash,attempt,started_at,checked_at,expires_at,status,reason,buy,sale,liquidity,spot_usdc,registration_id,token_decimals)
       SELECT id,revision,route_digest,501,block_hash,1,now(),now(),
         CASE WHEN token<>$1 THEN now()+interval '115 seconds' END,
         CASE WHEN token=$1 THEN 'failed' WHEN registration_id IS NULL THEN 'simulated' ELSE 'registered' END, CASE WHEN token=$1 THEN 'SALE_FAILED' END,
         CASE WHEN token<>$1 THEN 1 END,CASE WHEN token<>$1 THEN 1 END,CASE WHEN token<>$1 THEN 1 END,
-        CASE WHEN token=$2 THEN 0.000000012345 END,registration_id
+        CASE WHEN token=$2 THEN 0.000000012345 END,registration_id,18
       FROM chain_ops.saved_route`,
       [overlap, token(2)],
     );
@@ -493,6 +497,14 @@ test("indexed catalog lists every launch, admits only current route checks and k
       const start = performance.now();
       const result = await query({ ...clanker, sort: "name" });
       t.diagnostic(size + " launches, first page " + Math.round(performance.now() - start) + " ms");
+      assert.equal(result.nextCursor.kind, "some");
+      const nextStart = performance.now();
+      const next = await load({ version: 2, kind: "continue", query: { ...clanker, sort: "name" },
+        snapshotId: result.snapshotId, cursor: result.nextCursor.value, count: 3 });
+      assert.equal(next.status, 200);
+      assert.equal(next.body.kind, "continue");
+      assert.equal(next.body.snapshot.pages.length, 3);
+      t.diagnostic(size + " launches, next 150 rows " + Math.round(performance.now() - nextStart) + " ms");
       assert.equal(result.pages[0].rows.length, 50);
       assert.deepEqual(result.total, some(size));
       const known = result.pages[0].rows.filter((row) => BigInt(row.identity.address) <= BigInt(token(162)));
@@ -561,19 +573,42 @@ test("the stored ranking lists tokens outside the launch window without making t
   const requests = t.mock.method(globalThis, "fetch", async () => Response.json({}));
 
   // 900 and 901 have no indexed launch. 3 is pending. 5 and 1 pass.
-  await rank([ranked(900), ranked(5), ranked(3), ranked(901), ranked(1)]);
+  const market = { priceUsd: "0.0001234", marketCapUsd: "200", volume24hUsd: "0", change24h: "-1.25",
+    image: "https://example.org/token.png", admin: token(789) };
+  await rank([{ ...ranked(900), market }, { ...ranked(5), market }, ranked(3), ranked(901), ranked(1)]);
   const snapshot = await query(trending);
   const { rows } = snapshot.pages[0];
   assert.deepEqual(clankers(rows).map(id), [token(900), token(5), token(3), token(901), token(1), token(6), token(2), overlap]);
   assert.equal(new Set(rows.map(id)).size, rows.length);
   assert.deepEqual(
-    rows.slice(0, 6).map((row) => row.classification),
-    ["token", "stock-token", "token", "stock-token", "token", "stock-token"],
+    rows.slice(0, 5).map(id),
+    [token(900), token(5), token(3), token(901), token(1)],
   );
   assert.deepEqual(
     clankers(rows).filter((row) => status(row) === "verified").map(id),
     [token(5), token(1), token(6), token(2), overlap],
   );
+  for (const row of rows.slice(0, 2)) {
+    assert.deepEqual(row.metadata.image, some(market.image));
+    assert.deepEqual(row.metadata.creator, some({ address: market.admin, role: "admin" }));
+    const price = row.valuation.primary;
+    assert.equal(price.status, "available");
+    assert.equal(price.value.amount, market.priceUsd);
+    assert.equal(price.value.currency, "USD");
+    assert.equal(row.returns["24h"].status, "available");
+    assert.equal(row.returns["24h"].value.amount, market.change24h);
+    assert.equal(row.volume24h.status, "available");
+    assert.equal(row.volume24h.value.amount, "0");
+    assert.equal(row.supplyValue.status, "available");
+    assert.equal(row.supplyValue.value.amount, "200");
+  }
+  assert.equal(rows[0].capabilities.status, "unavailable");
+  const picked = rows.find((row) => id(row) === token(5))?.capabilities;
+  assert.equal(picked?.status, "verified");
+  assert.equal(picked.tokenDecimals, 18);
+  assert.deepEqual(picked.clankerRoute, { kind: "v4", pools: [
+    { currency0: token(5), currency1: usdc, fee: 0, tickSpacing: 60, hooks: issuer },
+  ] });
   const labels = new Map(rows.map((row) => [id(row), row.metadata]));
   assert.equal(labels.get(token(900))?.symbol, "FEED900");
   assert.equal(labels.get(token(900))?.name, "Feed 900");
@@ -594,6 +629,9 @@ test("the stored ranking lists tokens outside the launch window without making t
   assert.equal(lookup.body.kind, "lookup");
   assert.deepEqual(lookup.body.rows.map(status), ["unavailable", "verified"]);
   assert.deepEqual(lookup.body.launchHints?.map((hint) => hint.token), [token(5)]);
+  const verified = await get({ sources: "clanker", sort: "provider-ranking" });
+  assert.equal(verified.status, 200);
+  assert.deepEqual(verified.body.page.rows.slice(0, 2).map(row => row.identity.address), [token(5), token(1)]);
   const standalone = await get({ sources: "clanker", q: token(900) });
   assert.equal(standalone.status, 200);
   assert.deepEqual(standalone.body.page.rows, []);
@@ -625,6 +663,23 @@ test("the stored ranking lists tokens outside the launch window without making t
   assert.equal(requests.mock.callCount(), 0);
   for (const table of ["registration_queue", "registration_request"])
     assert.equal((await pool.query("SELECT 1 FROM fusion_app." + table)).rowCount, 0, ctx.store.scopeId);
+});
+
+test("staging queues fresh ranked paths only on its own fork and needs an explicit budget", async (t) => {
+  const { ctx, admin, pool, insert, routes, rank } = await fixture(t, "stage");
+  await insert(1, 6);
+  await rank([ranked(5), ranked(1)]);
+  await routes(true);
+  assert.equal((await pool.query("SELECT token FROM fusion_app.resolve_route ORDER BY id LIMIT 1")).rows[0].token, token(5));
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
+  await admin.query(
+    "INSERT INTO fusion_app.registration_control SELECT scope_id,generation_id,instance_id,deployment_hash,executor,policy_version,1,1 FROM fusion_app.route_execution",
+  );
+  const next = requireOk(await nextRegistration(ctx));
+  assert.equal(next.kind, "some");
+  assert.equal(next.value.token, token(5));
+  assert.equal(requireOk(await reserveRegistration(ctx, next.value, Date.now() + 10000)), true);
+  assert.deepEqual(requireOk(await nextRegistration(ctx)), none());
 });
 
 test("local registration requires current ranked or operator evidence and a bounded exclusive reservation", async (t) => {

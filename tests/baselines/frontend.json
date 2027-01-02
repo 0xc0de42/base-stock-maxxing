@@ -334,6 +334,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "live Trending replaces page zero on the next observation, preserving an active scroll",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "metric checks update retained rows without retrying a failed continuation",
       "nesting": 0,
       "skip": false,
@@ -391,6 +398,13 @@
     {
       "file": "asset-data.test",
       "name": "returning to Markets adopts the pending launch query beyond its idle timeout",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "review reads stored Clanker paths in one batch and refuses a missing or revoked path",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1525,6 +1539,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "funded review returns the simulated call and gas bound without sending a transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "indexed Clanker review prices the database path, runs the purchase simulation and rejects an old block",
       "nesting": 0,
       "skip": false,
       "todo": false

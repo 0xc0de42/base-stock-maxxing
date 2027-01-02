@@ -90,7 +90,7 @@ export function createIndexedCatalog() {
     if (cursor.kind === "some" && (!checkpoint || checkpoint.expires <= Date.now() || binding !== checkpoint.binding))
       return stale();
     const scope = { deploymentId: ctx.fork.factory, chainId: 8453 };
-    const collection = await source.read({ scope, sources });
+    const collection = await source.read({ scope, sources, includeTrending: sort === "provider-ranking" });
     if (collection.kind === "error") return checkpoint ? stale() : unavailable(sources);
     const data = collection.value;
     if (checkpoint && (checkpoint.revision !== data.dataRevision || checkpoint.expires <= Date.now())) return stale();

@@ -32,13 +32,14 @@ export async function scheduleRoutes(db: PoolClient, store: Scope, limit: number
   const inserted = await db.query(
     `INSERT INTO fusion_app.resolve_route (${columns},epochs)
      SELECT ${columns},epochs FROM fusion_app.route_target t
+     LEFT JOIN chain_ops.clanker_rank r USING(scope_id,generation_id,token)
      WHERE ${key} AND NOT EXISTS (
        SELECT 1 FROM fusion_app.resolve_route j WHERE (j.scope_id,j.generation_id,j.stream_id,j.launch_stream_id,
          j.event_id,j.token,j.factory,j.executor,j.policy_version,j.runtime_generation,j.manifest_hash,j.deployment_hash,
          j.instance_id,j.pin_hash)=(t.scope_id,t.generation_id,t.stream_id,t.launch_stream_id,
          t.event_id,t.token,t.factory,t.executor,t.policy_version,t.runtime_generation,t.manifest_hash,t.deployment_hash,
          t.instance_id,t.pin_hash))
-     ORDER BY event_id LIMIT $3 ON CONFLICT DO NOTHING`,
+     ORDER BY r.rank NULLS LAST,event_id LIMIT $3 ON CONFLICT DO NOTHING`,
     [...scope(store), limit],
   );
   const count = (inserted.rowCount ?? 0) + (reopened.rowCount ?? 0);
@@ -54,9 +55,10 @@ export function claimResolution(store: Store): Promise<Outcome<Option<Lease>>> {
       `WITH due AS (
         SELECT w.id,w.epochs,w.registration_id FROM fusion_app.route_job w
         JOIN fusion_app.resolve_route j USING (id)
+        LEFT JOIN chain_ops.clanker_rank r ON r.scope_id=w.scope_id AND r.generation_id=w.generation_id AND r.token=w.token
         WHERE w.scope_id=$1 AND w.generation_id=$2 AND (w.reusable OR w.has_input)
           AND (j.state='waiting' OR (j.state='running' AND j.lease_expires_at<=clock_timestamp()))
-        ORDER BY j.attempts,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
+        ORDER BY j.attempts,r.rank NULLS LAST,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
       )
       UPDATE fusion_app.resolve_route j SET state='running',attempts=j.attempts+1,lease_token=gen_random_uuid(),
         lease_expires_at=clock_timestamp()+interval '10 seconds',source_registration_id=due.registration_id,epochs=due.epochs

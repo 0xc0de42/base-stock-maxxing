@@ -15,7 +15,10 @@ function current(row: AssetRow, block: BlockRef | undefined) {
     (caps.status === "verified" &&
       caps.funding &&
       caps.redemption &&
-      (!block ||
+      // The picker accepts the backend's registered path immediately. The
+      // launch quote binds it to the execution block at review.
+      (caps.clankerRoute !== undefined ||
+        !block ||
         (caps.block.number === String(block.number) && caps.block.hash.toLowerCase() === block.hash.toLowerCase())))
   );
 }
@@ -76,6 +79,7 @@ export function useIndexBasketEligibility(
     return () => controller.abort();
   }, [client, scope]);
   const results: Record<string, BasketEligibility> = {};
+  const clankerTokens: string[] = [];
   for (const token of tokens) {
     const key = token.toLowerCase();
     const row = visible.get(key);
@@ -84,6 +88,7 @@ export function useIndexBasketEligibility(
         status: "checking",
       };
     } else if (row) {
+      if (row.capabilities.status === "verified" && row.capabilities.clankerRoute) clankerTokens.push(key);
       results[key] = { status: "available", description: row.metadata.symbol };
     } else if (query && !read) {
       results[key] = { status: "checking" };
@@ -91,5 +96,5 @@ export function useIndexBasketEligibility(
       results[key] = { status: "stale" };
     }
   }
-  return results;
+  return { results, clankerTokens };
 }

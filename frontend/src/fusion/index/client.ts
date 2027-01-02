@@ -20,6 +20,7 @@ import type { PricedRoute } from "./assetPricing";
 import { findRoute, quoteCost, quoteProceeds, readRatio } from "./assetPricing";
 import { quoteLaunch } from "./launchQuote";
 import { readMarket } from "./marketRead";
+import type { ClankerPaths } from "./clankerPaths";
 import type { QuoteContext } from "./quoteContext";
 import type { QuoteFailure, Submittable } from "./quoteReview";
 import { checkFunding, checkQuote, refuseReview, verifyCall } from "./quoteReview";
@@ -170,14 +171,28 @@ export class IndexClient {
       return acceptedInput(err({ code: "CHAIN_CHANGED", message: "Chain snapshot changed. Refresh the quote." }));
     }
   }
-  async token(address: Address, block: BlockRef): Promise<TokenMeta> {
+  async token(address: Address, block: BlockRef, registered?: Omit<TokenMeta, "address">): Promise<TokenMeta> {
+    // Keep the code check at the quote block. A complete indexed record
+    // saves three metadata calls without changing the legacy cache.
+    if (registered) return acceptedInput(await this.readToken(address, block, registered));
     return this.tokenReads.read(this.readKey(block, address.toLowerCase()), async () =>
       acceptedInput(await this.readToken(address, block)),
     );
   }
-  private async readToken(address: Address, block: BlockRef): Promise<Result<TokenMeta, TokenFailure>> {
+  private async readToken(
+    address: Address,
+    block: BlockRef,
+    registered?: Omit<TokenMeta, "address">,
+  ): Promise<Result<TokenMeta, TokenFailure>> {
     if ((await this.provider.getCode(address, block.number)) === "0x")
       return err({ code: "NO_TOKEN", message: `No token at ${address}.` });
+    if (registered)
+      return ok({
+        address,
+        name: registered.name.slice(0, 200),
+        symbol: registered.symbol.slice(0, 80),
+        decimals: registered.decimals,
+      });
     const t = new Contract(address, INDEX_ERC20_ABI, this.provider),
       at = { blockTag: block.number };
     const [name, symbol, decimals] = await Promise.all([t.name(at), t.symbol(at), t.decimals(at)]);
@@ -235,8 +250,8 @@ export class IndexClient {
     return "round-trip";
   }
 
-  async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
-    return acceptedInput(await quoteLaunch(this.context, account, input));
+  async prepareCreate(account: Address, input: IndexCreateInput, clankerPaths?: ClankerPaths): Promise<IndexQuote> {
+    return acceptedInput(await quoteLaunch(this.context, account, input, clankerPaths));
   }
   async market(address: Address, account?: Address, supplied?: BlockRef, allowChildren = true): Promise<IndexMarket> {
     return acceptedInput(await readMarket({ ctx: this.context, address, account, supplied, allowChildren }));

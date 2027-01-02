@@ -50,7 +50,7 @@ const blockedStock = (row: AssetRow) =>
   row.classification === "stock-token" && row.capabilities.status === "unavailable";
 
 export function orderedRows(
-  { rows, clankerRanking = [], registrationPositions }: AssetCollection,
+  { rows, clankerRanking = [], rankedCount = 0, registrationPositions }: AssetCollection,
   query: AssetLoadQuery,
 ): AssetRow[] {
   const needle = query.filters.search.trim().toLowerCase();
@@ -79,13 +79,16 @@ export function orderedRows(
     const byAddress = new Map(
       open.filter((row) => row.provenance.includes("clanker")).map((row) => [row.identity.address.toLowerCase(), row]),
     );
-    const ranked = clankerRanking.flatMap((address) => byAddress.get(address.toLowerCase()) ?? []);
+    // Split before filtering so a search never promotes an unranked token into the feed.
+    const matching = (address: string) => byAddress.get(address.toLowerCase()) ?? [];
+    const top = clankerRanking.slice(0, rankedCount).flatMap(matching);
+    const ranked = clankerRanking.slice(rankedCount).flatMap(matching);
     // Reserve dual-listed identities for their Clanker slot so the stock queue cannot promote them.
-    const reserved = new Set(ranked.map(identity));
+    const reserved = new Set([...top, ...ranked].map(identity));
     const stocks = query.filters.sources.includes("stocks")
       ? open.filter((row) => row.provenance.includes("stocks") && !reserved.has(identity(row))).sort(bySymbol)
       : [];
-    return [...interleave([ranked, stocks]), ...blocked];
+    return [...top, ...interleave([ranked, stocks]), ...blocked];
   }
   const stocksOnly = query.filters.sources.length === 1 && query.filters.sources[0] === "stocks";
   open.sort((a, b) => {
@@ -230,7 +233,7 @@ export async function stillEligible(
 ): Promise<boolean> {
   if (snapshot.eligibilityRevision === undefined) return true;
   const { scope, filters } = snapshot.response.query;
-  const current = await read({ scope, sources: filters.sources });
+  const current = await read({ scope, sources: filters.sources, eligibilityOnly: true });
   return current.kind === "ok" && current.value.eligibilityRevision === snapshot.eligibilityRevision;
 }
 

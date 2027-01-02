@@ -243,13 +243,18 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     publish();
     pump();
   }
+  const livePicker =
+    view === "picker" &&
+    (sort === "provider-trending" || (filters.sources.length === 1 && filters.sources[0] === "clanker"));
   function observe(check: Observation, index: number) {
     if (value.snapshot.kind === "none") return;
     const metadata = value.snapshot.value;
     if (JSON.stringify(metadata.execution) !== JSON.stringify(check.execution)) return fail(invalid);
     const changed = metadata.orderRevision !== check.orderRevision;
     if (changed !== (check.status === "replacement")) return fail(invalid);
-    if (changed && launches.size && !failedPage) return refresh();
+    // Follow incoming listings at the top. Deeper in the table the leading
+    // address stays anchored and the existing refresh control offers the new order.
+    if (changed && !failedPage && (launches.size || (livePicker && !needsAnchorRefresh()))) return refresh();
     if (value.pages.some((page) => page.index === index)) watched.set(index, check.dataRevision);
     if (value.ticker.length) tickerRevision = check.dataRevision;
     if (index !== visible) checkPending = true;
@@ -357,7 +362,7 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
         version: 2,
         kind: "refresh",
         query,
-        anchors: anchorCandidates(value.pages, value.anchor),
+        anchors: livePicker && !needsAnchorRefresh() ? [] : anchorCandidates(value.pages, value.anchor),
         ...(view === "discover" ? { includeTicker: true as const } : {}),
       },
       visible,

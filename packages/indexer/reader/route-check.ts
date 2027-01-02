@@ -193,6 +193,7 @@ export async function checkSavedRoute(
     sale: result.sale,
     liquidity: market.liquidity.toString(),
     spotUsdc: market.spotUsdc,
+    tokenDecimals: precision,
   };
   if (registration) return { kind: "registered", digest, ...evidence };
 

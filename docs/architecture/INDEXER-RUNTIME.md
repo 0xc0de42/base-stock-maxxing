@@ -126,7 +126,7 @@ Health exposes local execution, scheduling and Base coverage separately. The `ro
 | --- | --- | --- |
 | Standalone `demo` profile | A service token authenticates loopback API requests. Wallet ingress is loopback only. | Verify the pin, local instance and deployment before exposing the wallet. This profile disables registration. |
 | Root demo preset and split dev | Both use the `dev` profile. The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Policy 2 uses the [bounded registration queue](CLANKER-INDEX.md#local-registration). |
-| Staging | The API has no public host. The frontend server calls it with the [release's service credential](LIGHTSAIL-DEPLOYMENT.md#service-credential). A separate wallet host serves the restricted listener. | Fusion refuses an expired credential or one from another release. Only staging accepts operator approval-removal evidence. Keep the fork lifecycle manual. |
+| Staging | The API has no public host. The frontend server calls it with the [release's service credential](LIGHTSAIL-DEPLOYMENT.md#service-credential). A separate wallet host serves the restricted listener. | Fusion refuses an expired credential or one from another release. Only staging accepts operator approval-removal evidence. The [bounded registration queue](CLANKER-INDEX.md#local-registration) requires a staging-specific operator budget. Keep the fork lifecycle manual. |
 | Live Base | Disabled for these profiles. | Reject live execution, including a Base manifest mixed with local fork evidence. |
 
 ## Process boundaries

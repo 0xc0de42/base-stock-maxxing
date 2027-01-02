@@ -1,10 +1,31 @@
-import { none, some, trendingToken, type Option, type TrendingToken } from "@fusion/catalog-contracts";
+import { clankerMarket, none, some, trendingToken, type Option, type TrendingToken } from "@fusion/catalog-contracts";
 import { isHash, zeroHash, type Hash } from "viem";
 import { z } from "zod";
 import { createHttpClient } from "../../../packages/http/src/client.js";
 
+// Tiny prices arrive as decimal strings in scientific notation. Keep their
+// mantissa exact and bound the exponent before allocating the leading zeroes.
+const price = z
+  .preprocess((raw) => {
+    if (typeof raw !== "string" || raw.length > 256) return raw;
+    const tiny = /^([1-9])(?:\.(\d+))?[eE]-([1-9]\d{0,2})$/.exec(raw);
+    if (!tiny || Number(tiny[3]) > 254) return raw;
+    return "0." + "0".repeat(Number(tiny[3]) - 1) + tiny[1] + (tiny[2] ?? "");
+  }, clankerMarket.shape.priceUsd)
+  .catch(undefined);
+
 const poolEntry = z.object({
   attributes: z.object({
+    base_token_price_usd: price,
+    market_cap_usd: clankerMarket.shape.marketCapUsd.catch(undefined),
+    h24_volume_usd: clankerMarket.shape.volume24hUsd.catch(undefined),
+    price_change_percentage: z
+      .object({
+        h1: clankerMarket.shape.change1h.catch(undefined),
+        h24: clankerMarket.shape.change24h.catch(undefined),
+      })
+      .optional()
+      .catch(undefined),
     address: z
       .string()
       .regex(/^0x[\da-f]{40}([\da-f]{24})?$/i)
@@ -15,6 +36,8 @@ const poolEntry = z.object({
   }),
 });
 const metadata = z.object({
+  img_url: clankerMarket.shape.image.catch(undefined),
+  admin: clankerMarket.shape.admin.catch(undefined),
   deployed_at: z.unknown().optional(),
   tx_hash: z.unknown().optional(),
   chain_id: z.literal(8453),
@@ -43,7 +66,17 @@ export const trendingFeed = z
       const transaction = typeof hash === "string" && isHash(hash) && hash !== zeroHash ? some(hash) : none<Hash>();
       const date = z.iso.datetime({ offset: true }).safeParse(token.data.deployed_at);
       const deployedAt = date.success ? some(Math.floor(Date.parse(date.data) / 1000)) : none<number>();
-      ranked.set(address, { address, name, symbol, transaction, deployedAt });
+      const attrs = pool.data.attributes;
+      const market = {
+        image: token.data.img_url,
+        admin: token.data.admin,
+        priceUsd: attrs.base_token_price_usd,
+        marketCapUsd: attrs.market_cap_usd,
+        volume24hUsd: attrs.h24_volume_usd,
+        change1h: attrs.price_change_percentage?.h1,
+        change24h: attrs.price_change_percentage?.h24,
+      };
+      ranked.set(address, { address, name, symbol, transaction, deployedAt, market });
     }
     return [...ranked.values()];
   })

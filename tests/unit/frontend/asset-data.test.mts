@@ -4,6 +4,7 @@ import {
   assetDestinationQuery, decodeAssetLoadRequestV2, none, ok, some, err, type AssetLoadQuery,
   type AssetLoadRequestV2, type AssetRow, type AssetSnapshotV2,
 } from "@fusion/catalog-contracts";
+import { readClankerPaths } from "../../../frontend/src/fusion/index/clankerPaths.ts";
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import type { AssetCollection } from "../../../backend/src/assets/collection.js";
 import { createAssetClient, type AssetClient } from "../../../frontend/src/fusion/assets/client.js";
@@ -454,6 +455,40 @@ test("rapid scrolling coalesces lookahead and refresh cancels the old continuati
   assert.equal(page(store.getSnapshot()).index, 4);
   store.pause();
 });
+test("live Trending replaces page zero on the next observation, preserving an active scroll", async () => {
+  const { client, source } = fixture(110);
+  const store = createAssetStore(assetDestinationQuery(query.scope, "trending"), client);
+  store.activate(); await settle();
+  const before = page(store.getSnapshot()).rows[0].identity.address;
+  source.clankerRanking = source.rows.map(item => item.identity.address);
+  source.dataRevision = "rank-moved";
+  store.check(); await settle();
+  const first = page(store.getSnapshot()).rows[0].identity.address;
+  assert.notEqual(first, before);
+  assert.equal(first, source.rows[0].identity.address);
+  assert.equal(store.getSnapshot().refreshAvailable, false);
+  store.pause();
+});
+
+test("review reads stored Clanker paths in one batch and refuses a missing or revoked path", async () => {
+  const { client, source, requests } = fixture(2);
+  const addresses = source.rows.map(item => item.identity.address);
+  for (const item of source.rows) item.capabilities = {
+    status: "verified", deploymentId: "base", funding: true, redemption: true, tokenDecimals: 0, block: { number: "2", hash: "0x" + "01".repeat(32) },
+    clankerRoute: { kind: "v3", tokens: ["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", `0x${item.identity.address.slice(2)}`], fees: [3000] },
+  };
+  const read = () => readClankerPaths(client, query.scope, addresses, new AbortController().signal);
+  const result = await read();
+  assert.equal(result.kind, "ok");
+  assert.deepEqual([...result.value.keys()], addresses);
+  assert.deepEqual(result.value.get(addresses[0])?.metadata, { name: "Token 1", symbol: "T", decimals: 0 });
+  assert.deepEqual(requests, [{ version: 2, kind: "lookup", scope: query.scope, addresses }]);
+  source.rows[1].capabilities = { status: "unavailable", deploymentId: "base", reason: "route-unavailable" };
+  assert.equal((await read()).kind, "error");
+  source.rows.pop();
+  assert.equal((await read()).kind, "error");
+});
+
 test("revision checks patch only watched metrics and offer reordered rankings without moving rows", async () => {
   const { client, requests, source } = fixture(110);
   for (const item of source.rows) item.metadata.creator = some({ address: row(11).identity.address, role: "creator" });
