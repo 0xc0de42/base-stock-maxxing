@@ -77,6 +77,29 @@ The test worker restricts Node TCP connections to its PostgreSQL and Ponder endp
 
 Use a separate physical schema for each rebuild. Keep the previous schema and matching fork checkpoint available through verification. If the candidate is still indexing, wait for a committed local head and rerun only `publish`. A health response alone cannot authorize the switch.
 
+### Publication and metadata recovery
+
+The publication command allows two minutes for the local head after Ponder
+becomes healthy. It reports progress every ten seconds. An empty result
+(`LOCAL_HEAD_UNAVAILABLE`), unhealthy HTTP endpoint (`PONDER_NOT_READY`),
+timeout or failed read can be polled again. An invalid, duplicate or wrongly
+scoped row stops publication. The database still checks the selected hash
+against the checkpoint in the same transaction as the view changes. A failed
+transaction is never retried by this wait loop.
+
+The consumer schedules a single metadata worker after a durable cursor update.
+The worker uses the existing pool, an independent retry timer and its own lease
+deadlines. Cursor updates continue when an enrichment query is blocked.
+Readiness still requires the verified node, index and consumer to agree.
+
+Migration 016 requeues exhausted version-one metadata jobs once, only for
+the current epoch and a matching published creation event and checkpoint
+inside the consumed prefix. Missing metadata and cancelled jobs stay untouched.
+The worker starts its lookup with the leased event by setting
+`join_collapse_limit` locally to the transaction. No database role override is
+required. Compare completed jobs and canonical enrichment rows independently
+of the on-chain receipt count.
+
 ## Independent chain reader
 
 Run the bundled worker with `node backend/dist/reader.mjs` in the isolated reader environment below. Supply `CHAIN_READER_MANIFEST` as strict JSON containing `profile`, the 64-hex public `runtimeGeneration`, ordered [local sources](../../packages/indexer/src/sources.ts), `multicallCodeHash` and `settlementCodeHash`. Use the field name `sources` for that array. Profiles `demo`, `dev` and `stage` require a `pin` with `blockNumber`, `blockHash` and `instance`, route policy 1 or 2 on the active indexed deployment and Base USDC. The isolated `fixture` requires `instanceId` and a non-forked Anvil. The [worker](../../packages/indexer/reader/runtime.ts) checks chain 31337, instance, pin, deployment receipts, bindings and bytecode independently of Ponder. It rechecks canonical hashes before accepting samples.

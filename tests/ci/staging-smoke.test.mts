@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { chromium, type Browser } from "@playwright/test";
-import { probeBrowser, probeStagingHttp, temporaryApiResponse, verifyAfterReplay, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/staging-smoke.mjs";
+import { browserOperation, probeBrowser, probeStagingHttp, temporaryApiResponse, verifyAfterReplay, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/staging-smoke.mjs";
 
 const ORIGIN = "https://stage.example.com", WALLET = "https://rpc-stage.example.com/";
 const configured = { configured: true, manifest: { chainId: 31337 }, localWalletRpc: "https://rpc-stage.example.com" };
@@ -56,6 +56,14 @@ for (const [stage, url] of [["http-config", `${ORIGIN}/api/config`], ["http-heal
     assert.equal(JSON.stringify(result).includes("private upstream detail"), false);
   });
 }
+
+test("browser failures identify known reads without disclosing parameters or arbitrary names", () => {
+  assert.equal(browserOperation("/api/rpc", '{"method":"eth_getBlockByNumber","params":["private"]}'), "eth_getBlockByNumber");
+  assert.equal(browserOperation("/api/v1/load", '{"kind":"bootstrap","scope":"private"}'), "bootstrap");
+  assert.equal(browserOperation("/api/v1/load", '{"kind":"private"}'), "load");
+  assert.equal(browserOperation("/api/rpc", "invalid"), "rpc");
+  assert.equal(browserOperation("/api/rpc", '[{"method":"private"}]'), "rpc-batch");
+});
 
 test("only a stale load or a temporary API gateway failure can delay a browser verdict", () => {
   assert.equal(temporaryApiResponse("/api/v1/load", 409), true);

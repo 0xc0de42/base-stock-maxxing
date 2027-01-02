@@ -33,6 +33,12 @@ const inspectFormat = '{"id":{{json .Id}},"imageId":{{json .Image}},"imageRef":{
   '"environment":[{{range .Config.Env}}{{if or (eq . "ENV=STAGING") (eq . "ENV=DEV") (eq . "ENV=PROD") (eq . "APP_ENV=stage") (eq . "APP_ENV=dev") (eq . "APP_ENV=prod")}}{{json .}},{{end}}{{end}}null],' +
   '"mounts":{{json .Mounts}}}';
 
+const publishing = new Set(["start-applications", "apply-application-containers", "restore-previous-containers"]);
+const publicationErrors = new Set([
+  "LOCAL_HEAD_UNAVAILABLE", "LOCAL_HEAD_INVALID", "LOCAL_HEAD_READ_FAILED", "LOCAL_HEAD_TIMEOUT", "PONDER_NOT_READY",
+  "UNPROVEN_PUBLICATION", "MIGRATION_IO", "INVALID_PUBLICATION", "INVALID_MIGRATION_LOGIN", "INVALID_MIGRATION_CONFIG",
+]);
+
 /** Capture privately: subprocess exceptions and stderr can contain credentials. */
 export async function command(program: string, args: string[], operation: string, input?: string, timeout = 45_000,
   environment: NodeJS.ProcessEnv = process.env): Promise<CommandResult> {
@@ -57,9 +63,21 @@ export async function command(program: string, args: string[], operation: string
     const timer = setTimeout(terminate, timeout);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => { size += Buffer.byteLength(chunk); if (size > 8 * 1024 * 1024) terminate(); else output += chunk; });
-    child.stderr.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 8 * 1024 * 1024) terminate(); });
+    // Keep SSH and Docker diagnostics private. Only accept the publisher's
+    // fixed failure vocabulary, never SQL, credentials or arbitrary stderr.
+    let tail = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 8 * 1024 * 1024) terminate();
+      if (publishing.has(operation)) tail = (tail + chunk.toString("utf8")).slice(-4096);
+    });
     child.once("error", () => finish(err({ code: "DEPLOY_COMMAND_FAILED", operation })));
-    child.once("close", code => finish(!failed && code === 0 ? ok(output) : err({ code: "DEPLOY_COMMAND_FAILED", operation })));
+    child.once("close", code => {
+      if (!failed && code === 0) return finish(ok(output));
+      const reason = tail.match(/^FUSION_PUBLISH_FAILURE ([A-Z_]+)$/m)?.[1];
+      const failure = !failed && reason && publicationErrors.has(reason) ? reason : "DEPLOY_COMMAND_FAILED";
+      finish(err({ code: failure, operation }));
+    });
     child.stdin.on("error", () => { /* The exit status handles an early remote exit. */ });
     child.stdin.end(input);
   });

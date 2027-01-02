@@ -301,8 +301,9 @@ try {
   up("anvil");
   job("bootstrap");
   job("provision");
-  up("ponder", "reader");
+  up("ponder");
   job("publish");
+  up("reader");
   up("backend");
   up("frontend");
   if (stage) up("caddy");
@@ -335,8 +336,9 @@ try {
     restart = true;
     up("anvil");
     job("provision");
-    up("ponder", "reader");
+    up("ponder");
     job("publish");
+    up("reader");
     up("backend");
     const second = await evidence();
     assert.equal(first.indexGeneration, "g1");

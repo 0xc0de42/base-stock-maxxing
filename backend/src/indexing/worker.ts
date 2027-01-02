@@ -57,6 +57,10 @@ const metadata = z.object({
 // publication. A later reorg is independently fenced by the canonical view.
 export function finishMetadata(store: Store, lease: Lease): Promise<Outcome<Completion>> {
   return transaction<Completion>(store, async (db) => {
+    // Start with the one leased event. PostgreSQL can otherwise join the entire
+    // checkpoint and portfolio views before applying the lease filter. Keep
+    // this local to the transaction so other users of the pool are unaffected.
+    await db.query("SET LOCAL join_collapse_limit = 1");
     const key = [store.scopeId, store.generationId, lease.eventId, lease.token, lease.epoch];
     const source = await db.query(
       `WITH leased AS (

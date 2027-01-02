@@ -1,4 +1,5 @@
-import { checkAppBlock } from "../seed/app-block";
+import { ok, type Result } from "@fusion/catalog-contracts";
+import { checkAppBlock, type AppBlockError } from "../seed/app-block";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,7 +28,7 @@ import { recovery, showcase } from "../showcase";
 import { releaseNaming, type Naming } from "../batch/naming";
 import { batchPaths } from "../batch/journal";
 import { batchEndpoint } from "../batch/endpoints";
-import { failureExit, isInterruption } from "../batch/interruption";
+import { failureExit, isInterruption, reportBlockFailure } from "../batch/interruption";
 import { originalStocks } from "../original-stocks";
 import { describeRunLockError, holdRunLock, type RunLock } from "../run-lock";
 
@@ -86,7 +87,7 @@ async function budget(ctx: Runtime, wallets: Address[], rows: Recipe[], write: b
 }
 
 async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rpc: CollectionProvider, app: JsonRpcProvider,
-  scope: Scope) {
+  scope: Scope): Promise<Result<void, AppBlockError>> {
   const { dir, required, naming } = scope;
   const file = join(dir, "run.json");
   const write = mode === "add" || mode === "seed";
@@ -105,7 +106,8 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
   rpc.scheduleSeedReads(width);
   const client = new SeedClient(manifest, rpc, simulate);
   const head = await client.block();
-  assert.equal((await checkAppBlock(app, head, rpc.stop)).kind, "ok");
+  const initialBlock = await checkAppBlock(app, head, rpc.stop);
+  if (initialBlock.kind === "error") return initialBlock;
   await client.validate(head);
   const result = collection(recipes);
   assert(result.kind === "ok" && result.value.length === 17, "Invalid curated collection");
@@ -155,8 +157,7 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
   assert.equal(new Set(hashes).size, hashes.length, "Duplicate transaction evidence");
   if (previous) {
     await verifyPreviousCollection(ctx, previous.value, wallets, width);
-    assert.equal((await checkAppBlock(app, head, rpc.stop)).kind, "ok");
-    return;
+    return checkAppBlock(app, head, rpc.stop);
   }
   const issues = new Map<string, string>();
   const images = new Map<string, string>();
@@ -236,9 +237,11 @@ async function execute(mode: "plan" | "add" | "verify" | "seed", origin: URL, rp
       throw new Error("Collection incomplete. Inspect the reported slots.",
         { cause: failures.find(failure => !isInterruption(failure)) ?? failures[0] });
     const tip = await client.block();
-    assert.equal((await checkAppBlock(app, tip, rpc.stop)).kind, "ok");
+    const finalBlock = await checkAppBlock(app, tip, rpc.stop);
+    if (finalBlock.kind === "error") return finalBlock;
     if (tip.timestamp < start.timestamp) console.warn("History unavailable. Fork timestamps decreased.");
   }
+  return ok(undefined);
 }
 
 function failureCode(error: unknown) {
@@ -293,8 +296,10 @@ async function main() {
   const rpc = new CollectionProvider(url.href, undefined, { cacheTimeout: -1, pollingInterval: 150, batchStallTime });
   rpc.stop = lock?.signal;
   const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1, batchStallTime });
-  try { await execute(mode === "optional" ? "verify" : mode, origin, rpc, app, scope); }
-  finally {
+  try {
+    const result = await execute(mode === "optional" ? "verify" : mode, origin, rpc, app, scope);
+    if (result.kind === "error") process.exitCode = reportBlockFailure(result.error);
+  } finally {
     rpc.destroy();
     app.destroy();
     await lock?.release();

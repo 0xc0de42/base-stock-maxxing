@@ -92,7 +92,7 @@ test("actual rollout commands stop the old writers and replace only the applicat
   assert.deepEqual(await applyApplication(fake.host, fake.plan), ok(undefined));
   const command = fake.body("apply-application-containers");
   assert.match(command, /stop --timeout 90 frontend backend reader ponder\n/);
-  assert.match(command, /run --rm --no-deps -T migrate[\s\S]* 300 reader ponder\n[\s\S]*run --rm --no-deps -T publish[\s\S]* 300 backend\n[\s\S]* 300 frontend\n/);
+  assert.match(command, /run --rm --no-deps -T migrate[\s\S]* 300 ponder\n[\s\S]*run --rm --no-deps -T publish\n[\s\S]* reader\n[\s\S]* 300 backend\n[\s\S]* 300 frontend\n/);
   assert.doesNotMatch(command, /(?:up|stop|restart|rm)[^\n]* (?:anvil|caddy|postgres)| down |bootstrap|populate|docker build|volume rm/);
   assert.ok(command.indexOf("stop --timeout") < command.indexOf("up -d"));
   assert.match(command, /ENV=STAGING APP_ENV=stage/);

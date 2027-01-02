@@ -50,7 +50,17 @@ const activation = migration.extend({
     .refine((url) => URL.canParse(url)),
 });
 export type ActivationError =
-  MigrationError | { code: "INVALID_MIGRATION_CONFIG" | "BOOTSTRAP_FAILED" | "LOCAL_HEAD_UNAVAILABLE" };
+  | MigrationError
+  | {
+      code:
+        | "INVALID_MIGRATION_CONFIG"
+        | "BOOTSTRAP_FAILED"
+        | "LOCAL_HEAD_UNAVAILABLE"
+        | "LOCAL_HEAD_INVALID"
+        | "LOCAL_HEAD_READ_FAILED"
+        | "LOCAL_HEAD_TIMEOUT"
+        | "PONDER_NOT_READY";
+    };
 type Completed = Result<void, ActivationError>;
 const invalid = err({ code: "INVALID_MIGRATION_CONFIG" } as const);
 
@@ -95,6 +105,9 @@ const streamHead = pgTable("stream_head", {
 const observed = z
   .array(
     z.object({
+      scopeId: indexId,
+      generationId: indexId,
+      streamId: z.literal("local"),
       throughBlock: z.string().regex(/^\d+$/).transform(BigInt),
       throughHash: z.string().regex(/^0x[0-9a-f]{64}$/),
     }),
@@ -109,13 +122,13 @@ async function publish(env: z.output<typeof activation>): Promise<Completed> {
   const scopeId = env.CHAIN_SCOPE_ID;
   const generationId = env.INDEX_GENERATION_ID;
   const client = createClient(env.PONDER_SQL_URL, { schema: { streamHead } });
-  const missing = err({ code: "LOCAL_HEAD_UNAVAILABLE" } as const);
   const controller = AbortSignal.timeout(10_000);
   try {
     // /ready alone does not imply that the local stream has a committed row.
     const ready = await fetch(new URL("/ready", env.PONDER_SQL_URL), { signal: controller, redirect: "error" });
     await ready.body?.cancel();
-    if (!ready.ok || controller.aborted) return missing;
+    if (controller.aborted) return err({ code: "LOCAL_HEAD_TIMEOUT" });
+    if (!ready.ok) return err({ code: "PONDER_NOT_READY" });
     const query = client.db
       .select()
       .from(streamHead)
@@ -130,16 +143,27 @@ async function publish(env: z.output<typeof activation>): Promise<Completed> {
     const timeout = new Promise<undefined>((resolve) =>
       controller.addEventListener("abort", () => resolve(undefined), { once: true }),
     );
-    const result = observed.safeParse(await Promise.race([query, timeout]));
-    if (!result.success) return missing;
+    const rows = await Promise.race([query, timeout]);
+    if (controller.aborted) return err({ code: "LOCAL_HEAD_TIMEOUT" });
+    if (Array.isArray(rows) && rows.length === 0) return err({ code: "LOCAL_HEAD_UNAVAILABLE" });
+    const result = observed.safeParse(rows);
+    if (!result.success) return err({ code: "LOCAL_HEAD_INVALID" });
     const [boundary] = result.data;
+    if (boundary.scopeId !== scopeId || boundary.generationId !== generationId)
+      return err({ code: "LOCAL_HEAD_INVALID" });
     return publishChainViews(
       { ponder: env.PONDER_DATABASE_URL, migrator: env.MIGRATOR_DATABASE_URL },
-      { schema: env.DATABASE_SCHEMA, scopeId, generationId, ...boundary },
+      {
+        schema: env.DATABASE_SCHEMA,
+        scopeId,
+        generationId,
+        throughBlock: boundary.throughBlock,
+        throughHash: boundary.throughHash,
+      },
     );
   } catch (cause) {
     if (!(cause instanceof Error) || cause instanceof ReferenceError) throw cause;
-    return missing;
+    return err({ code: controller.aborted ? "LOCAL_HEAD_TIMEOUT" : "LOCAL_HEAD_READ_FAILED" });
   }
 }
 

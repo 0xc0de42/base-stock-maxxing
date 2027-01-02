@@ -1,9 +1,9 @@
-import { checkAppBlock } from "./app-block";
+import { checkAppBlock, type AppBlockError } from "./app-block";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Contract, formatUnits, parseUnits, type JsonRpcProvider, type JsonRpcSigner } from "ethers";
 import { z } from "zod";
-import { addressSchema, hashSchema } from "@fusion/catalog-contracts";
+import { addressSchema, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
 import { INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { VAULT_FIRST_PURCHASE, VAULT_FEE_DEFAULTS, vaultFeeInput } from "../../../frontend/src/fusion/index/vaultFees";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
@@ -43,7 +43,7 @@ export async function checkSeedImages(images: DemoImage[], origin: URL, count: n
   });
 }
 
-export async function seedOriginals(input: Seed) {
+export async function seedOriginals(input: Seed): Promise<Result<void, AppBlockError>> {
   const { count, width, client, creator, trader, signal, read, save, app, images } = input;
   const { provider: rpc, manifest } = client;
   const usdc = manifest.settlementToken, factory = manifest.contracts.factory;
@@ -71,8 +71,8 @@ export async function seedOriginals(input: Seed) {
   }
   async function current() {
     const head = await client.block();
-    assert.equal((await checkAppBlock(app, head, signal)).kind, "ok", "App and wallet fork disagree");
-    return head;
+    const checked = await checkAppBlock(app, head, signal);
+    return checked.kind === "error" ? checked : ok(head);
   }
   await parallel(indices, width, async i => {
     const existing = read(file(i));
@@ -97,7 +97,7 @@ export async function seedOriginals(input: Seed) {
     }
     records.set(i, row);
   });
-  if (indices.every(i => records.get(i)?.complete)) return;
+  if (indices.every(i => records.get(i)?.complete)) return ok(undefined);
 
   // A resumed parent must depend on the same two reviewed, mined children.
   // A stored creation hash alone is insufficient after restoring a checkpoint.
@@ -185,26 +185,35 @@ export async function seedOriginals(input: Seed) {
   async function trade(list: number[], create: boolean) {
     const pending = list.filter(i => create ? !records.has(i) : !entry(i).deposit);
     for (const group of waves(pending, width, resources)) {
-      const head = await current();
+      const checked = await current();
+      if (checked.kind === "error") return checked;
+      const head = checked.value;
       await mineBatch(rpc, usdc, input.instance, group.map(i => () => prepare(i, create)), signal);
       console.log(create ? "Created" : "Purchased", group.map(i => entry(i).symbol).join(", "), "after", head.number);
     }
+    return ok(undefined);
   }
   await approve(creator, [{ address: factory, amount: cap * BigInt(missing.length) }]);
-  await trade(leaves, true);
+  const created = await trade(leaves, true);
+  if (created.kind === "error") return created;
   for (const i of leaves.slice(0, 2)) {
     const row = entry(i);
     assert(row.creation);
     children.set(demoPortfolio(i, count).form.symbol, row.vault);
   }
-  await trade(parents, true);
+  const nested = await trade(parents, true);
+  if (nested.kind === "error") return nested;
   await approve(creator, [{ address: factory, amount: 0n }]);
   const buys = indices.filter(i => !entry(i).deposit);
   await approve(trader, buys.map(i => ({ address: entry(i).vault, amount: slot(i).buyUsdcRaw })));
-  await trade(leaves, false);
-  await trade(parents, false);
+  for (const group of [leaves, parents]) {
+    const purchased = await trade(group, false);
+    if (purchased.kind === "error") return purchased;
+  }
 
-  const head = await current();
+  const final = await current();
+  if (final.kind === "error") return final;
+  const head = final.value;
   await parallel(indices, width, async i => {
     const row = entry(i);
     if (row.complete) return;
@@ -222,4 +231,5 @@ export async function seedOriginals(input: Seed) {
     console.log("Verified", row.symbol, row.vault);
   });
   await client.unchanged(head);
+  return ok(undefined);
 }

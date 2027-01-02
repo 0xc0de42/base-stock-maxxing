@@ -123,21 +123,26 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   };
   const resumeSubmissions = () => { if (gate.kind === "some") gate.value.release(); };
   // Child runners report their own details on stderr.
-  const child = async (code: string, { file, args }: Command): Promise<"completed" | "interrupted"> => {
+  const child = async (code: string, { file, args }: Command): Promise<"completed" | "interrupted" | "APP_BLOCK_UNAVAILABLE"> => {
     const result = await deps.run(file, args, { signal: stop, keeper: lock.keeper });
     if (result.kind === "ok") return "completed";
     switch (result.error) {
       case "stopped": throw new BatchFailure(stopCode());
-      case "interrupted": return "interrupted";
+      case "APP_FORK_MISMATCH": throw new BatchFailure(result.error);
+      case "APP_BLOCK_UNAVAILABLE":
+      case "interrupted": return result.error;
       case "failed": throw new BatchFailure(code);
     }
   };
   /** The runner continues from its journal, and refuses one that a receipt contradicts. `command` sees the latest journal. */
   const resumable = async (code: string, journal: BatchJournal, command: () => Command) => {
     const instance = await guarded(code, () => anvilInstance(provider));
-    for (let attempt = 1; await child(code, command()) === "interrupted"; attempt++) {
-      if (attempt === STEP_ATTEMPTS) throw new BatchFailure(code);
-      console.warn(code + ": attempt " + attempt + " of " + STEP_ATTEMPTS + " was interrupted. Continuing from the journal.");
+    for (let attempt = 1; ; attempt++) {
+      const result = await child(code, command());
+      if (result === "completed") return;
+      const reason = result === "interrupted" ? code : result;
+      if (attempt === STEP_ATTEMPTS) throw new BatchFailure(reason);
+      console.warn(reason + ": attempt " + attempt + " of " + STEP_ATTEMPTS + " was interrupted. Continuing from the journal.");
       try { await sleep(deps.retryDelayMs * attempt, undefined, { signal: stop }); }
       catch { throw new BatchFailure(stopCode()); }
       if (!await guarded(code, () => sameFork(provider, journal))) throw new BatchFailure("BATCH_FORK_CHANGED");

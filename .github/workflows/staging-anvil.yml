@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       reason:
-        description: Why Anvil must restart (upstream = archive URL/provider, config = compose/Caddy/anvil.env settings, version = Anvil image or binary, recover = Anvil stopped or Ponder/reader detached from its namespace, cutover = first manual indexed transition)
+        description: Why Anvil must restart (upstream = archive URL/provider, config = compose/Caddy/anvil.env settings, version = Anvil image or binary, compact = trim accumulated traces on the same binary and settings, recover = Anvil stopped or Ponder/reader detached from its namespace, cutover = first manual indexed transition)
         required: true
         type: choice
         options:
@@ -15,6 +15,7 @@ on:
           - config
           - version
           - recover
+          - compact
           - cutover
 
 permissions:
@@ -53,7 +54,7 @@ jobs:
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REF" = refs/heads/master || { echo "::error::Anvil restarts run only from master."; exit 1; }
           test "$GITHUB_REPOSITORY" = investifi/base-stock-maxxing
-          case "$RESTART_REASON" in upstream|config|version|recover|cutover) ;; *) echo "::error::Invalid restart reason."; exit 1;; esac
+          case "$RESTART_REASON" in upstream|config|version|recover|compact|cutover) ;; *) echo "::error::Invalid restart reason."; exit 1;; esac
       - name: Require an explicitly selected serving instance
         run: |
           test -n "$STAGING_LIGHTSAIL_INSTANCE" || { echo "::error::Set the repository variable STAGING_LIGHTSAIL_INSTANCE to the serving Lightsail instance."; exit 1; }

@@ -1,4 +1,5 @@
-import { checkAppBlock } from "./seed/app-block";
+import { ok, type Result } from "@fusion/catalog-contracts";
+import { checkAppBlock, type AppBlockError } from "./seed/app-block";
 import {
   mkdirSync,
   readFileSync,
@@ -51,7 +52,7 @@ export async function populateIndexDemo(
   options: { workflow: "seed" | "e2e"; state: string; history: number; live: number; images?: string; readConcurrency: number; batchStallMs: number;
     /** Release batch: tagged identities, and only launches after `since` belong to this journal. */
     batch?: { naming: Naming; since: number; walletRpc: string } },
-) {
+): Promise<Result<void, AppBlockError>> {
   const artwork = options.images
     ? loadDemoImages(resolve(options.images))
     : undefined;
@@ -141,8 +142,8 @@ export async function populateIndexDemo(
       await rpc.send("evm_mine", []);
     }
     const head = await client.block();
-    if ((await checkAppBlock(app, head, lock.signal)).kind !== "ok")
-      throw new Error("App and wallet fork disagree.");
+    const initialBlock = await checkAppBlock(app, head, lock.signal);
+    if (initialBlock.kind === "error") return initialBlock;
     await client.validate(head);
     const identity = hashValue({
       scenario: mixed ? showcase : indexed ? "indexed-stocks-v1" : "deposit-index-v1",
@@ -172,7 +173,7 @@ export async function populateIndexDemo(
             async (number, hash) => (await rpc.getBlock(number))?.hash === hash,
             (slot, saved) => verifyLaunch(rpc, manifest.contracts.factory, slot, saved, creatorAddress, traderAddress));
           if (status.kind === "error") throw new Error(status.error + ". " + recovery);
-          return;
+          return ok(undefined);
         }
       }
     }
@@ -363,8 +364,8 @@ export async function populateIndexDemo(
       if (lock.signal.aborted) break;
       const tip = await client.block(),
         pending = await rpc.getBlock("pending");
-      if ((await checkAppBlock(app, tip, lock.signal)).kind !== "ok")
-        throw new Error("App and wallet fork disagree.");
+      const currentBlock = await checkAppBlock(app, tip, lock.signal);
+      if (currentBlock.kind === "error") return currentBlock;
       const scheduled =
         !indexed && slot.phase.kind === "history"
           ? run.epoch + slot.phase.offsetSeconds
@@ -517,6 +518,7 @@ export async function populateIndexDemo(
         }),
       );
     }
+    return ok(undefined);
   } finally {
     rpc.destroy();
     app.destroy();

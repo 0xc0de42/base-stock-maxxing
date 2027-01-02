@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { startConsumer } from "../../backend/src/indexing/consumer.js";
+import { migrateConsumer } from "../../packages/indexer/db/migrate.js";
 import { err, none, ok, some, type Result } from "@fusion/catalog-contracts";
 import { Client, Pool } from "pg";
 import { commitPage, reconcileCursor } from "../../backend/src/indexing/cursor.js";
@@ -140,6 +144,28 @@ test("durable partial cursor, rollback, metadata retry and replay on PostgreSQL"
     );
     assert.equal((await pool.query("SELECT 1 FROM fusion_app.consumer_anchor")).rowCount, 1);
   });
+  await t.test("upgrade requeues only exhausted jobs on the canonical prefix, once", async () => {
+    const migrator = new Client({ connectionString: fixture.urls.migrator });
+    await migrator.connect();
+    try {
+      // Model the pre-upgrade table after a timed-out worker and one unrelated failure.
+      await migrator.query("DELETE FROM fusion_app.schema_migration WHERE version=16");
+      await pool.query(`UPDATE fusion_app.job SET state='failed', attempts=5,
+        failure_code=CASE WHEN event_id=$1 THEN 'ATTEMPTS_EXHAUSTED' ELSE 'MISSING_METADATA' END`, [logs[1].eventId]);
+      requireOk(await migrateConsumer(fixture.urls.migrator));
+      const states = async () => (await pool.query("SELECT state,attempts,failure_code FROM fusion_app.job ORDER BY event_id")).rows;
+      assert.deepEqual(await states(), [
+        { state: "pending", attempts: 0, failure_code: null },
+        { state: "failed", attempts: 5, failure_code: "MISSING_METADATA" },
+      ]);
+      await pool.query("UPDATE fusion_app.job SET failure_code='ATTEMPTS_EXHAUSTED' WHERE state='failed'");
+      requireOk(await migrateConsumer(fixture.urls.migrator));
+      assert.equal((await states())[1].state, "failed");
+      await pool.query("UPDATE fusion_app.job SET state='pending', attempts=0, failure_code=NULL");
+    } finally {
+      await migrator.end();
+    }
+  });
   const visible = async () =>
     (await pool.query("SELECT token,name,symbol FROM fusion_app.canonical_token_enrichment ORDER BY token")).rows;
   await t.test("normalization, delayed metadata, and an expired final lease stay distinguishable", async () => {
@@ -155,6 +181,49 @@ test("durable partial cursor, rollback, metadata retry and replay on PostgreSQL"
     await ponder.query("UPDATE ponder_g3.portfolio SET name='Late' WHERE creation_event_id=$1", [eventId]);
     assert.deepEqual(requireOk(await recoverJobs(store, 60_000)), none());
     assert.equal((await visible()).length, 2);
+  });
+  await t.test("a blocked metadata write does not delay cursor reconciliation", async () => {
+    const server = createServer((req, res) => {
+      if (req.url?.startsWith("/sql/live?")) {
+        res.writeHead(200, { "content-type": "text/event-stream" }).flushHeaders();
+        return;
+      }
+      res.end(JSON.stringify({ rows: [{ scope_id: scope.scopeId, generation_id: scope.generationId, stream_id: "local",
+        from_block: "7", through_block: "7", through_hash: head.throughHash, revision: "1" }] }));
+    }).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const blocker = await pool.connect();
+    const leased = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<void>();
+    const errors: string[] = [];
+    await blocker.query("BEGIN");
+    await blocker.query("LOCK TABLE fusion_app.token_enrichment IN SHARE MODE");
+    await pool.query("UPDATE fusion_app.job SET state='pending', attempts=0 WHERE event_id=$1", [logs[1].eventId]);
+    const consumer = startConsumer({
+      ...scope, databaseUrl: fixture.urls.fusion, ponderSqlUrl: `http://127.0.0.1:${addr.port}/sql`,
+    }, {
+      onError: failure => errors.push(failure.code),
+      onPhase(phase) {
+        if (phase === "leased") leased.resolve();
+        if (phase === "published") done.resolve();
+      },
+    });
+    try {
+      await Promise.race([leased.promise, once(AbortSignal.timeout(5000), "abort").then(() => assert.fail("Lease timed out"))]);
+      assert.deepEqual(await consumer.reconcile(), ok(undefined));
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM fusion_app.job WHERE state='running'")).rows[0].n, 1);
+      await blocker.query("COMMIT");
+      await Promise.race([done.promise, once(AbortSignal.timeout(5000), "abort").then(() => assert.fail("Publication timed out"))]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await consumer.stop();
+      server.closeAllConnections();
+      server.close();
+    }
   });
   await t.test(
     "absence leaves state intact, a verified replacement rewinds, and a returning event reuses its effect",

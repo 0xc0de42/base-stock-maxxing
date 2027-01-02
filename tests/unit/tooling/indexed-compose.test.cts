@@ -163,8 +163,7 @@ test("fresh preset installs once, starts readers before the API, and rebinds aft
     const cohort = calls.filter(call => call.env.INDEX_GENERATION_ID === boot.env.INDEX_GENERATION_ID);
     assert(cohort.every(call => call.env.DATABASE_SCHEMA === "ponder_" + boot.env.INDEX_GENERATION_ID));
     assert.deepEqual(cohort.map(call => call.command.split(" ").at(-1)),
-      ["anvil", boot === boots[0] ? "bootstrap" : "--verify", "provision", "reader", "publish", "backend", "frontend"]);
-    assert(cohort[3].command.endsWith("ponder reader"));
+      ["anvil", boot === boots[0] ? "bootstrap" : "--verify", "provision", "ponder", "publish", "reader", "backend", "frontend"]);
   }
 });
 

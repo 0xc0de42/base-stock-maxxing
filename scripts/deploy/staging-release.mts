@@ -117,8 +117,10 @@ async function prepare(host: Host, plan: Handoff): Promise<Result<void, DeployEr
  * The API and the application stop and start together, so both always hold the credential of the same release. */
 function startApplications(composeCommand: string, release: string): string {
   return `${composeCommand} --profile jobs run --rm --no-deps -T migrate\n` +
-    `timeout --signal=TERM --kill-after=15s 330 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 reader ponder\n` +
-    `${composeCommand} --profile jobs run --rm --no-deps -T publish\n` + issueCredential(release) +
+    // Reader queries must not acquire shared locks while views are replaced.
+    `timeout --signal=TERM --kill-after=15s 330 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 ponder\n` +
+    `${composeCommand} --profile jobs run --rm --no-deps -T publish\n` +
+    `timeout --signal=TERM --kill-after=15s 120 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate reader\n` + issueCredential(release) +
     `timeout --signal=TERM --kill-after=15s 330 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend\n` +
     `timeout --signal=TERM --kill-after=15s 330 ${composeCommand} up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 frontend\n`;
 }
@@ -219,7 +221,12 @@ async function appendBatch(host: Host, plan: Handoff): Promise<Result<void, Depl
       "Anvil must run with a history limit. Run the workflow Restart staging Anvil with reason version, then rerun this step.");
     return err({ code: "DEMO_BATCH_BLOCKED", operation: safe.error.code });
   }
-  console.log(JSON.stringify({ check: "staging-populate", status: "running", sourceSha: plan.sourceSha }));
+  // The first measured save above 3 GiB already exceeded the reader deadline.
+  // Warn the operator, without restarting Anvil or skipping the release batch.
+  const { snapshotBytes } = safe.value;
+  if (snapshotBytes !== undefined && snapshotBytes >= 3 * 1024 ** 3)
+    console.log("::warning title=Large Anvil snapshot::Scheduled saves can stall RPC. Schedule Restart staging Anvil with reason compact between batches.");
+  console.log(JSON.stringify({ check: "staging-populate", status: "running", sourceSha: plan.sourceSha, snapshotBytes }));
   let batch: Result<BatchOutcome, DeployError>;
   try { batch = await populate(host, plan); } catch { batch = err({ code: "POPULATE_EXCEPTION" }); }
   const evidence = populateEvidence(plan.sourceSha, batch);
@@ -228,7 +235,11 @@ async function appendBatch(host: Host, plan: Handoff): Promise<Result<void, Depl
   // A release keeps the running Anvil, whose wallet listener can predate the gate that pauses visitors.
   const hint = evidence.code === "BATCH_WALLET_GATE_UNAVAILABLE"
     ? " This run wrote nothing, because it could not pause public wallet submissions. If Anvil was started by an earlier release, " +
-      "run the workflow Restart staging Anvil with reason version. Then rerun this step." : "";
+      "run the workflow Restart staging Anvil with reason version. Then rerun this step."
+    : evidence.code === "APP_BLOCK_UNAVAILABLE"
+      ? " The app could not verify the block. Preserve the journal and recheck the index and fork before resuming."
+    : evidence.code === "APP_FORK_MISMATCH"
+      ? " Block hashes conflict. Stop writes and verify the canonical checkpoint before any retry." : "";
   console.log(`::error title=Demo batch failed::Staging is deployed at ${plan.sourceSha}. Only its demo batch failed: ${evidence.code} (phase ${evidence.phase}).${hint}`);
   return err({ code: "DEMO_BATCH_FAILED", operation: evidence.code });
 }

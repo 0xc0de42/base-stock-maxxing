@@ -81,20 +81,53 @@ export function startConsumer(settings: ConsumerSettings, options: ConsumerOptio
   let unsubscribe: (() => void) | undefined;
   let subscriptionTimer: NodeJS.Timeout | undefined;
   let retryTimer: NodeJS.Timeout | undefined;
-  let jobTimer: NodeJS.Timeout | undefined;
   let disconnects = 0;
   let failures = 0;
+
+  // Cursor commits make work durable. Enrichment can use the second pool
+  // connection, but must never hold up a newer head or its readiness proof.
+  let jobs: Promise<void> | undefined;
+  let jobsPending = false;
+  let jobTimer: NodeJS.Timeout | undefined;
+  let jobFailures = 0;
+
+  function wakeJobs(): void {
+    if (signal.aborted) return;
+    if (jobs) {
+      jobsPending = true;
+      return;
+    }
+    if (jobFailures && jobTimer) return;
+    clearTimeout(jobTimer);
+    jobsPending = false;
+    jobs = recoverJobs(store, options.leaseMs ?? 15_000, options.onPhase).then((result) => {
+      jobs = undefined;
+      if (signal.aborted) return;
+      if (result.kind === "error") {
+        report(result.error);
+        jobTimer = setTimeout(() => {
+          jobTimer = undefined;
+          wakeJobs();
+        }, backoff(jobFailures++));
+        return;
+      }
+      jobFailures = 0;
+      if (jobsPending) wakeJobs();
+      else if (result.value.kind === "some") jobTimer = setTimeout(wakeJobs, result.value.value);
+    });
+    jobs.catch((cause: unknown) => {
+      queueMicrotask(() => {
+        throw cause instanceof Error ? cause : new Error("Metadata worker defect");
+      });
+    });
+  }
 
   async function pass(): Promise<Outcome<void>> {
     const result = await catchUp(store, reader, options);
     if (result.kind === "error") return result;
-    const jobs = await recoverJobs(store, options.leaseMs ?? 15_000, options.onPhase);
-    if (jobs.kind === "error") return jobs;
-    clearTimeout(jobTimer);
-    if (jobs.value.kind === "some" && !signal.aborted) jobTimer = setTimeout(wake, jobs.value.value);
+    wakeJobs();
 
-    // Re-read after processing, including on an idle chain. A head change
-    // without a live callback must not be lost while the worker was busy.
+    // A head change during catch-up must not need another live callback.
     const latest = await reader.head();
     if (latest.kind === "error") return latest;
     if (!isDeepStrictEqual(result.value, latest.value)) pending = true;
@@ -185,7 +218,7 @@ export function startConsumer(settings: ConsumerSettings, options: ConsumerOptio
     disconnect();
     clearTimeout(retryTimer);
     clearTimeout(jobTimer);
-    await running;
+    await Promise.all([running, jobs]);
     await Promise.all([pool.end(), reader.drain()]);
     return ok(undefined);
   }

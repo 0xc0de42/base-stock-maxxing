@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { err, none, ok } from "@fusion/catalog-contracts";
 import { startConsumer, type ConsumerError } from "../../../backend/src/indexing/consumer.js";
 import { PonderReader } from "../../../backend/src/indexing/ponder.js";
+import { runDatabaseCommand } from "../../../packages/indexer/db/activation.js";
 
 async function transport(t: TestContext, handler: RequestListener) {
   const server = createServer(handler).listen(0, "127.0.0.1");
@@ -37,6 +38,37 @@ const factory = `0x${"34".repeat(20)}`;
 const scope = { scope_id: "fixture", generation_id: "g1", stream_id: "local" };
 const block = 9007199254740993n;
 const boundary = { ...scope, from_block: String(block), through_block: String(block), through_hash: hash };
+
+test("publication distinguishes pending heads, invalid proof inputs and database failures", async (t) => {
+  let ready = false;
+  let rows: unknown[] = [];
+  let reads = 0;
+  const settings = await transport(t, (req, res) => {
+    if (req.url === "/ready") return res.writeHead(ready ? 200 : 503).end();
+    reads++;
+    res.end(JSON.stringify({ rows }));
+  });
+  const publish = () => runDatabaseCommand("publish", {
+    PONDER_DATABASE_URL: "postgresql://ponder:unused@127.0.0.1:1/fixture",
+    MIGRATOR_DATABASE_URL: "postgresql://migrator:offline@127.0.0.1:1/fixture",
+    PONDER_SQL_URL: settings.ponderSqlUrl,
+    CHAIN_SCOPE_ID: settings.scopeId,
+    INDEX_GENERATION_ID: settings.generationId,
+    DATABASE_SCHEMA: "ponder_g1",
+  });
+  assert.deepEqual(await publish(), err({ code: "PONDER_NOT_READY" }));
+  assert.equal(reads, 0);
+  ready = true;
+  assert.deepEqual(await publish(), err({ code: "LOCAL_HEAD_UNAVAILABLE" }));
+  const row = { ...scope, through_block: String(block), through_hash: hash };
+  for (rows of [[row, row], [{ ...row, through_hash: "bad" }], [{ ...row, generation_id: "g2" }]]) {
+    assert.deepEqual(await publish(), err({ code: "LOCAL_HEAD_INVALID" }));
+  }
+  rows = [row];
+  const db = await publish();
+  assert.equal(db.kind, "error");
+  assert.equal(db.error.code, "MIGRATION_IO");
+});
 
 test("invalid limits fail before connecting or issuing unbounded reads", async (t) => {
   const settings = await transport(t, () => assert.fail("invalid limits must not reach the transport"));

@@ -8,7 +8,7 @@ export type SmokeStage = "http-config" | "http-health" | "http-rpc" | "http-wall
   | "browser-navigation" | "browser-config" | "browser-hydration" | "browser-runtime" | "browser-close";
 type BrowserCounts = { failedRequests: number; failedResponses: number; pageErrors: number; consoleErrors: number };
 type Viewport = { name: "desktop" | "mobile"; width: number; height: number };
-type CheckError = { code: string; status?: number };
+type CheckError = { code: string; status?: number; operation?: string };
 export type SmokeError = CheckError & { stage: SmokeStage; viewport?: Viewport["name"]; counts?: BrowserCounts };
 
 const VIEWPORTS: readonly Viewport[] = [{ name: "desktop", width: 1440, height: 900 }, { name: "mobile", width: 390, height: 844 }];
@@ -100,6 +100,28 @@ const configCapture = (origin: string): string => `(() => {
   };
 })();`;
 
+// Only fixed operation names may leave the browser. Never include params,
+// query text, cursors, headers, wallet addresses or upstream error bodies.
+export function browserOperation(path: string, body: string | null): string {
+  if (path !== "/api/rpc" && path !== "/api/v1/load") return "other";
+  const route = path === "/api/rpc" ? "rpc" : "load";
+  if (!body) return route;
+  let input: unknown;
+  try { input = JSON.parse(body); } catch { return route; }
+  if (Array.isArray(input)) return route + "-batch";
+  if (!isRecord(input)) return route;
+  if (route === "rpc") {
+    switch (input.method) {
+      case "eth_chainId": case "eth_getBlockByNumber": case "eth_blockNumber": case "eth_call": return input.method;
+      default: return route;
+    }
+  }
+  switch (input.kind) {
+    case "bootstrap": case "totals": case "hydrate": case "query": case "continue": case "refresh": return input.kind;
+    default: return route;
+  }
+}
+
 export async function probeBrowser(browser: Browser, origin: string, viewport: Viewport): Promise<Result<void, SmokeError>> {
   let stage: SmokeStage = "browser-context";
   const counts: BrowserCounts = { failedRequests: 0, failedResponses: 0, pageErrors: 0, consoleErrors: 0 };
@@ -112,7 +134,7 @@ export async function probeBrowser(browser: Browser, origin: string, viewport: V
 
   const inspect = async (): Promise<Result<void, SmokeError>> => {
     const page = await context.newPage();
-    let temporaryStatus = 0;
+    let temporary: CheckError | undefined;
     let permanentFailure = false;
     page.on("pageerror", () => { counts.pageErrors += 1; });
     page.on("console", message => { if (message.type() === "error") counts.consoleErrors += 1; });
@@ -124,7 +146,8 @@ export async function probeBrowser(browser: Browser, origin: string, viewport: V
       const path = new URL(response.url()).pathname;
       if (!path.startsWith("/api/") && response.request().resourceType() !== "script") return;
       counts.failedResponses += 1;
-      if (temporaryApiResponse(path, response.status())) temporaryStatus = response.status();
+      if (temporaryApiResponse(path, response.status()))
+        temporary = { code: "STAGING_API_PENDING", status: response.status(), operation: browserOperation(path, response.request().postData()) };
       else permanentFailure = true;
     });
     const captured = Promise.withResolvers<unknown>();
@@ -150,8 +173,7 @@ export async function probeBrowser(browser: Browser, origin: string, viewport: V
     stage = "browser-hydration";
     await page.locator("[data-fusion-root] nav:visible").first().waitFor({ state: "visible", timeout: 45_000 });
     stage = "browser-runtime";
-    if (temporaryStatus && !permanentFailure && !counts.pageErrors && !counts.failedRequests)
-      return failure({ code: "STAGING_API_PENDING", status: temporaryStatus });
+    if (temporary && !permanentFailure && !counts.pageErrors && !counts.failedRequests) return failure(temporary);
     if (Object.values(counts).some(count => count > 0)) return failure({ code: "STAGING_BROWSER_RUNTIME_FAILED" });
     // A fresh fork can have no markets. Row counts are not a readiness condition.
     console.log(JSON.stringify({ check: "staging-browser", viewport: viewport.name, status: "passed" }));
@@ -204,7 +226,7 @@ export async function verifyAfterReplay(
     const unavailable = (code === "STAGING_HTTP_FAILED" || code === "STAGING_BROWSER_CONFIG_FAILED") &&
       status !== undefined && [502, 503, 504].includes(status);
     if (!unavailable && code !== "STAGING_API_PENDING" && code !== "STAGING_CONFIGURATION_PENDING") return result;
-    console.warn(JSON.stringify({ check: "staging-smoke", attempt, stage, code, status, retry: true }));
+    console.warn(JSON.stringify({ check: "staging-smoke", attempt, stage, code, status, operation: result.error.operation, retry: true }));
     await wait(10_000 * attempt);
   }
 }

@@ -30,8 +30,9 @@ export function forkStartup(mode: "init" | "resume") {
     [...start(), "--force-recreate", "anvil"],
     [...job, "bootstrap", ...verify],
     [...job, "provision"],
-    [...start(1800), "--force-recreate", "ponder", "reader"],
+    [...start(1800), "--force-recreate", "ponder"],
     [...job, "publish"],
+    [...start(), "--force-recreate", "reader"],
     [...start(), "--force-recreate", "backend"],
     [...start(), "--force-recreate", "frontend"],
   ];

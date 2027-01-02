@@ -125,7 +125,7 @@ interface Pending {
   release(): void;
 }
 
-type WalletWork = { kind: "verify" } | { kind: "forward"; body: string } | { kind: "register" };
+type WalletWork = { kind: "verify" } | { kind: "verify-read" | "forward"; body: string } | { kind: "register" };
 type QueueError = "QUEUE_FULL" | "QUEUE_TIMEOUT";
 export interface LocalRpcQueue {
   server: http.Server;
@@ -192,6 +192,8 @@ export function createLocalRpcQueue(internalPort: number, policy: QueuePolicy): 
       }
       const pending: Pending = {
         task: some({
+          // The read-only proof may overlap pinned reads only for an equally
+          // pinned request. Mutations and their post-write hold remain barriers.
           mode: work.kind === "verify" ? "exclusive" : work.kind === "register" ? "submission" : classify(Buffer.from(work.body)),
           async run() {
             try {

@@ -98,6 +98,9 @@ test("each reason must explain the restart; an Anvil version change needs reason
     [sameEnv, "RESTART_REASON_NOT_APPLICABLE"],
     [newBinary, "UNREVIEWED_ANVIL_VERSION_CHANGE"],
     [{ reason: "config", ...sameEnv }, "ok"],
+    [{ reason: "compact", ...sameEnv }, "ok"],
+    [{ reason: "compact" }, "COMPACTION_REQUIRES_UNCHANGED_ENV"],
+    [{ reason: "compact", ...newBinary }, "UNREVIEWED_ANVIL_VERSION_CHANGE"],
     [{ reason: "config", ...newBinary }, "UNREVIEWED_ANVIL_VERSION_CHANGE"],
     [{ reason: "version", ...sameEnv }, "RESTART_REASON_NOT_APPLICABLE"],
     [{ reason: "version", ...sameEnv, ...newBinary }, "ok"],
@@ -155,7 +158,7 @@ test("the plan closes ingress first, then the applications, gives Anvil its 2 mi
   assert.deepEqual(new Set(plan.value.remove), new Set(plan.value.quiesce.map(step => step.id)));
   assert.equal(plan.value.remove.includes(plan.value.anvil.id), false);
   assert.deepEqual(resumeOrder(plan.value).map(step => step.service), ["reader", "ponder", "backend", "frontend", "caddy"]);
-  assert.deepEqual(START_ORDER, ["anvil", "reader", "ponder", "backend", "frontend", "caddy"]);
+  assert.deepEqual(START_ORDER, ["anvil", "ponder", "reader", "backend", "frontend", "caddy"]);
 });
 
 test("the restart override pins local images and binds the existing volumes, never a Caddy image", () => {
@@ -264,7 +267,7 @@ test("the restart workflow is a manual master dispatch serialized with releases"
   const triggers = section(workflow, "\non:\n", "\npermissions:");
   assert.match(triggers, /^ {2}workflow_dispatch:$/m);
   assert.doesNotMatch(triggers, /push|pull_request|schedule|workflow_call|workflow_run/);
-  assert.match(triggers, /reason:\n\s+description: .+\n\s+required: true\n\s+type: choice\n\s+options:\n\s+- upstream\n\s+- config\n\s+- version\n\s+- recover\n\s+- cutover\n/);
+  assert.match(triggers, /reason:\n\s+description: .+\n\s+required: true\n\s+type: choice\n\s+options:\n\s+- upstream\n\s+- config\n\s+- version\n\s+- recover\n\s+- compact\n\s+- cutover\n/);
   const group = (text: string) => /\nconcurrency:\n {2}group: (\S+)\n {2}cancel-in-progress: false\n/.exec(text)?.[1];
   assert.equal(group(workflow), "fusion-staging-release");
   assert.equal(group(workflow), group(release));

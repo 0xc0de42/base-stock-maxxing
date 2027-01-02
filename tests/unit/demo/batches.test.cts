@@ -223,8 +223,10 @@ test("seed reads wait for the public reader and stop immediately on conflicting 
     if (heights.length === 1) throw Object.assign(new Error(), { info: { responseStatus: "502 Bad Gateway" } });
     return heights.length === 2 ? head : { hash: toBeHex(1, 32) };
   } };
-  assert.deepEqual(await checkAppBlock(app, head), { kind: "ok", value: true });
-  assert.deepEqual(await checkAppBlock(app, head), { kind: "error", error: "APP_FORK_MISMATCH" });
+  assert.deepEqual(await checkAppBlock(app, head), { kind: "ok", value: undefined });
+  assert.deepEqual(await checkAppBlock(app, head), { kind: "error", error: { code: "APP_FORK_MISMATCH", height: 10 } });
+  assert.deepEqual(await checkAppBlock(app, { number: 10, hash: null }),
+    { kind: "error", error: { code: "APP_BLOCK_UNAVAILABLE", height: 10 } });
   assert.deepEqual(heights, [10, 10, 10]);
   await assert.rejects(checkAppBlock(app, head, AbortSignal.abort()), { name: "AbortError" });
   assert.equal(heights.length, 3);

@@ -357,6 +357,50 @@ test("wallet rejects changed fork evidence even if runtime still responds 200", 
   assert.deepEqual(f.calls, []);
 });
 
+test("a pinned wallet read keeps both proofs and can overlap a slow private pinned read", async (t) => {
+  const f = await fixture(t);
+  const reached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.node.handle = (res, calls) => {
+    if (calls[0].method !== "eth_getCode") return false;
+    reached.resolve();
+    void release.promise.then(() => res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x6000" })));
+    return true;
+  };
+  const slow = post(f.privateRpc, { ...read, method: "eth_getCode", params: [address(1), "0x1"] });
+  await reached.promise;
+  try {
+    const checks = f.checks();
+    const block = { ...read, method: "eth_getBlockByNumber", params: ["0x2", false] };
+    const response = await post(f.url, block, {}, AbortSignal.timeout(2000));
+    assert.equal(response.status, 200);
+    assert.equal(f.checks() - checks, 2);
+  } finally {
+    release.resolve();
+    await slow;
+  }
+});
+
+test("only explicit indexing lag may delay a read, never a signed submission", async (t) => {
+  const f = await fixture(t);
+  const unavailable = { status: "unavailable", code: "INDEXING" };
+  const expected = publicRuntime(pin, manifest);
+  assert.equal(expected.kind, "ok");
+  f.runtime(unavailable);
+  f.ready(false);
+  const before = f.checks();
+  assert.equal((await f.post(await signed())).status, 503);
+  assert.equal(f.checks() - before, 1);
+  const observed = once(f.api, "request");
+  const pending = f.post(read);
+  await observed;
+  f.runtime(expected.value);
+  f.ready(true);
+  assert.equal((await pending).status, 200);
+  assert.deepEqual(f.calls.map((call) => call.method), ["eth_chainId"]);
+  assert.equal(f.checks() - before, 4);
+});
+
 test("a private mutation between admission and dispatch invalidates a queued transaction", async (t) => {
   const f = await fixture(t);
   const write = await signed();

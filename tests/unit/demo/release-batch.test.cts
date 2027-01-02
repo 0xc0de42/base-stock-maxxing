@@ -356,7 +356,7 @@ test("an interrupted step continues from its journal, at most three attempts, an
   delete process.env.ENV;
   delete process.env.DEMO_WALLET_RPC_ORIGIN;
   const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
-  type Attempt = "interrupted" | "failed" | "completed";
+  type Attempt = "interrupted" | "failed" | "completed" | "APP_BLOCK_UNAVAILABLE" | "APP_FORK_MISMATCH";
   /** Runners that journal 40 launches per attempt, and skip the ones their journal already holds. */
   function batch(plan: { originals: Attempt[]; curated?: Attempt[] }, between: (chain: ReturnType<typeof fakeChain>) => void = () => {}) {
     const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
@@ -393,6 +393,15 @@ test("an interrupted step continues from its journal, at most three attempts, an
   assert.equal(new Set(resumed.launches).size, 113, "no launch is repeated");
   assert.equal((await resumed.run()).status, "complete");
   assert.equal(resumed.calls.length, 5, "a finished batch adds nothing");
+
+  const transient = batch({ originals: ["APP_BLOCK_UNAVAILABLE"], curated: ["APP_BLOCK_UNAVAILABLE"] });
+  assert.equal((await transient.run()).status, "complete");
+  assert.equal(new Set(transient.launches).size, 113);
+  const unreadable = batch({ originals: Array(3).fill("APP_BLOCK_UNAVAILABLE") });
+  assert.deepEqual(await unreadable.run(), { ...failure, phase: "funded", code: "APP_BLOCK_UNAVAILABLE" });
+  const conflict = batch({ originals: ["APP_FORK_MISMATCH"] });
+  assert.deepEqual(await conflict.run(), { ...failure, phase: "funded", code: "APP_FORK_MISMATCH" });
+  assert.deepEqual(conflict.calls, ["originals"]);
 
   const exhausted = batch({ originals: ["interrupted", "interrupted", "interrupted", "completed"] });
   assert.deepEqual(await exhausted.run(), { ...failure, phase: "funded", code: "BATCH_ORIGINALS_FAILED" });
