@@ -1,0 +1,23 @@
+diff --git a/crates/anvil/src/eth/backend/mem/storage.rs b/crates/anvil/src/eth/backend/mem/storage.rs
+index d5efdec..2068f8a 100644
+--- a/crates/anvil/src/eth/backend/mem/storage.rs
++++ b/crates/anvil/src/eth/backend/mem/storage.rs
+@@ -417,3 +417,17 @@ pub fn serialized_blocks(&self) -> Vec<SerializableBlock> {
+     pub fn serialized_transactions(&self) -> Vec<SerializableTransaction> {
+-        self.transactions.values().map(|tx: &MinedTransaction| tx.clone().into()).collect()
++        // Local indexed fork snapshots need receipts and logs, but not debug traces.
++        // Construct the save record without cloning the live trace arena first.
++        self.transactions
++            .values()
++            .map(|tx| SerializableTransaction {
++                info: TransactionInfo {
++                    traces: Vec::new(),
++                    out: tx.info.out.clone(),
++                    ..tx.info
++                },
++                receipt: tx.receipt.clone(),
++                block_hash: tx.block_hash,
++                block_number: tx.block_number,
++            })
++            .collect()
+     }
