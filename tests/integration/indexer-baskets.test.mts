@@ -5,6 +5,7 @@ import { Client, Pool } from "pg";
 import { toHex, type Address } from "viem";
 import { indexedNested } from "../../backend/src/indexing/nested.js";
 import { indexedBaskets } from "../../backend/src/indexing/baskets.js";
+import { readCatalogSummary, refreshCatalogSummary } from "../../backend/src/indexing/catalogSummary.js";
 import { commitPage, reconcileCursor } from "../../backend/src/indexing/cursor.js";
 import type { IndexedContext } from "../../backend/src/indexing/features.js";
 import { valueSample } from "../../backend/src/indexing/valuation.js";
@@ -358,12 +359,20 @@ test("the indexed API values current, prior, nested and out-of-window collateral
       assert.equal(result.registrationPositions?.get(child)?.blockNumber, 2);
       assert.equal(requireOk(await valueSample(context(2))), true);
       assert.equal(requireOk(await valueSample(context(2))), false);
+      const block = { number: 2, hash: digest(2), timestamp: start };
+      assert.equal(requireOk(await refreshCatalogSummary(store, block)), 4);
+      assert.equal(requireOk(await refreshCatalogSummary(store, block)), 0);
+      const warm = requireOk(await indexedBaskets(context(2)));
+      assert.equal(warm.enumeration, "partial");
+      assert.equal(row(warm.rows, child).valuation.primary.status, "unavailable");
     },
   );
   await t.test(
     "a late observation before indexing is reused for history without copying the rolling projection",
     async () => {
       await observe(2, true);
+      const live = requireOk(await indexedBaskets(context(2)));
+      assert.equal(extension(live.rows, child).history?.points.length, 1);
       await observe(3, true);
       assert.equal((await indexedBaskets(context(3))).kind, "error");
       assert.equal((await pool.query("SELECT * FROM chain_ops.pending_valuation")).rowCount, 1);
@@ -405,6 +414,49 @@ test("the indexed API values current, prior, nested and out-of-window collateral
       await assert.rejects(reader.query("UPDATE fusion_app.valuation_mark SET complete=false"), { code: "42501" });
     },
   );
+  await t.test("summaries match canonical history, reject other heads and refresh only a corrected vault", async () => {
+    const block = { number: 3, hash: digest(3), timestamp: start + 3600 };
+    const read = async () => {
+      const current = requireOk(await indexedBaskets(context(3)));
+      const history = extension(current.rows, child).history;
+      const hour = row(current.rows, child).returns["1h"];
+      assert.ok(history && hour.status === "available");
+      assert.equal(hour.context.fetchedAtMs, current.fetchedAtMs);
+      return {
+        points: history.points,
+        change: hour.value,
+        inputs: hour.context.derivation,
+      };
+    };
+    const cold = await read();
+    assert.equal(requireOk(await refreshCatalogSummary(store, block)), 4);
+    assert.equal(requireOk(await refreshCatalogSummary(store, block)), 0);
+    const db = await pool.connect();
+    try {
+      assert.equal((await readCatalogSummary(db, store, block, new Set())).size, 4);
+      assert.equal((await readCatalogSummary(db, store, { ...block, hash: digest(4) }, new Set())).size, 0);
+      assert.equal((await readCatalogSummary(db, { ...scope, generationId: "other" }, block, new Set())).size, 0);
+    } finally {
+      db.release();
+    }
+    await assert.rejects(reader.query("SELECT * FROM fusion_app.catalog_summary"), { code: "42501" });
+    assert.deepEqual(await read(), cold);
+    const adjust = async (factor: number) =>
+      pool.query(
+        "UPDATE fusion_app.valuation_mark SET numerator=trunc(numerator*$2) WHERE vault=$1 AND block_number=2",
+        [child, factor],
+      );
+    await adjust(1);
+    assert.equal(requireOk(await refreshCatalogSummary(store, block)), 0);
+    await adjust(2);
+    const corrected = await read();
+    assert.notDeepEqual(corrected.change, cold.change);
+    assert.equal(requireOk(await refreshCatalogSummary(store, block)), 1);
+    assert.deepEqual(await read(), corrected);
+    await adjust(0.5);
+    assert.deepEqual(await read(), cold);
+    assert.equal(requireOk(await refreshCatalogSummary(store, block)), 1);
+  });
   await t.test("partial pricing does not make a stock a child or admit an earlier factory's vault", async () => {
     await ponder.query("UPDATE ponder_g4.source SET anchor_hash=$1,deployment_block=2 WHERE source_id=$2", [
       digest(2),
@@ -422,7 +474,7 @@ test("the indexed API values current, prior, nested and out-of-window collateral
       "UPDATE ponder_g4.checkpoint SET source_counts=source_counts || $1::jsonb WHERE through_block>=2",
       [{ [executor]: 0 }],
     );
-    const reply = await indexedNested(context(3), "catalog", {
+    const reply = await indexedNested({ ...context(3), catalog: store }, "catalog", {
       kind: "picker",
       factory: active,
       search: "missing",

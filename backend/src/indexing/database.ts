@@ -7,10 +7,23 @@ export interface Store extends Scope {
   readonly signal: AbortSignal;
 }
 
-export function openPool(databaseUrl: string, onError: (error: ConsumerError) => void): Pool {
+/** Catalog reads are long and can overlap, so they never hold the connections
+ * that readiness checks and workers need. Each of the three catalog sources has
+ * a connection. Other requests can join a running catalog read, so the client
+ * also ends a query whose server has stopped answering. */
+const limits = {
+  control: { max: 2 },
+  catalog: { max: 3, query_timeout: 10_000 },
+};
+
+export function openPool(
+  databaseUrl: string,
+  onError: (error: ConsumerError) => void,
+  use: keyof typeof limits = "control",
+): Pool {
   const pool = new Pool({
     connectionString: databaseUrl,
-    max: 2,
+    ...limits[use],
     connectionTimeoutMillis: 3_000,
     statement_timeout: 5_000,
     lock_timeout: 2_000,

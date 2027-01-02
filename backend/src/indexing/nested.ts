@@ -18,7 +18,7 @@ import {
 import type { FusionCollection } from "../assets/fusion.js";
 import { catalogPage, tvl } from "../assets/nestedPage.js";
 import { indexedBaskets } from "./baskets.js";
-import type { IndexedContext } from "./features.js";
+import type { CatalogContext, IndexedContext } from "./features.js";
 import { currentReviewBlock, requestReview } from "./review.js";
 
 const invalid = { status: 400, body: { code: "INVALID_QUERY" } };
@@ -109,7 +109,7 @@ async function admissionsFor(ctx: IndexedContext, request: NestedCatalogRequest,
   for (const { child, admission } of reply.data.answers) snapshot.admissions.set(child, admission);
 }
 
-async function catalog(ctx: IndexedContext, input: unknown) {
+async function catalog(ctx: CatalogContext, input: unknown) {
   const parsed = nestedCatalogRequestSchema.safeParse(input);
   if (!parsed.success) return invalid;
   const q = parsed.data;
@@ -125,7 +125,7 @@ async function catalog(ctx: IndexedContext, input: unknown) {
   ]);
   let snapshot = pages.get(store.pool);
   if (!q.offset) {
-    const read = await indexedBaskets(ctx);
+    const read = await indexedBaskets({ ...ctx, store: ctx.catalog });
     if (read.kind === "error") return unavailable;
     const collection = read.value;
     if (collection.checkpoint?.hash !== ctx.blockHash || collection.checkpoint.number !== ctx.blockNumber) return stale;
@@ -141,7 +141,7 @@ async function catalog(ctx: IndexedContext, input: unknown) {
 }
 
 export async function indexedNested(
-  ctx: IndexedContext,
+  ctx: CatalogContext,
   operation: "catalog" | "simulate",
   input: unknown,
 ): Promise<{ status: number; body: unknown }> {

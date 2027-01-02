@@ -57,6 +57,27 @@ mark to the canonical factory, vault, launch, height, hash and timestamp.
 A complete sample at the current head can be shown before the background
 writer commits it. Requests do not write valuation marks.
 
+The [summary worker](../../backend/src/indexing/catalogSummary.ts) drains
+pending valuations first. It uses the catalog pool to prepare up to 128 vaults
+per transaction. Each row of `fusion_app.catalog_summary` replaces the previous
+chart and return values for one scope and vault. The
+[mark trigger](../../packages/indexer/db/017-catalog-summary.sql) invalidates
+that row when a valuation input changes, including late historical imports.
+Concurrent writers update the same key so a conflicting refresh must retry.
+
+A read matches the generation, factory, launch block, seed shares, isolation
+flag and exact head number, hash and timestamp. It binds the live observation
+context at request time. A missing or invalid summary, or a complete live
+price ahead of the stored sample, sends only that vault back through the
+[canonical sample reader](../../backend/src/indexing/marks.ts). It reads
+identity, block, time, supply and backing fraction, yielding every 500 marks.
+Holdings, exposure and parents are validated when a mark is written.
+
+The summary grants no execution rights. Live holdings, fees, volume, registry
+checks and the final head check still run. The API ranks the combined inventory
+before paging. Full chart points remain part of the existing response contract,
+so the amount of data read still grows with the number of chart points.
+
 - [Performance](../../backend/src/assets/basketPerformance.ts) uses USDC NAV
   per share. Keep exact fractions until decimal serialization. Missing or
   zero supply, incomplete valuation and a zero starting NAV cannot produce

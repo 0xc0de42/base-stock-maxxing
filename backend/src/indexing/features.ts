@@ -14,10 +14,19 @@ export interface IndexedContext {
   readonly blockTimestamp: number;
 }
 
+/**
+ * `store` checks readiness for one request and stops with it. `catalog` runs the
+ * long reads on a separate pool and stops with the application: a bootstrap can
+ * reply before they finish, and hydration then delivers their result.
+ */
+export interface CatalogContext extends IndexedContext {
+  readonly catalog: Store;
+}
+
 export interface IndexedFeatures {
-  assets(context: IndexedContext, operation: "catalog" | "load" | "trending", request: Request): Promise<Response>;
+  assets(context: CatalogContext, operation: "catalog" | "load" | "trending", request: Request): Promise<Response>;
   nested(
-    context: IndexedContext,
+    context: CatalogContext,
     operation: "catalog" | "simulate",
     input: unknown,
   ): Promise<{ status: number; body: unknown }>;

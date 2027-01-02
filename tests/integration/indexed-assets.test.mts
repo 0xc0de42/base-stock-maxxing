@@ -16,13 +16,13 @@ import {
 import { Client, Pool } from "pg";
 import { indexedAssets } from "../../backend/src/indexing/assets.js";
 import { transaction } from "../../backend/src/indexing/database.js";
-import type { IndexedContext } from "../../backend/src/indexing/features.js";
+import type { CatalogContext } from "../../backend/src/indexing/features.js";
 import { routeProgress } from "../../backend/src/indexing/launches.js";
 import { scheduleRoutes } from "../../backend/src/indexing/routes/jobs.js";
 import { updateVerifier } from "../../backend/src/indexing/routes/status.js";
 import { localVerifier } from "../../packages/catalog-contracts/src/fork-operations.js";
 import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
-import { requireOk } from "../../scripts/indexer/local.mjs";
+import { requireOk, until } from "../../scripts/indexer/local.mjs";
 import { startPostgres } from "../../scripts/indexer/postgres.mjs";
 import { createChainTables } from "../helpers/indexer-tables.mjs";
 import { silentLogger } from "../helpers/log.mts";
@@ -49,10 +49,11 @@ async function fixture(t: TestContext) {
   const ponder = new Client({ connectionString: pg.urls.ponder });
   const reader = new Client({ connectionString: pg.urls.chain_reader });
   const pool = new Pool({ connectionString: pg.urls.fusion, statement_timeout: 5000 });
+  const catalogPool = new Pool({ connectionString: pg.urls.fusion, statement_timeout: 5000, max: 3 });
   const controller = new AbortController();
   t.after(async () => {
     controller.abort();
-    await Promise.all([admin.end(), ponder.end(), reader.end(), pool.end()]);
+    await Promise.all([admin.end(), ponder.end(), reader.end(), pool.end(), catalogPool.end()]);
     requireOk(await pg.stop());
   });
   await Promise.all([admin.connect(), ponder.connect(), reader.connect()]);
@@ -75,9 +76,10 @@ async function fixture(t: TestContext) {
       },
     ),
   );
-  const ctx: IndexedContext = {
+  const ctx: CatalogContext = {
     runtime,
     store: { ...identity, pool, signal: controller.signal },
+    catalog: { ...identity, pool: catalogPool, signal: controller.signal },
     manifestHash: hex(8),
     blockNumber: 501,
     blockHash: hex(501),
@@ -275,7 +277,7 @@ async function fixture(t: TestContext) {
        ON CONFLICT(scope_id,generation_id) DO UPDATE SET tokens=excluded.tokens,fetched_at=now()`,
       [...ids, JSON.stringify(tokens)],
     );
-  return { ctx, pool, admin, reader, post, load, query, get, insert, ready, routes, rank };
+  return { ctx, pool, catalogPool, admin, reader, assets, post, load, query, get, insert, ready, routes, rank };
 }
 
 const id = (row: AssetRow) => row.identity.address.toLowerCase();
@@ -498,6 +500,56 @@ test("indexed catalog lists every launch, admits only current route checks and k
       assert.ok(known.some((row) => status(row) === "verified"));
     }
   });
+});
+
+test("a bootstrap replies while catalog connections are busy and hydrates after its request closes", async (t) => {
+  const { ctx, catalogPool, assets, load, query, insert, routes } = await fixture(t);
+  await insert(1, 6);
+  await routes();
+  const held = await Promise.all([1, 2, 3].map(() => catalogPool.connect()));
+  let reads = 0;
+  catalogPool.on("acquire", () => reads++);
+  const closed = new AbortController();
+  const listed = query(clanker);
+  let response: Response;
+  try {
+    response = await assets(
+      { ...ctx, store: { ...ctx.store, signal: closed.signal } },
+      "load",
+      new Request("http://fixture.invalid/", {
+        method: "POST",
+        body: JSON.stringify({ version: 2, kind: "bootstrap", scope }),
+      }),
+    );
+    // The listener aborts the request's signal as soon as the response closes.
+    closed.abort();
+  } finally {
+    for (const client of held) client.release();
+  }
+  const initial = requireOk(decodeAssetLoadHttpResponseV2({ status: response.status, body: await response.json() }));
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.kind, "bootstrap");
+  assert.equal(initial.body.destinations.clanker.status, "pending");
+  assert.equal(initial.body.hydration.kind, "some");
+  assert.deepEqual((await listed).total, some(6));
+  assert.equal(reads, 3, "The query and the bootstrap share one read of each source");
+
+  const { token } = initial.body.hydration.value;
+  const statuses: string[] = [];
+  await until(
+    "hydration",
+    async () => {
+      const next = await load({ version: 2, kind: "hydrate", scope, token });
+      assert.equal(next.status, 200);
+      assert.equal(next.body.kind, "hydrate");
+      if (next.body.hydration.kind === "some") return false;
+      const { clanker, stocks, trending } = next.body.destinations;
+      statuses.push(clanker.status, stocks.status, trending.status);
+      return true;
+    },
+    10_000,
+  );
+  assert.deepEqual(statuses, ["ready", "ready", "ready"]);
 });
 
 test("the stored ranking lists tokens outside the launch window without making them selectable", async (t) => {

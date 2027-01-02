@@ -7,10 +7,11 @@ import { inlineImage } from "../assets/images.js";
 import type { RegistrationPosition } from "../assets/registry.js";
 import { linkParents, sum, valueVault, type Fraction } from "../assets/spotBacking.js";
 import { readFees } from "./basketFees.js";
+import { readCatalogSummary } from "./catalogSummary.js";
 import { transaction } from "./database.js";
 import { indexedExecution, type IndexedContext } from "./features.js";
 import { label, readHoldings, type Spot } from "./holdings.js";
-import { readMarks } from "./marks.js";
+import { readSamples } from "./marks.js";
 import type { Outcome } from "./model.js";
 import { snapshot, type Registry } from "./registry.js";
 import { launchHistory, readVolume } from "./volume.js";
@@ -173,11 +174,13 @@ export function indexedBaskets(ctx: IndexedContext): Promise<Outcome<FusionColle
       collection.enumeration = "partial";
 
     const ledger = await readVolume(db, store, target, selected.value);
-    const marks = await readMarks(
+    const live = sampleMarks(collection).filter((mark) => mark.backing.kind === "some");
+    const summaries = await readCatalogSummary(db, store, block, new Set(live.map((mark) => mark.address)));
+    const marks = await readSamples(
       db,
       store,
       target,
-      registry.deposits.map((entry) => entry.value.vault),
+      registry.deposits.map((entry) => entry.value.vault).filter((vault) => !summaries.has(vault)),
     );
     if (ledger.kind === "error" || marks.kind === "error") collection.enumeration = "partial";
     // A new price can arrive before its asynchronous valuation pass. Serve
@@ -188,12 +191,13 @@ export function indexedBaskets(ctx: IndexedContext): Promise<Outcome<FusionColle
         .filter(({ mark }) => mark.basket.block.hash === hash && mark.backing.kind === "some")
         .map(({ mark }) => mark.address),
     );
-    for (const mark of sampleMarks(collection))
-      if (!complete.has(mark.address) && mark.backing.kind === "some") series.push({ mark, atMs: timestamp * 1000 });
+    for (const mark of live)
+      if (!summaries.has(mark.address) && !complete.has(mark.address)) series.push({ mark, atMs: timestamp * 1000 });
     const result = applyBasketHistory(
       collection,
       ledger.kind === "ok" ? ledger.value : { launches: launchHistory(registry) },
       series,
+      summaries,
     );
     return result.kind === "error" ? result : withNative(ctx, registry, result.value, block);
   });
